@@ -74,8 +74,12 @@
             key: s.key || s.name,
             label: s.label || s.key || s.name || '?',
             type, widget, min, max, step, fractionDigits,
-            // options：顶层写法或 control 块写法都收（fold.js 用的是后者）——归一后统一从 spec.options 读
-            options: Array.isArray(s.options) ? s.options : (Array.isArray(c.options) ? c.options : null),
+            // options：顶层写法或 control 块写法都收（fold.js 用的是后者）——归一后统一从 spec.options 读。
+            // **函数形式要放行**：选项跟着数据走的参数（如"沿哪根轴选"从值的 dims 枚举）
+            // 必须写 options: (ctx) => [...]；早先只认数组，fn 被丢成 null → DropdownList 收不到任何
+            // 选项、渲染成空下拉。fn options 由控件在 refresh()/构造时用 api.ctx() 求值。
+            options: (typeof s.options === 'function' || Array.isArray(s.options)) ? s.options
+                : (typeof c.options === 'function' || Array.isArray(c.options) ? c.options : null),
             control: c,                                       // 原样带上：滚轮倍率等覆盖项，控件自己读
             def,
         };

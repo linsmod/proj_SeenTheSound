@@ -291,15 +291,18 @@ function topKAlongTime(fs, arr, n, k, blk) {
 }
 
 /* 沿哪根轴取 top-k —— 选项从「值真实拥有的轴」枚举，不是写死的 ch/t。
- * ctx.dims 由页面按**该级**的 bound.lastSpec.dims 提供（上游变形过也准，见 stageCtxFn）；
- * 拿不到时退回报表默认值 ['ch']。默认值取**帧内轴**（dims 的最后一根），所以对任何源都成立。 */
+ * ctx.winDims = 跨帧窗口表的轴（如 ['t','ch']）；只有 ctx.dims 时按约定补出时间轴。
+ *
+ * 下拉项就只显示轴名（t / ch / bin）：轴名本身已是全项目统一的词汇（Buffer dims、view dims、
+ * io 规格都在用），语义解释属于算子的 description，不该塞进通用组件的每一项里。
+ *
+ * 轴序约定（与 fs.FN_IN.dims 一致）：['t', …帧内轴]，**帧内轴在最后** —— 所以"哪根是帧内轴"
+ * 由位置决定，不用猜名字。 */
 function topKDimOptions(ctx) {
-    const dims = (ctx && Array.isArray(ctx.dims) && ctx.dims.length) ? ctx.dims : ['ch'];
-    const last = dims[dims.length - 1];
-    return dims.map((d, i) => ({
-        v: d,
-        t: d + (i === dims.length - 1 ? '（帧内：选这一轴上的位置）' : '（跨帧：选这一轴上的切片）'),
-    }));
+    const dims = (ctx && Array.isArray(ctx.winDims) && ctx.winDims.length) ? ctx.winDims
+        : (ctx && Array.isArray(ctx.dims) && ctx.dims.length) ? ['t'].concat(ctx.dims)
+        : ['ch'];
+    return dims.map((d) => ({ v: d, t: d }));
 }
 
 var TOPK_TAGS = '选择 最大 前k topk topn top 通道 channel 位置保持 峰值 peak 窗口 时间 t轴 轴 dim axis';
@@ -339,14 +342,16 @@ function topKWindowed(batched, id, label, desc, tags, state) {
 
 /* ---------- 2) TopKWin：环形 / 滚动窗（每帧重算） ---------- */
 registerFunction(topKWindowed(false, 'TopKWin', 'TopK（滚动窗）',
-    '在最近若干帧的窗口里按聚合分数选出最大的 k 个通道并保留原位置（其余置 0）；跨度可固定也可 as-is 整窗',
+    '在最近若干帧的窗口里取 top-k，保留原位置（其余置 0）。dim 选帧内轴 → 选出最热的 k 个通道（稀疏）；'
+    + 'dim 选时间轴 → 选出最热的 k 帧，输出这些帧沿帧内轴的聚合（包络，无"未选中"对应物）。跨度可固定也可 as-is 整窗',
     TOPK_TAGS + ' 环形 滚动 ring rolling',
     [{ key: '/win', shape: 'Float64Array(count*n)', note: '滚动窗的表缓冲（读 fs.FN_IN 的 [t,ch] 表，按最大长度预留复用）' },
      { key: '/scr', shape: 'Float64Array(n)', note: '逐通道分数暂存；通道数变了就重开' }]));
 
 /* ---------- 3) TopKBatch：攒批（每 span 帧一批，期内冻结） ---------- */
 registerFunction(topKWindowed(true, 'TopKBatch', 'TopK（攒批）',
-    '按不相交的批选通道：每 span 帧攒满一批才算一次分数，批内帧沿用上一批；跨度可固定也可 as-is 整窗',
+    '按不相交的批取 top-k，保留原位置（其余置 0）：每 span 帧攒满一批才算一次，批内帧沿用上一批。'
+    + 'dim 选帧内轴 → 批内最热的 k 个通道（稀疏）；dim 选时间轴 → 批内最热的 k 帧的包络。跨度可固定也可 as-is 整窗',
     TOPK_TAGS + ' 批 batch 分批 节拍',
     [{ key: '/batch', shape: '{ acc: Float64Array(span*n), filled, s, ready, span }', note: '攒批缓冲：一批攒满才算一次，span 变了就重攒' },
      { key: '/scr', shape: 'Float64Array(n)', note: '逐通道分数暂存；通道数变了就重开' }]));

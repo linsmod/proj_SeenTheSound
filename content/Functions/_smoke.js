@@ -437,13 +437,17 @@ console.log('TopK as-is / 攒批');
 console.log('TopK 沿轴 dim');
 {
   // 选项函数必须跟着值走：给什么 dims 就枚举什么，没有的轴不出现
-  const opts = (dims) => topKDimOptions({ dims: dims }).map((o) => o.v);
-  ok('dim 选项按 ch/t 两轴枚举', eq(opts(['ch', 't']), ['ch', 't']), opts(['ch', 't']));
-  ok('dim 选项按 bin/t 两轴自适应', eq(opts(['bin', 't']), ['bin', 't']), opts(['bin', 't']));
-  ok('dim 只有一根轴时只列一根', eq(opts(['ch']), ['ch']), opts(['ch']));
-  ok('dim 缺 dims 时退回报表默认', eq(opts(null), ['ch']), opts(null));
-  const lbl = topKDimOptions({ dims: ['t', 'ch'] });
-  ok('dim 选项文案标明是帧内还是跨帧', /帧内/.test(lbl[lbl.length - 1].t) && /跨帧/.test(lbl[0].t), lbl);
+  // ctx 两种轴：dims = 每帧那根；winDims = 跨帧窗口表的轴（多一根 t）。dim 要的是后者。
+  const optsW = (winDims) => topKDimOptions({ winDims: winDims }).map((o) => o.v);
+  ok('dim 选项按 winDims [t,ch] 枚举出两根轴', eq(optsW(['t', 'ch']), ['t', 'ch']), optsW(['t', 'ch']));
+  ok('dim 选项按 winDims [t,bin] 自适应', eq(optsW(['t', 'bin']), ['t', 'bin']), optsW(['t', 'bin']));
+  ok('dim 选项只有一根轴时只列一根', eq(optsW(['ch']), ['ch']), optsW(['ch']));
+  ok('dim 缺 winDims 时按约定补出时间轴',
+    eq(topKDimOptions({ dims: ['ch'] }).map((o) => o.v), ['t', 'ch']), topKDimOptions({ dims: ['ch'] }).map((o) => o.v));
+  ok('dim 两者都缺时退回报表默认', eq(topKDimOptions({}).map((o) => o.v), ['ch']), topKDimOptions({}).map((o) => o.v));
+  // 下拉项只放轴名：语义解释归算子 description，不塞进通用控件的每一项
+  ok('dim 选项文案就是轴名本身（不做过度解释）',
+    eq(topKDimOptions({ winDims: ['t', 'ch'] }).map((o) => o.t), ['t', 'ch']), topKDimOptions({ winDims: ['t', 'ch'] }));
 
   // 序列：9 帧，每帧一个峰（互不并列）
   const seq = [

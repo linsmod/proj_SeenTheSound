@@ -985,11 +985,13 @@ get: () => spec.dst[spec.key],
         });
         return specs;
     }
-    /* 某一级的参数求值上下文（L2 命名轴）：
-     *   input = 当前帧的值（TopK 的 max=输入长度 用它）
-     *   dims  = **该级真实的命名轴**。优先取编译产物里的 bound.lastSpec —— 上游做过变形算子时也准
-     *           （比如 chroma-proj 把 bin 折成 ch，面板该显示 ch 而不是 bin）；这一级还没跑过帧就
-     *           退回源缓冲声明的帧内轴。用它派生下拉选项（dim 这类"枚举值要跟着数据走"的参数）。
+    /* 某一级的参数求值上下文（L2 命名轴）—— 两种"轴"要分开给，别混：
+     *   dims     = 本级**每帧**那个值有几根轴（如 ['ch']）。给"逐帧看"的参数用。
+     *   winDims  = **跨帧窗口表**（fs.FN_IN）有几根轴（如 ['t','ch']）。给"沿哪根轴选"这类
+     *              会去读历史的参数用 —— 它的候选轴比 dims 多一根时间轴。
+     * 两者都优先取编译产物里的 bound.lastSpec（上游做过变形算子时也准，比如 chroma-proj
+     * 把 bin 折成 ch，面板该显示 ch 而不是 bin）；该级还没跑过帧就退回源缓冲声明的轴。
+     * 轴序约定与 Compile 的 IN.dims 一致：帧内轴在最后。
      */
     function stageCtxFn(ch, idx) {
         return () => {
@@ -997,9 +999,11 @@ get: () => spec.dst[spec.key],
             const inst = (ch.proc && ch.proc.instances[idx]) || null;
             const sp = inst && inst.lastSpec;
             const sb = Buffers.get(chartSrcOf(ch.stages));
+            const dims = (sp && sp.dims) || (sb && sb.dims && sb.dims[0] ? [sb.dims[0]] : null);
             return {
                 input: Array.from({ length: SFM_PC }, (_, pc) => src[pc * CHART_N + chartWrite]),
-                dims: (sp && sp.dims) || (sb && sb.dims && sb.dims[0] ? [sb.dims[0]] : null),
+                dims: dims,
+                winDims: dims ? ['t'].concat(dims) : null,
                 shape: (sp && sp.shape) || null,
             };
         };

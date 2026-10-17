@@ -44,7 +44,9 @@
 
         const rebuild = () => {
             resolve();
-            el.textContent = '';
+            // 清空要换 children：textContent='' 只清文本节点，<option> 得逐个摘掉。
+            // 早先不清 → 每次 refresh 往 <select> 里追加一份，选项数×N（实测 2→4）。
+            while (el.firstChild) el.removeChild(el.firstChild);
             for (const o of cur) {
                 const op = document.createElement('option');
                 op.value = o.v;
@@ -61,6 +63,8 @@
         return {
             el,
             refresh: rebuild,
+            // 当期选项的快照（fn options 求值后的结果）—— 调试"下拉为什么是空的"用
+            options: () => cur.slice(),
             describe: (v) => {
                 const o = cur.find((o) => o.v === v);
                 return o ? ((o.t != null) ? o.t : String(o.v)) : String(v);
