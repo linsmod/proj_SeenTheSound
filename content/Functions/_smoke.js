@@ -41,23 +41,23 @@ console.log('TopK / 端口');
     Float64Array.from([0.1, 0.9, 0.4, 0.7, 0.2]),
   );
   const b = r.proc.instances[0];
-  ok('top3 正确', eq(Array.from(r.out), [0.9, 0.7, 0.4]), Array.from(r.out));
-  ok('端口 dupOut 收到前 k', eq(Array.from(b.ports.dupOut.value), [0.9, 0.7, 0.4]));
-  ok('端口 dupRest 收到剩余', eq(Array.from(b.ports.dupRest.value), [0.2, 0.1]));
+  ok('位置保持：仅选中的 3 个通道留原值', eq(Array.from(r.out), [0, 0.9, 0.4, 0.7, 0]), Array.from(r.out));
+  ok('端口 dupOut = 返回值（选中通道）', eq(Array.from(b.ports.dupOut.value), [0, 0.9, 0.4, 0.7, 0]));
+  ok('端口 dupRest = 未选中通道', eq(Array.from(b.ports.dupRest.value), [0.1, 0, 0, 0, 0.2]));
   ok('端口描述符没被数据覆盖', b.ports.dupOut.wired === true && b.ports.dupOut.pin === 'dsppin-S1');
 
   // 连跑两帧：端口状态不该被重置（functions 是稳定数组，不是每帧重新绑定）
   r.st.INPUT = Float64Array.from([1, 2, 3]);
   DSPRun(r.st);
-  ok('第二帧端口仍然有效', eq(Array.from(b.ports.dupOut.value), [3, 2, 1]), b.ports.dupOut.value && Array.from(b.ports.dupOut.value));
+  ok('第二帧端口仍然有效（K=3 全选）', eq(Array.from(b.ports.dupOut.value), [1, 2, 3]), b.ports.dupOut.value && Array.from(b.ports.dupOut.value));
 
   // 未接线 → 不写
   const r2 = runChain([{ mod: getFunction('TopK'), inst: { args: { K: 1 } } }], Float64Array.from([5, 6]));
   ok('未接线的端口不写入', r2.proc.instances[0].ports.dupOut.value === undefined);
 
-  // K 缺省
+  // K 缺省 = 10：长度不变（位置保持），只有 10 个通道非零
   const r3 = runChain([{ mod: getFunction('TopK'), inst: {} }], Float64Array.from(Array.from({ length: 20 }, (_, i) => i)));
-  ok('K 缺省 = 10', r3.out.length === 10, r3.out.length);
+  ok('K 缺省 = 10（长度不变、10 个通道非零）', r3.out.length === 20 && Array.from(r3.out).filter((v) => v !== 0).length === 10, r3.out.length);
 }
 
 /* ---------- 2. 寄存器：跨级接线 ---------- */
@@ -174,6 +174,46 @@ console.log('停用 / 抽头');
   ok('抽头首元素正确（反相后）', Math.abs(h[0] - 1) < 1e-9 && Math.abs(h[1 * 12 + 0] - 0.75) < 1e-9, h && Array.from(h.slice(0, 24)));
 }
 
+/* ---------- 6b. 输入历史：每级只读的「最近 N 帧输入」（fs.FN_IN） ---------- */
+console.log('输入历史 / fs.FN_IN');
+{
+  let seen = null;
+  registerFunction({
+    id: 'InHist', kind: 'plain', io: { in: 'num[]', out: 'any' }, needsFrames: true,
+    f: (fs) => { seen = fs.FN_IN; return fs.INPUT; },
+  });
+  const st = mkFS();
+  st.DSP_ARR = [compileChart({ stages: [{ id: 'InHist', on: true, p: {} }] }, 'inh', { winCap: 3 })];
+  for (let i = 0; i < 3; i++) { st.INPUT = stampShape(Float64Array.from([i, i + 10, i + 20]), ['ch'], [3]); DSPRun(st); }
+  ok('needsFrames → 自动开窗（cap = winCap）', seen && seen.cap === 3 && seen.count === 3, seen && { cap: seen.cap, count: seen.count });
+  ok('at(0) = 最新帧（含当前帧）', seen && eq(Array.from(seen.at(0)), [2, 12, 22]), seen && Array.from(seen.at(0) || []));
+  ok('at(2) = 最老帧', seen && eq(Array.from(seen.at(2)), [0, 10, 20]));
+  ok('at() 带帧命名轴', seen && seen.at(0).dims && seen.at(0).dims[0] === 'ch' && seen.at(0).shape[0] === 3, seen && seen.at(0).dims);
+  const rd = seen.read();
+  ok('read() 老→新（3×3）', seen && eq(Array.from(seen.read()), [0, 10, 20, 1, 11, 21, 2, 12, 22]));
+  ok('read() 拼成二维 [t, ch]', rd && rd.dims && eq(rd.dims, ['t', 'ch']) && eq(rd.shape, [3, 3]), rd && { dims: rd.dims, shape: rd.shape });
+  ok('read() 产物直接可做 io 校验', shapeOk(rd, '[t=3, ch=3]'));
+  ok('越界 age 给 null', seen && seen.at(3) === null && seen.at(-1) === null);
+
+  // 环形覆盖：count 封顶 cap，最老被淘汰
+  st.INPUT = Float64Array.from([3, 13, 23]); DSPRun(st);
+  ok('环形覆盖：封顶 cap、淘汰最老', seen && seen.count === 3 && eq(Array.from(seen.at(2)), [1, 11, 21]), seen && Array.from(seen.at(2) || []));
+
+  // 未声明 needsFrames 且无全局 inTapCap → cap=0，零开销
+  let seen2 = null;
+  registerFunction({ id: 'NoHist', kind: 'plain', io: { in: 'num[]', out: 'any' }, f: (fs) => { seen2 = fs.FN_IN; return fs.INPUT; } });
+  runChain([{ mod: getFunction('NoHist') }], Float64Array.from([1, 2]));
+  ok('未声明 needsFrames → cap=0（零开销）', seen2 && seen2.cap === 0 && seen2.count === 0, seen2 && seen2.cap);
+
+  // 显式全局 opts.inTapCap → 普通算子也拿到历史
+  let seen3 = null;
+  registerFunction({ id: 'HistAll', kind: 'plain', io: { in: 'num[]', out: 'any' }, f: (fs) => { seen3 = fs.FN_IN; return fs.INPUT; } });
+  const st3 = mkFS();
+  st3.DSP_ARR = [compileChart({ stages: [{ id: 'HistAll', on: true, p: {} }] }, 'inha', { inTapCap: 2 })];
+  for (let i = 0; i < 2; i++) { st3.INPUT = Float64Array.from([i]); DSPRun(st3); }
+  ok('全局 inTapCap 覆盖声明', seen3 && seen3.cap === 2 && seen3.count === 2, seen3 && seen3.cap);
+}
+
 /* ---------- 7. Rank：并列 / 退化 / 不污染上游 ---------- */
 console.log('Rank（vector 样板）');
 {
@@ -219,6 +259,46 @@ console.log('Rank（vector 样板）');
   const ok1 = f1.every((v, i) => Math.abs(v - refRank(cases[2][1])[i]) < 1e-12);
   const ok2 = f2.every((v, i) => Math.abs(v - refRank(cases[0][1])[i]) < 1e-12);
   ok('跨帧复用的临时缓冲不串味', ok1 && ok2, { f1, f2 });
+}
+
+/* ---------- 8. L2 命名轴：值的 shape/dims、io 语法、保形 ---------- */
+console.log('L2 命名轴');
+{
+  const v12 = stampShape(Float64Array.from(Array(12).fill(0)), ['ch'], [12]);
+
+  ok('shapeOk [ch=12] 收 12 长（名字对）', shapeOk(v12, '[ch=12]'));
+  ok('shapeOk [ch=12] 拒 5 长', !shapeOk(Float64Array.from(Array(5).fill(0)), '[ch=12]'));
+  ok('shapeOk [x=12] 名字不符 → 拒', !shapeOk(v12, '[x=12]'));
+  ok('shapeOk [ch=*] 通配尺寸', shapeOk(v12, '[ch=*]'));
+  ok('shapeOk [12] 纯位置也收', shapeOk(v12, '[12]'));
+  ok('裸数组（无 dims）：名字宽松、只比长度', shapeOk(Float64Array.from(Array(12).fill(0)), '[ch=12]'));
+
+  const m = stampShape(new Float64Array(24), ['ch', 't'], [12, 2]);
+  ok('shapeOk [ch=12, t=2] 收', shapeOk(m, '[ch=12, t=2]'));
+  ok('shapeOk 尺寸不符 → 拒', !shapeOk(m, '[ch=12, t=250]'));
+  ok('shapeOk [ch=12, *] 收', shapeOk(m, '[ch=12, *]'));
+  ok('shapeOk 维数不符 → 拒', !shapeOk(m, '[ch=12]'));
+  const bad = new Float64Array(10); bad.shape = [12, 2];
+  ok('shape 与 length 不符 → 拒', !shapeOk(bad, '[ch=12, t=2]'));
+
+  const c = copyOf(v12);
+  ok('copyOf 带 shape/dims', c.shape && c.shape[0] === 12 && c.dims && c.dims[0] === 'ch');
+  ok('reshape 元素数不符 → null', reshape(Float64Array.from(Array(12).fill(0)), ['ch', 't'], [5, 5]) === null);
+  const r2 = reshape(Float64Array.from(Array(12).fill(0)), ['ch', 't'], [12, 1]);
+  ok('reshape 改元数据', r2 && r2.shape[0] === 12 && r2.shape[1] === 1);
+
+  // scalar 适配器：逐元素映射要保持形状
+  registerFunction({ id: 'Dbl2', kind: 'scalar', io: { in: '[ch=12]', out: '[ch=12]' }, f: (x) => x * 2 });
+  const st = mkFS();
+  st.DSP_ARR = [compileChart({ stages: [{ id: 'Dbl2', on: true, p: {} }] }, 'l2')];
+  st.INPUT = stampShape(Float64Array.from(Array(12).fill(1)), ['ch'], [12]);
+  const o = DSPRun(st);
+  ok('scalar 出参保形', o.shape && o.shape[0] === 12 && o[0] === 2);
+
+  // 输出形状不符 → 旁路 + 记错
+  registerFunction({ id: 'Bad2D', kind: 'plain', io: { in: 'any', out: '[ch=12]' }, f: () => Float64Array.from(Array(5).fill(1)) });
+  const rb = runChain([{ mod: getFunction('Bad2D') }], stampShape(Float64Array.from(Array(12).fill(7)), ['ch'], [12]));
+  ok('out [ch=12] 不符 → 旁路并记错', rb.st.ERROR && rb.out.length === 12 && rb.out[0] === 7, rb.st.ERROR && rb.st.ERROR.msg);
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}。`);

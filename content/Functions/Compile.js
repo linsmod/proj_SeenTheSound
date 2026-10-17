@@ -62,13 +62,96 @@ function isNumArrayLike(v) {
   return !!v && typeof v === 'object' && typeof v.length === 'number';
 }
 
+/* ---------- L2 命名轴：值可携带 { shape, dims, coords } ----------
+ * 值仍是扁平数组（C 序），shape/dims 只是挂在数组上的元数据；不带 = 按一维推断。
+ * 命名轴解决"哪个轴"的歧义（topk 沿 ch 还是 t）；coords 只在 源/渲染/元数据 用。
+ * 约定：shape/dims 只读，算子不得改上游值上的这两个字段（和不得改数组内容同理）。
+ */
+function shapeOf(v) {
+  if (!isNumArrayLike(v)) return null;
+  const s = v.shape;
+  return (Array.isArray(s) && s.length) ? s : [v.length];
+}
+function dimsOf(v) {
+  if (!isNumArrayLike(v)) return null;
+  const d = v.dims;
+  return (Array.isArray(d) && d.length) ? d : null;
+}
+function numel(shape) { let n = 1; for (let i = 0; i < shape.length; i++) n *= shape[i]; return n; }
+
+// 给值盖上 shape/dims（不传 shape 就按一维）；返回原值，便于链式
+function stampShape(v, dims, shape, coords) {
+  if (!isNumArrayLike(v)) return v;
+  v.shape = (Array.isArray(shape) && shape.length) ? shape.slice() : [v.length];
+  if (Array.isArray(dims) && dims.length) v.dims = dims.slice();
+  if (coords) v.coords = coords;
+  return v;
+}
+// 复制值时必须连 shape/dims/coords 一起带，否则维度信息在复制处丢失
+function copyShape(src, dst) {
+  if (!isNumArrayLike(src) || !isNumArrayLike(dst)) return dst;
+  if (src.shape) dst.shape = src.shape.slice();
+  if (src.dims) dst.dims = src.dims.slice();
+  if (src.coords) dst.coords = src.coords;
+  return dst;
+}
+// 重整形状（只改元数据、不动数据）；元素数对不上返回 null
+function reshape(v, dims, shape) {
+  if (!isNumArrayLike(v)) return null;
+  const s = Array.isArray(shape) ? shape : [shape];
+  if (numel(s) !== v.length) return null;
+  return stampShape(v, dims, s);
+}
+
+// 轴语法：'ch=12' | 'ch' | '12' | '*' | 'ch=*'
+function parseAxis(p) {
+  p = String(p).trim();
+  if (p === '' || p === '*') return { name: null, size: null };
+  let m = /^([A-Za-z_]\w*)\s*=\s*(\*|\d+)$/.exec(p);
+  if (m) return { name: m[1], size: m[2] === '*' ? null : Number(m[2]) };
+  if (/^\d+$/.test(p)) return { name: null, size: Number(p) };
+  if (/^[A-Za-z_]\w*$/.test(p)) return { name: p, size: null };
+  return null;
+}
+// '[ch=12, t=*]' → { axes:[{name,size},…] }；不是括号语法返回 null
+function parseShapeSpec(spec) {
+  if (typeof spec !== 'string') return null;
+  const m = /^\s*\[(.*)\]\s*$/.exec(spec);
+  if (!m) return null;
+  const body = m[1].trim();
+  if (!body) return { axes: [] };                 // '[]' = 标量
+  const axes = [];
+  for (const p of body.split(',')) {
+    const ax = parseAxis(p);
+    if (!ax) return null;
+    axes.push(ax);
+  }
+  return { axes };
+}
+
 function shapeOk(v, shape) {
   if (!shape || shape === 'any') return true;
   if (shape === 'scalar') return typeof v === 'number';
   if (shape === 'num[]') return isNumArrayLike(v);
   if (shape === 'pcm') return isNumArrayLike(v) && v.length > 0;
-  const m = SHAPE_RE_VEC.exec(shape);
-  if (m) return isNumArrayLike(v) && v.length === Number(m[1]);
+  const mv = SHAPE_RE_VEC.exec(shape);
+  if (mv) return isNumArrayLike(v) && v.length === Number(mv[1]);
+
+  const spec = parseShapeSpec(shape);               // L2：[ch=12, t=*]
+  if (spec) {
+    if (!spec.axes.length) return typeof v === 'number';
+    if (!isNumArrayLike(v)) return false;
+    const vs = shapeOf(v);
+    if (vs.length !== spec.axes.length) return false;
+    if (numel(vs) !== v.length) return false;       // shape 与 length 自洽
+    const vd = dimsOf(v);
+    for (let i = 0; i < spec.axes.length; i++) {
+      const ax = spec.axes[i];
+      if (ax.size !== null && vs[i] !== ax.size) return false;
+      if (ax.name !== null && vd && vd[i] !== ax.name) return false;   // 有名字才比名字（裸数组宽松）
+    }
+    return true;
+  }
   return true;                       // 不认识的形状名 → 不拦
 }
 
@@ -76,7 +159,11 @@ function describe(v) {
   if (v === null) return 'null';
   if (v === undefined) return 'undefined';
   if (typeof v === 'number') return 'number';
-  if (typeof v === 'object' && typeof v.length === 'number') return `${v.constructor && v.constructor.name || 'array'}[${v.length}]`;
+  if (typeof v === 'object' && typeof v.length === 'number') {
+    const name = (v.constructor && v.constructor.name) || 'array';
+    const sh = v.shape ? `[${v.shape.join(',')}]` : String(v.length);
+    return `${name}${sh}${v.dims ? '(' + v.dims.join(',') + ')' : ''}`;
+  }
   return typeof v;
 }
 
@@ -90,12 +177,15 @@ function allocLike(a, n) {
 
 function copyOf(a) {
   if (!isNumArrayLike(a)) throw new Error(`期望数组输入，实际 ${describe(a)}`);
-  if (a instanceof Float64Array) return a.slice();
-  if (a instanceof Float32Array) return a.slice();
-  if (Array.isArray(a)) return a.slice();
-  const o = allocLike(a, a.length);
-  for (let i = 0; i < a.length; i++) o[i] = a[i];
-  return o;
+  let c;
+  if (a instanceof Float64Array) c = a.slice();
+  else if (a instanceof Float32Array) c = a.slice();
+  else if (Array.isArray(a)) c = a.slice();
+  else {
+    c = allocLike(a, a.length);
+    for (let i = 0; i < a.length; i++) c[i] = a[i];
+  }
+  return copyShape(a, c);          // 副本必须带上 shape/dims，否则维度信息在这层丢
 }
 
 /* ---------- 适配器：模块的"写法" → 运行时唯一的调用约定 ----------
@@ -114,7 +204,7 @@ const ADAPTERS = {
     const n = a.length;
     const o = allocLike(a, n);
     for (let i = 0; i < n; i++) o[i] = mod.f(a[i], args, fs);
-    return o;
+    return copyShape(a, o);          // 逐元素映射：形状随输入
   },
 
   vector: (mod, args) => (fs) => {
@@ -158,6 +248,48 @@ function tapHistory(b, out) {
     for (let i = 0; i < h.n; i++) a[k * h.n + i] = h.buf[src * h.n + i];
   }
   a.count = h.count; a.n = h.n;
+  return a;
+}
+
+/* ---------- 输入历史：每级最近 N 帧的「输入」（对称于输出抽头） ----------
+ * 算子层看不到表、也拿不到时间轴（runProgram 每次只喂一帧），跨时间算子只能自己攒。
+ * 这里把"自己攒"做成框架能力：每级自动记最近 N 帧输入，算子经只读的 fs.FN_IN 访问。
+ * 口径与输出抽头一致（n×cap 环形、老→新读出），冷启动 count<cap 时按已到帧返回。
+ * 只读是约定：at()/latest() 返回环上 subarray 视图，算子不得写（写了会污染后续帧）。
+ */
+function inTapPush(t, a) {
+  if (!t.cap || !isNumArrayLike(a)) return;       // 未开启 / 标量输入：不记
+  const n = a.length;
+  if (!t.buf || t.n !== n) {                      // 长度变了 → 重开（与 Lowpass 同策略）
+    t.n = n; t.buf = new Float64Array(n * t.cap); t.head = 0; t.count = 0;
+  }
+  t.frameDims = dimsOf(a);                        // 记下每帧命名轴，供 at()/read() 还原二维 shape
+  t.frameShape = shapeOf(a);
+  t.buf.set(a, t.head * t.n);
+  t.head = (t.head + 1) % t.cap;
+  if (t.count < t.cap) t.count++;
+}
+
+function inFrameAt(t, age) {                      // age=0 最新；返回该帧只读视图（带命名轴），越界 null
+  if (!t.n || age < 0 || age >= t.count) return null;
+  const start = (((t.head - 1 - age) % t.cap) + t.cap) % t.cap;
+  const v = t.buf.subarray(start * t.n, start * t.n + t.n);
+  v.shape = (t.frameShape || [t.n]).slice();
+  if (t.frameDims) v.dims = t.frameDims.slice();
+  return v;
+}
+
+function inFrameRead(t, out) {                    // 老→新：dims ['t', …帧轴]，shape [count, …帧shape]
+  const total = t.count * t.n;
+  const a = (out && out.length >= total) ? out : new Float64Array(total);
+  for (let k = 0; k < t.count; k++) {
+    const src = (((t.head - t.count + k) % t.cap) + t.cap) % t.cap;
+    for (let i = 0; i < t.n; i++) a[k * t.n + i] = t.buf[src * t.n + i];
+  }
+  a.count = t.count; a.n = t.n;
+  const fshape = t.frameShape || [t.n];
+  a.shape = [t.count].concat(fshape);
+  a.dims = ['t'].concat(t.frameDims || fshape.map((_, i) => String(i)));
   return a;
 }
 
@@ -207,7 +339,23 @@ function bindFn(mod, inst) {
   const outShape = (mod.io && mod.io.out) || 'any';
   const tapCap = inst.tap === undefined ? 0 : inst.tap;
 
+  // 输入历史（对称于输出抽头）：跨时间算子经 fs.FN_IN 只读拿到"本级最近 N 帧输入"，
+  // 不必各自 WIN/BUF 攒帧 —— 对齐、预热、长度变化统一在这里处理。
+  const inCap = inst.inTap === undefined ? 0 : (inst.inTap | 0);
+  const inTap = { n: 0, cap: inCap, buf: null, head: 0, count: 0 };
+  const IN = {
+    get count() { return inTap.count; },                 // 已到帧数（<= cap）
+    get n() { return inTap.n; },                         // 每帧长度
+    get cap() { return inTap.cap; },
+    at: (age) => inFrameAt(inTap, age),                  // age=0 最新；只读视图（subarray）
+    latest: () => inFrameAt(inTap, 0),
+    read: (out) => inFrameRead(inTap, out),              // 老→新 扁平读出（count×n）
+  };
+
   function bound(fs) {
+    fs.FN_IN = IN;                               // 本级输入历史（含当前帧；cap=0 时 count 恒 0）
+    inTapPush(inTap, fs.INPUT);                  // 旁路也照推，帧号不对齐会串窗
+
     if (inst.on === false) {                     // 停用 = 旁路：这一级的"出图"仍等于上一级
       bound.last = fs.INPUT;                     // 抽头也照记，画布上不会出现空洞
       tapPush(fs, bound, fs.INPUT);
@@ -249,6 +397,7 @@ function bindFn(mod, inst) {
   bound.last = undefined;
   bound.errors = 0;
   bound.tapCap = tapCap;
+  bound.inTap = inTap;
   bound.mod = mod;
   return bound;
 }
@@ -264,9 +413,18 @@ function compileProcessor(insts, path, opts) {
   const list = [];
 
   (insts || []).forEach((it, i) => {
+    // 输入历史开关：显式 inst.inTap > 全局 opts.inTapCap > 模块 needsFrames 时用窗长 opts.winCap。
+    // 默认 0（关）= 不给算子攒帧，零开销；跨时间算子用 needsFrames 自声明。
+    let inTap = (it.inst && it.inst.inTap);
+    if (inTap === undefined) {
+      if (opts.inTapCap !== undefined) inTap = opts.inTapCap;
+      else if (it.mod && it.mod.needsFrames) inTap = opts.winCap || 64;
+      else inTap = 0;
+    }
     const inst = Object.assign({}, it.inst, {
       key: (name) + '.' + i,
       tap: (it.inst && it.inst.tap) !== undefined ? it.inst.tap : (opts.tapCap || 0),
+      inTap: inTap,
     });
     if (it.inst && it.inst.key) inst.key = it.inst.key;     // 允许调用方显式指定（移动位置不丢状态）
     try {

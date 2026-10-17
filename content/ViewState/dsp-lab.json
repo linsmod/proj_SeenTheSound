@@ -175,7 +175,6 @@
   ],
   "view": {
     "paused": [
-      "content/My dsps/InputSwitch.json",
       "content/My dsps/untitled-2.json",
       "content/My dsps/untitled-4.json",
       "content/My dsps/untitled-6.json",
@@ -187,7 +186,6 @@
       "content/Snapshots/content_My_dsps_untitled-3.json.json"
     ],
     "shots": {
-      "content/My dsps/InputSwitch.json": "/api/shots/content_My_dsps_InputSwitch.json.png",
       "content/My dsps/untitled-2.json": "/api/shots/content_My_dsps_untitled-2.json.png",
       "content/My dsps/untitled-4.json": "/api/shots/content_My_dsps_untitled-4.json.png",
       "content/My dsps/untitled-5.json": "/api/shots/content_My_dsps_untitled-5.json.png",
@@ -228,8 +226,6 @@
         "groups": [
           {
             "tabs": [
-              "content/Templates/",
-              "content/UIControls/DropdownList.js#DropdownList",
               "content/UIControls/InputSourcePicker.js#InputSourcePicker",
               "content/UIControls/NumberBox.js#NumberBox",
               "content/My dsps/",
@@ -255,7 +251,7 @@
               "content/My dsps/untitled-2.json",
               "content/My dsps/untitled-3.json"
             ],
-            "active": "content/My dsps/untitled-3.json",
+            "active": "content/My dsps/InputSwitch.json",
             "size": 1
           }
         ],
@@ -268,7 +264,7 @@
           "untitled-9",
           "InputSwitch"
         ],
-        "active": "untitled-3"
+        "active": "InputSwitch"
       }
     },
     "render": {

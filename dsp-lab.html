@@ -831,7 +831,7 @@
         }
         ch.st = ch.st || createFrameState({});
         try {
-            const proc = compileChart({ stages }, 'chart/' + (keyOf(ch) || 'x'));
+            const proc = compileChart({ stages }, 'chart/' + (keyOf(ch) || 'x'), { winCap: CHART_N });
             if (proc.warnings.length) throw new Error(proc.warnings.join('; '));
             ch.proc = proc;
             // 关键：DSPRun 只跑 fs.DSP_ARR —— 不把编译结果塞进去，runProgram([]) 会
@@ -853,6 +853,7 @@
         const inp = new Float64Array(len);           // 旧实现工作区是 Float64，保持同一精度路径
         const src = b.buf;
         for (let i = 0; i < len; i++) inp[i] = src[i * CHART_N + idx];
+        stampShape(inp, [b.dim || (b.inputShape === 'vec12' ? 'ch' : 'bin')], [len]);   // L2：喂进链的值钉上命名轴
         ch.st.INPUT = inp;
         ch.st.PC_BINS = pcBins;                      // chroma-proj 等算子的音级映射（页面分拣口径，与缓冲共享）
         let r;
@@ -3846,6 +3847,7 @@
         for (let p = 0; p < CHART_N; p++) {
             const inp = new Float64Array(SFM_PC);          // 旧实现内部工作区是 Float64，保持一致
             for (let pc = 0; pc < SFM_PC; pc++) inp[pc] = lines[pc * CHART_N + p];
+            stampShape(inp, ['ch'], [SFM_PC]);             // L2：与 runColumn 同一口径
             st.INPUT = inp;
             let r;
             try { r = DSPRun(st); } catch (e) { return { err: `第 ${p} 帧：${e.message}` }; }

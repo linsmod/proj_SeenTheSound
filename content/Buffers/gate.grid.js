@@ -22,6 +22,7 @@
         unit: 'AHDSR 门控增益',
         role: 'input',
         inputShape: 'vec12',
+        dim: 'ch',
         note: '后端 OnsetGate（--no-gate 关闭）；对同一音级取 9 音区最大值',
 
         avail: () => gateSeen,
