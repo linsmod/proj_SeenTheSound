@@ -955,9 +955,9 @@ get: () => spec.dst[spec.key],
                 describe = w.describe || null;
                 input = w.el;
             } else if (spec.type === 'select') {
-                describe = (v) => { const o = (spec.options || []).find((o) => o.v === v); return o ? o.t : String(v); };
+                describe = (v) => { const o = UIControls.staticOptions(spec).find((o) => o.v === v); return o ? o.t : String(v); };
                 input = document.createElement('select');
-                for (const o of spec.options) {
+                for (const o of UIControls.staticOptions(spec)) {
                     const op = document.createElement('option');
                     op.value = o.v; op.textContent = o.t; input.appendChild(op);
                 }
@@ -1893,7 +1893,7 @@ get: () => spec.dst[spec.key],
                 put(sp.type + (sp.widget && sp.widget !== 'NumberBox' && sp.widget !== 'select' ? ` (${sp.widget})` : ''), true);
                 put(JSON.stringify(sp.def));
                 put(sp.type === 'select'
-                    ? ((sp.options || []).map((o) => o.v).join(' | ') || '（选项由宿主动态提供）')
+                    ? (UIControls.staticOptions(sp).map((o) => o.v).join(' | ') || '（选项由宿主动态提供）')
                     : [sp.min, sp.max].filter((x) => x != null).join(' ~ ') + (sp.step != null ? ` 步进${sp.step}` : ''));
             }
             host.appendChild(t);
@@ -3121,7 +3121,10 @@ get: () => spec.dst[spec.key],
                 // 选项随流动态生成）就原样保留 —— 运行期 chartSrcOf 会再按注册表校验一次
                 if (sp.type === 'select') {
                     let v = p[sp.key];
-                    if (sp.options && !(sp.options.some((o) => o.v === v))) v = sp.def;
+                    // 白名单只认**静态数组** options；函数形式的（如 TopK 的 dim 从值的 dims 枚举）
+                    // 与 InputSourcePicker 一样：选项由宿主动态给，这里原样保留运行期再兜底
+                    const opts = UIControls.staticOptions(sp);
+                    if (opts.length && !opts.some((o) => o.v === v)) v = sp.def;
                     p[sp.key] = (v == null) ? sp.def : v;
                     continue;
                 }

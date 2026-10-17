@@ -37,15 +37,30 @@ var copyOut = function (fs, which, data) {
  * 2) 选择：按分数降序排下标（并列取小下标 → 逐帧确定不抖动），前 k 个即选中通道
  * 3) 输出：选中位置留分数、其余清零；rest 是互补的那份
  */
-function topKApply(fs, arr, n, k, score) {
+function topKApply(fs, arr, n, k, score, emit) {
+    var compact = (emit === 'compact');
     var out = arr.slice();
     var rest = arr.slice();
+
+    // 紧凑：只要选中的 k 个，长度变 k（K=1 → 一行）。行名从输入的 coords 取（音名），没有就用下标。
+    function compactOut(idx) {
+        var names = arr.coords;
+        var labels = new Array(k);
+        var c = new Float64Array(k);
+        for (var j2 = 0; j2 < k; j2++) {
+            c[j2] = score[idx[j2]];
+            labels[j2] = (names && names[idx[j2]] != null) ? String(names[idx[j2]]) : String(idx[j2]);
+        }
+        var d = dimsOf(arr), ax = (d && d.length) ? d[d.length - 1] : 'ch';
+        stampShape(c, [ax], [k], labels);       // 行名 = 选中通道名，渲染器的行头直接可用
+        return c;
+    }
 
     if (k === 0) {                                       // 不需要排序，选中集恒空
         for (var z = 0; z < n; z++) out[z] = 0;
         copyOut(fs, 'dupOut', out);
         copyOut(fs, 'dupRest', rest);
-        return out;
+        return compact ? compactOut([]) : out;
     }
 
     var idx = new Array(n);
@@ -59,7 +74,7 @@ function topKApply(fs, arr, n, k, score) {
     stampShape(out, dimsOf(arr), shapeOf(arr), arr.coords);  // 位置保持 → 出口与输入同形，同名（音名一并带走）
     copyOut(fs, 'dupRest', rest);
     copyOut(fs, 'dupOut', out);
-    return out;
+    return compact ? compactOut(idx) : out;
 }
 
 function topKClampK(args, n) {
@@ -88,6 +103,16 @@ function topKSchema(withWindow) {
             max: (ctx) => ctx.input.length,  // 上限跟输入长度走（UI 重建时求值；存档清洗跳过 fn 边界）
         },
     }];
+    // 输出形态：位置保持（其余置 0，形状不变）还是紧凑（只留选中的 k 个）。
+    // 这一级以前是个没接线的废参数（自检里断言过"无 axis/emit 废参数"），现在接上真实行为：
+    // 紧凑输出把长度变成 k、行名带上被选中的通道名，于是 K=1 就是**一行**（行头就是那个通道名）。
+    ps.push({
+        name: 'emit', label: '输出形态', type: 'select', default: 'keep',
+        control: {
+            type: 'DropdownList',
+            options: [{ v: 'keep', t: '位置保持（其余置 0）' }, { v: 'compact', t: '紧凑（只留选中的）' }],
+        },
+    });
     if (withWindow) {
         // 沿哪根轴选：只对**二维表**（有 t 轴）才有意义，所以放窗口族里，不放单帧版。
         ps.push({
@@ -143,15 +168,15 @@ registerFunction({
     io: TOPK_IO,
 
     label: 'TopK（当前帧）',
-    description: '在当前帧里选出分数最大的 k 个通道并保留原位置（其余置 0）。只认当前帧，不读历史',
+    description: '在当前帧里选出分数最大的 k 个通道。输出形态可选"位置保持"（其余置 0，形状不变）或"紧凑"（只留选中的 k 个，行名=通道名，K=1 即一行）。只认当前帧，不读历史',
     category: TOPK_CATEGORY,
-    tags: '选择 最大 前k topk topn top 通道 channel 位置保持 单帧 frame',
+    tags: '选择 最大 前k topk topn top 通道 channel 位置保持 紧凑 compact 单帧 frame',
 
     paramSchema: topKSchema(false),
 
     f: (fs) => {
-        var arr = fs.INPUT, n = arr.length;
-        return topKApply(fs, arr, n, topKClampK(fs.FS_ARGS || {}, n), arr);
+        var arr = fs.INPUT, n = arr.length, args = fs.FS_ARGS || {};
+        return topKApply(fs, arr, n, topKClampK(args, n), arr, args.emit);
     },
 
     copyOutSchema: TOPK_PORTS,
@@ -285,7 +310,7 @@ function topKAlongTime(fs, arr, n, k, blk) {
         }
         out[c2] = mean ? a2 / idx.length : m2;
     }
-    stampShape(out, dimsOf(arr), shapeOf(arr));
+    stampShape(out, dimsOf(arr), shapeOf(arr), arr.coords);   // 同上：行名（音名）随位置一起保留
     copyOut(fs, 'dupOut', out);                        // 包络没有互补面，dupRest 不写
     return out;
 }
@@ -326,15 +351,15 @@ function topKWindowed(batched, id, label, desc, tags, state) {
             var arr = fs.INPUT, n = arr.length, args = fs.FS_ARGS || {};
             var k = topKClampK(args, n);
             var blk = topKBlock(fs, arr, n, args, batched);
-            if (!blk) return topKApply(fs, arr, n, k, arr);           // 退化：按当前帧
+            if (!blk) return topKApply(fs, arr, n, k, arr, args.emit);  // 退化：按当前帧
 
             var dims = blk.dims;
             var last = dims[dims.length - 1];                          // 帧内轴（表最后一根）
             var want = String(args.dim == null ? last : args.dim);
             var axis = (dims.indexOf(want) >= 0) ? dims.indexOf(want) : dims.length - 1;
 
-            // 沿帧内轴 → 稀疏选中集（位置保持）；沿时间轴 → 包络（无"未选中"对应物）
-            if (axis === dims.length - 1) return topKApply(fs, arr, n, k, topKChannelScore(fs, blk, n));
+            // 沿帧内轴 → 选中集（位置保持 or 紧凑，看 emit）；沿时间轴 → 包络（无"未选中"对应物，emit 不适用）
+            if (axis === dims.length - 1) return topKApply(fs, arr, n, k, topKChannelScore(fs, blk, n), args.emit);
             return topKAlongTime(fs, arr, n, k, blk);
         },
     };
@@ -342,16 +367,17 @@ function topKWindowed(batched, id, label, desc, tags, state) {
 
 /* ---------- 2) TopKWin：环形 / 滚动窗（每帧重算） ---------- */
 registerFunction(topKWindowed(false, 'TopKWin', 'TopK（滚动窗）',
-    '在最近若干帧的窗口里取 top-k，保留原位置（其余置 0）。dim 选帧内轴 → 选出最热的 k 个通道（稀疏）；'
-    + 'dim 选时间轴 → 选出最热的 k 帧，输出这些帧沿帧内轴的聚合（包络，无"未选中"对应物）。跨度可固定也可 as-is 整窗',
+    '在最近若干帧的窗口里取 top-k。输出形态可选"位置保持"（其余置 0，形状不变）或"紧凑"（只留选中的 k 个，行名=通道名）。'
+    + 'dim 选帧内轴 → 选出最热的 k 个通道；dim 选时间轴 → 选出最热的 k 帧，输出这些帧沿帧内轴的聚合（包络，emit 不适用）。跨度可固定也可 as-is 整窗',
     TOPK_TAGS + ' 环形 滚动 ring rolling',
     [{ key: '/win', shape: 'Float64Array(count*n)', note: '滚动窗的表缓冲（读 fs.FN_IN 的 [t,ch] 表，按最大长度预留复用）' },
      { key: '/scr', shape: 'Float64Array(n)', note: '逐通道分数暂存；通道数变了就重开' }]));
 
 /* ---------- 3) TopKBatch：攒批（每 span 帧一批，期内冻结） ---------- */
 registerFunction(topKWindowed(true, 'TopKBatch', 'TopK（攒批）',
-    '按不相交的批取 top-k，保留原位置（其余置 0）：每 span 帧攒满一批才算一次，批内帧沿用上一批。'
-    + 'dim 选帧内轴 → 批内最热的 k 个通道（稀疏）；dim 选时间轴 → 批内最热的 k 帧的包络。跨度可固定也可 as-is 整窗',
+    '按不相交的批取 top-k。输出形态可选"位置保持"（其余置 0）或"紧凑"（只留选中的 k 个，行名=通道名）。'
+    + '每 span 帧攒满一批才算一次，批内帧沿用上一批。'
+    + 'dim 选帧内轴 → 批内最热的 k 个通道；dim 选时间轴 → 批内最热的 k 帧的包络。跨度可固定也可 as-is 整窗',
     TOPK_TAGS + ' 批 batch 分批 节拍',
     [{ key: '/batch', shape: '{ acc: Float64Array(span*n), filled, s, ready, span }', note: '攒批缓冲：一批攒满才算一次，span 变了就重攒' },
      { key: '/scr', shape: 'Float64Array(n)', note: '逐通道分数暂存；通道数变了就重开' }]));

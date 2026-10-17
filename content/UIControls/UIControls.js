@@ -84,4 +84,13 @@
             def,
         };
     };
+
+    // 静态选项：只有数组能迭代/查表。上面**刻意放行**了函数形式的 options
+    // （选项跟着数据走，如 TopK 的 dim 从值的 dims 枚举），所以凡是"读 options"
+    // 的地方都得过这个口 —— 直接 options.some/map/for-of 会当场抛
+    // TypeError: ... is not a function（存档清洗 sanitizeStages 就这么炸过一次）。
+    // 非数组一律当"没有静态白名单"：调用方据此保留存档里的值，由控件/算子运行期兜底。
+    UIControls.staticOptions = function (spec) {
+        return (spec && Array.isArray(spec.options)) ? spec.options : [];
+    };
 })();

@@ -27,14 +27,15 @@
           "p": {}
         },
         {
-          "id": "TopKWin",
+          "id": "TopKBatch",
           "on": true,
           "p": {
-            "K": 10,
+            "K": 4,
+            "agg": "max",
             "dim": "ch",
-            "spanMode": "as-is",
             "span": 25,
-            "agg": "max"
+            "spanMode": "num",
+            "emit": "keep"
           }
         }
       ]

@@ -385,12 +385,33 @@ console.log('入口校验 / TopK axis=t');
 
   // 三个 id 都在注册表里，且参数集互不串味
   ok('三个 TopK id 都已注册', ['TopK', 'TopKWin', 'TopKBatch'].every((id) => !!getFunction(id)));
-  ok('单帧版只有 K 参数', getFunction('TopK').paramSchema.length === 1, getFunction('TopK').paramSchema.map((p) => p.name));
-  ok('窗口版带窗口参数、无 axis/emit 废参数',
-    getFunction('TopKWin').paramSchema.map((p) => p.name).join(',') === 'K,dim,spanMode,span,agg'
-    && !getFunction('TopKWin').paramSchema.some((p) => p.name === 'axis' || p.name === 'emit'),
+  // emit 从"没接线的废参数"变成真参数了（紧凑输出），所以这里改成断言它在、且位置固定
+  ok('单帧版 = K + emit', getFunction('TopK').paramSchema.map((p) => p.name).join(',') === 'K,emit',
+    getFunction('TopK').paramSchema.map((p) => p.name));
+  ok('窗口版带窗口参数、无 axis 废参数',
+    getFunction('TopKWin').paramSchema.map((p) => p.name).join(',') === 'K,emit,dim,spanMode,span,agg'
+    && !getFunction('TopKWin').paramSchema.some((p) => p.name === 'axis'),
     getFunction('TopKWin').paramSchema.map((p) => p.name));
   ok('needsFrames 只标在窗口族上', !getFunction('TopK').needsFrames && !!getFunction('TopKWin').needsFrames && !!getFunction('TopKBatch').needsFrames);
+
+  // emit=compact：只留选中的 k 个，长度变 k，行名带上被选中的通道名（K=1 → 一行）
+  const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const VEC = [0.1, 0.2, 0.3, 0.9, 0.5, 0.4, 0.7, 0.6, 0.8, 0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77];
+  const runTopKEmit = (p, coords) => runChain([{ mod: getFunction('TopK'), inst: { args: p } }],
+    stampShape(Float64Array.from(VEC), ['ch'], [VEC.length], coords === undefined ? NOTES : coords));
+  const cm1 = runTopKEmit({ K: 1, emit: 'compact' });
+  ok('compact K=1 → 只出一行', cm1.out.length === 1, Array.from(cm1.out));
+  ok('compact 的行名 = 选中通道名（0.9 在 D#）', eq(cm1.out.coords, ['D#']), cm1.out.coords);
+  const cm3 = runTopKEmit({ K: 3, emit: 'compact' });
+  ok('compact K=3 → 出三行、按分数降序', cm3.out.length === 3 && eq(Array.from(cm3.out), [0.9, 0.8, 0.77]),
+    Array.from(cm3.out));
+  ok('compact 的值 = 被选中通道的原值', eq(Array.from(cm3.out), [VEC[3], VEC[8], VEC[15]]), Array.from(cm3.out));
+  ok('compact 出口带命名轴（行数=K）', eq(cm3.out.dims, ['ch']) && eq(cm3.out.shape, [3]),
+    { dims: cm3.out.dims, shape: cm3.out.shape });
+  ok('compact 无 coords 时行名退回下标', eq(runTopKEmit({ K: 1, emit: 'compact' }, null).out.coords, ['3']),
+    runTopKEmit({ K: 1, emit: 'compact' }, null).out.coords);
+  ok('缺省仍是位置保持（老存档没有 emit 字段）', runTopKEmit({ K: 1 }).out.length === VEC.length,
+    runTopKEmit({ K: 1 }).out.length);
 }
 
 /* ---------- 11. TopK 窗口族：spanMode=as-is 与 TopKBatch（不相交分批） ---------- */
