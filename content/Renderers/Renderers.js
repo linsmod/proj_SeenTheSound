@@ -4,7 +4,10 @@
  * ChartRenderers —— 图表渲染器注册表（content/Renderers/，一个渲染器一个文件）
  *
  * 契约：renderer = { id, label, draw(ctx, view) }
- *   view 由页面打包（makeView）：{ w, h, out, ringMap, chartCount, rows, cols, colors, notes }
+ *   view 由页面打包（makeView）：
+ *     { w, h, out, ringMap, chartCount, colors, notes,
+ *       dims: ['ch','t'],          ← L2 命名轴（权威）
+ *       rows, cols }              ← 位置别名，dims 缺省时才生效
  *   渲染器只吃 view，不摸任何全局 —— 这是"组件化"的核心约束。
  *
  * 页面侧的职责（注册表不碰 DOC / 存档）：
@@ -16,6 +19,13 @@
 
     R.defaultId = 'line';
     R.map = {};
+
+    // 只有 dims 没有 rows/cols 时，从命名轴推位置（dims.length===2 即 [行, 列]）
+    R.shapeOfView = function (v) {
+        const rows = (Array.isArray(v.dims) && v.dims.length === 2) ? undefined : v.rows;
+        const cols = rows === undefined ? undefined : v.cols;
+        return { rows: rows || v.rows, cols: cols || v.cols };
+    };
 
     R.register = function (r) {
         if (!r || !r.id || typeof r.draw !== 'function') throw new Error('register: 渲染器需要 { id, label, draw }');

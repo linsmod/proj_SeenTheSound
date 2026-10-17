@@ -20,7 +20,7 @@
         unit: '电平（-100..-30 dBFS 线性映射，均值折叠）',
         role: 'input',
         inputShape: 'vec12',
-        dim: 'ch',
+        dims: ['ch', 't'],
         note: 'pcBins 内 u8 均值 / 255；弱 bin 会稀释强 bin（峰不突出），要峰值口径用 chroma-proj(mode=max)',
 
         writeColumn(idx, env) {

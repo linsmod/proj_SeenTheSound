@@ -117,6 +117,7 @@
         return {
             w, h, out: b.buf, ringMap: env.ringMap(), chartCount: b.n,
             rows: b.channels, cols: b.n, colors: env.SEMI_RGB, notes: env.NOTE_NAMES,
+            dims: b.dims || null,               // L2 命名轴：直接沿用 Buffer 的契约
         };
     }
 

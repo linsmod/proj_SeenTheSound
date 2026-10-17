@@ -46,6 +46,8 @@ registerFunction({
     if (!o || o.length !== 12) o = rec.value = new Float64Array(12);
     const r = groupReduce(a, fs.PC_BINS, p.mode);
     for (let pc = 0; pc < 12; pc++) o[pc] = r[pc];
+    // 出口形状与 bin 级输入不同（变维），搬运规则不会替我们盖 —— 本级显式声明出口是 12 音级
+    stampShape(o, ['ch'], [12]);
     return o;
   },
 });

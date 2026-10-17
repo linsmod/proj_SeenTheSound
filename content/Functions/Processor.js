@@ -5,8 +5,13 @@
  *
  * 分层：
  *   模块(Function)  = 纯函数 + 声明式元数据          → Ops.js / TopK.js
- *   绑定(bind)      = 模块 + 实例 → (fs)=>value      → Compile.js
+ *   绑定(bind)      = 模块 + 实例 → (fs)=>投影       → Compile.js
  *   运行(runProgram)= 顺序执行一串 processor           ← 本文件
+ *
+ * fs 上由 Compile 逐级维护的槽：
+ *   INPUT   当前投影（数组）        VALUE  当前值（data + shape/dims）
+ *   FN_KEY  实例命名空间            FN_IN  本级只读输入历史（含当前帧）
+ *   FS_ARGS / DSP_PORTS / FN_SWITCHes  参数、端口描述符、端口数据槽与开关
  *
  * 资源注册：BUF / WIN / ST
  * - key 必须静态（不能拼帧号/输入内容），但可以拼实例路径 fs.FN_KEY
@@ -21,8 +26,10 @@ function ensureRegistries(fs) {
   if (typeof fs.now !== 'function') fs.now = () => Date.now();
   if (!Number.isFinite(fs.DSP_FRAMES)) fs.DSP_FRAMES = 0;
   if (!Number.isFinite(fs.MAX_STEPS))  fs.MAX_STEPS = 1e6;
-  // 一帧一份命名寄存器（接线用）；每帧开头由 DSPRun 清空
-  if (!fs.REG) fs.REG = Object.create(null);
+// 一帧一份命名寄存器（接线用）；每帧开头由 DSPRun 清空
+    if (!fs.REG) fs.REG = Object.create(null);
+    // 当前流的"值"（data + shape/dims）：Compile 的 bound 逐级更新，只认同一个数组对象的延续
+    if (!('VALUE' in fs)) fs.VALUE = null;
   // 可重入入口：高阶函数（mapEach / window / crossfade）靠它跑子链
   if (typeof fs.run !== 'function') fs.run = (program, input) => runProgram(program, input, fs);
   if (typeof fs.read !== 'function')  fs.read  = (name) => fs.REG[name];

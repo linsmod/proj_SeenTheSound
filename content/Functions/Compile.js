@@ -4,14 +4,25 @@
  * 编译层：把「模块 + 实例配置」编译成 DSPRun 认的 processor.functions
  *
  *   模块  mod  = 函数本体 + 元数据（id / kind / io / paramSchema / copyOutSchema）
- *   实例  inst = { on, args, switches, wired, tap, key }
- *   产物  bound = (fs) => value        ← 运行时唯一认的签名
+ *   实例  inst = { on, args, switches, wired, tap, inTap, key }
+ *   产物  bound = (fs) => array        ← 运行时唯一认的签名（数组 = 值的投影）
  *
- * 这一层负责四件事：
+ * 这一层负责五件事：
  *   1) 适配：scalar / vector / plain / sink 四种写法统一成 (fs)=>value
- *   2) 注入：参数默认值、端口描述符与数据槽、实例命名空间 fs.FN_KEY
- *   3) 校验：进出形状（io）对不上就旁路并记 fs.ERROR，不炸整帧
+ *   2) 注入：参数默认值、端口描述符与数据槽、实例命名空间 fs.FN_KEY、只读输入历史 fs.FN_IN
+ *   3) 校验：输出形状（io）对不上就旁路并记 fs.ERROR，不炸整帧
  *   4) 抽头：bound.last / bound.hist 给"每级出图"用
+ *   5) **值契约**：形状/轴名随值流动（见下）
+ *
+ * ---------- 值契约（L2 命名轴）----------
+ * 值 = { data, shape, dims, coords, ndim }（make()），数组只是它的投影。
+ * 算子照旧拿数组、照旧 a[i]；改形状就显式盖章（stampShape）。
+ * 出口搬运规则只有一条，集中在 toValue()：
+ *   自带 shape → 尊重 ｜ 与输入同长度且无 shape → 继承输入 ｜ 长度不同 → 不乱盖
+ * 于是"造新数组就丢轴名"这件事在结构上不再可能发生。
+ *
+ * specOf() 是统一读取口径，认三种来源：值 / 盖了 .shape 的数组（页面→链的运输）/ Buffer。
+ * 轴名与 /api/sources 的 dims 同名（ch / pc / bin / t …）。
  *
  * 载入顺序：Processor.js → Compile.js → 各模块（Ops.js / TopK.js …）
  * ============================================================ */
@@ -83,7 +94,11 @@ function numel(shape) { let n = 1; for (let i = 0; i < shape.length; i++) n *= s
 function stampShape(v, dims, shape, coords) {
   if (!isNumArrayLike(v)) return v;
   v.shape = (Array.isArray(shape) && shape.length) ? shape.slice() : [v.length];
-  if (Array.isArray(dims) && dims.length) v.dims = dims.slice();
+  if (Array.isArray(dims) && dims.length) {
+    if (dims.length !== v.shape.length)                    // 静默丢轴名是最难查的一类错，直接喊
+      throw new Error(`stampShape: dims [${dims}] 与 shape [${v.shape}] 维数不符`);
+    v.dims = dims.slice();
+  }
   if (coords) v.coords = coords;
   return v;
 }
@@ -101,6 +116,77 @@ function reshape(v, dims, shape) {
   const s = Array.isArray(shape) ? shape : [shape];
   if (numel(s) !== v.length) return null;
   return stampShape(v, dims, s);
+}
+
+/* ---------- 值：一等契约 { data, shape, dims, coords, ndim } ----------
+ * 算子与渲染拿到的是**值**；数组只是它的投影（data）。所有"造新值"的路径都过
+ * make()/toValue()，形状不可能再漏搬 —— 这是把维度从"谁记得谁 copy"变成契约的关键。
+ *
+ * 三种读取口径统一到 specOf()：值对象 / 盖了 .shape 的数组（页面→链的运输）/ Buffer。
+ * 算子仍然拿数组（fs.INPUT、a），可以照旧 a[i]；想改形状就显式盖章。
+ */
+function make(data, spec) {
+  spec = spec || {};
+  const v = { data, coords: spec.coords || null, shape: null, dims: null, ndim: 0 };
+  if (typeof data === 'number') { v.shape = []; v.ndim = 0; }
+  else if (isNumArrayLike(data)) {
+    const sp = (Array.isArray(spec.shape) && spec.shape.length) ? spec.shape : [data.length];
+    if (numel(sp) !== data.length) throw new Error(`make: shape [${sp}] 与长度 ${data.length} 不符`);
+    v.shape = sp.slice(); v.ndim = sp.length;
+  }
+  if (Array.isArray(spec.dims) && spec.dims.length === v.ndim) v.dims = spec.dims.slice();
+  return v;
+}
+
+// 统一读取：值 / 数组（盖了 shape 的运输口径）/ Buffer（layout 是分配细节，dims 才是契约）
+function specOf(x) {
+  if (x == null) return null;
+  if (typeof x === 'number') return { shape: [], dims: null, coords: null };
+  if (x.data !== undefined && !isNumArrayLike(x))
+    return { shape: x.shape, dims: x.dims, coords: x.coords || null };
+  if (isNumArrayLike(x))
+    return {
+      shape: (Array.isArray(x.shape) && x.shape.length) ? x.shape : [x.length],
+      dims: (Array.isArray(x.dims) && x.dims.length) ? x.dims : null,
+      coords: x.coords || null,
+    };
+  if (typeof x.channels === 'number' && typeof x.n === 'number') {
+    return {
+      shape: (Array.isArray(x.shape) && x.shape.length) ? x.shape : [x.channels, x.n],
+      dims: (Array.isArray(x.dims) && x.dims.length) ? x.dims : null,
+      coords: x.coords || null,
+    };
+  }
+  return null;
+}
+
+// 投影回数组（顺手把 spec 盖上去，老的 v.shape 读法继续可用）
+function project(v) {
+  if (v == null) return v;
+  if (v.data === undefined) return v;              // 已经是数组
+  if (isNumArrayLike(v.data)) {
+    if (v.shape) v.data.shape = v.shape.slice();
+    if (v.dims) v.data.dims = v.dims.slice();
+  }
+  return v.data;
+}
+
+/* 出口搬运规则（唯一一条，不给绕过）：
+ *   返回值自带 shape        → 尊重（算子显式声明了形状）
+ *   与输入同长度且无 shape   → 自动继承输入的 shape/dims
+ *   长度不同（改了形状）     → 不乱盖，交由算子自己盖章
+ */
+function toValue(out, hint) {
+  if (out === undefined || out === null) return null;
+  if (typeof out === 'number') return make(out, {});
+  if (isNumArrayLike(out)) {
+    if (Array.isArray(out.shape) && out.shape.length) return make(out, specOf(out));
+    if (hint && hint.data && hint.data.length === out.length)
+      return make(out, { shape: hint.shape, dims: hint.dims, coords: hint.coords });
+    return make(out, { shape: [out.length] });
+  }
+  if (out.data !== undefined) return out;          // 已经是值
+  return make(out, {});
 }
 
 // 轴语法：'ch=12' | 'ch' | '12' | '*' | 'ch=*'
@@ -131,24 +217,24 @@ function parseShapeSpec(spec) {
 
 function shapeOk(v, shape) {
   if (!shape || shape === 'any') return true;
-  if (shape === 'scalar') return typeof v === 'number';
-  if (shape === 'num[]') return isNumArrayLike(v);
-  if (shape === 'pcm') return isNumArrayLike(v) && v.length > 0;
+  const data = (v && v.data !== undefined && !isNumArrayLike(v)) ? v.data : v;   // 值 → 投影；数组原样
+  if (shape === 'scalar') return typeof data === 'number';
+  if (shape === 'num[]') return isNumArrayLike(data);
+  if (shape === 'pcm') return isNumArrayLike(data) && data.length > 0;
   const mv = SHAPE_RE_VEC.exec(shape);
-  if (mv) return isNumArrayLike(v) && v.length === Number(mv[1]);
+  if (mv) return isNumArrayLike(data) && data.length === Number(mv[1]);
 
   const spec = parseShapeSpec(shape);               // L2：[ch=12, t=*]
   if (spec) {
-    if (!spec.axes.length) return typeof v === 'number';
-    if (!isNumArrayLike(v)) return false;
-    const vs = shapeOf(v);
-    if (vs.length !== spec.axes.length) return false;
-    if (numel(vs) !== v.length) return false;       // shape 与 length 自洽
-    const vd = dimsOf(v);
+    if (!spec.axes.length) return typeof data === 'number';
+    if (!isNumArrayLike(data)) return false;
+    const s = specOf(v);
+    if (!s || !s.shape || s.shape.length !== spec.axes.length) return false;
+    if (numel(s.shape) !== data.length) return false;   // shape 与 length 自洽
     for (let i = 0; i < spec.axes.length; i++) {
       const ax = spec.axes[i];
-      if (ax.size !== null && vs[i] !== ax.size) return false;
-      if (ax.name !== null && vd && vd[i] !== ax.name) return false;   // 有名字才比名字（裸数组宽松）
+      if (ax.size !== null && s.shape[i] !== ax.size) return false;
+      if (ax.name !== null && s.dims && s.dims[i] !== ax.name) return false;   // 有名字才比名字
     }
     return true;
   }
@@ -159,10 +245,16 @@ function describe(v) {
   if (v === null) return 'null';
   if (v === undefined) return 'undefined';
   if (typeof v === 'number') return 'number';
-  if (typeof v === 'object' && typeof v.length === 'number') {
-    const name = (v.constructor && v.constructor.name) || 'array';
-    const sh = v.shape ? `[${v.shape.join(',')}]` : String(v.length);
+  if (v && typeof v === 'object' && v.data !== undefined && !isNumArrayLike(v)) {
+    if (typeof v.data === 'number') return 'number';
+    const name = (v.data.constructor && v.data.constructor.name) || 'array';
+    const sh = v.shape ? `[${v.shape.join(',')}]` : String(v.data && v.data.length);
     return `${name}${sh}${v.dims ? '(' + v.dims.join(',') + ')' : ''}`;
+  }
+  if (typeof v === 'object' && typeof v.length === 'number') {
+    const s = specOf(v) || { shape: [v.length], dims: null };
+    const name = (v.constructor && v.constructor.name) || 'array';
+    return `${name}[${s.shape.join(',')}]${s.dims ? '(' + s.dims.join(',') + ')' : ''}`;
   }
   return typeof v;
 }
@@ -248,6 +340,11 @@ function tapHistory(b, out) {
     for (let i = 0; i < h.n; i++) a[k * h.n + i] = h.buf[src * h.n + i];
   }
   a.count = h.count; a.n = h.n;
+  const sp = b.lastSpec;                       // 与输入历史同口径：['t', …帧轴]
+  if (sp && sp.shape) {
+    a.shape = [h.count].concat(sp.shape);
+    a.dims = ['t'].concat(sp.dims || sp.shape.map((_, i) => String(i)));
+  }
   return a;
 }
 
@@ -356,9 +453,14 @@ function bindFn(mod, inst) {
     fs.FN_IN = IN;                               // 本级输入历史（含当前帧；cap=0 时 count 恒 0）
     inTapPush(inTap, fs.INPUT);                  // 旁路也照推，帧号不对齐会串窗
 
+    // 输入值：fs.VALUE 是上一级留下的值；只有"就是同一个数组"才认（跨帧/跨链不会串）。
+    const prev = fs.VALUE;
+    const inVal = (prev && prev.data === fs.INPUT) ? prev : toValue(fs.INPUT, null);
+
     if (inst.on === false) {                     // 停用 = 旁路：这一级的"出图"仍等于上一级
       bound.last = fs.INPUT;                     // 抽头也照记，画布上不会出现空洞
       tapPush(fs, bound, fs.INPUT);
+      fs.VALUE = inVal;
       return fs.INPUT;
     }
 
@@ -373,18 +475,25 @@ function bindFn(mod, inst) {
     } catch (e) {
       bound.errors++;
       fs.ERROR = { key, id, msg: String((e && e.message) || e) };
-      return fs.INPUT;                           // 出错 = 旁路，让后面的链继续跑
+      fs.VALUE = inVal;                          // 出错 = 旁路，让后面的链继续跑
+      return fs.INPUT;
     }
     if (out === undefined) out = fs.INPUT;       // sink 类没返回值
 
-    if (!shapeOk(out, outShape)) {
+    // 出口搬运规则在 toValue 里（同长度自动继承、显式 shape 优先、长度变了不乱盖）
+    const v = toValue(out, inVal);
+    if (!shapeOk(v, outShape)) {
       bound.errors++;
-      fs.ERROR = { key, id, msg: `输出形状不符：期望 ${outShape}，实际 ${describe(out)}` };
+      fs.ERROR = { key, id, msg: `输出形状不符：期望 ${outShape}，实际 ${describe(v)}` };
+      fs.VALUE = inVal;
       return fs.INPUT;
     }
-    bound.last = out;
-    tapPush(fs, bound, out);
-    return out;
+    const data = project(v);                     // 投影回数组喂下一级；spec 一并盖上
+    fs.VALUE = v;
+    bound.lastSpec = { shape: v.shape, dims: v.dims, coords: v.coords };
+    bound.last = data;
+    tapPush(fs, bound, data);
+    return data;
   }
 
   // 暴露给编辑器 / 调试

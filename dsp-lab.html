@@ -377,6 +377,11 @@
     // ---------- 常量（与主面板同一数据口径） ----------
     const CHART_SEC = 5, CHART_HZ = 50, CHART_N = CHART_SEC * CHART_HZ, SFM_PC = 12;
     const KEY_LO = 21, KEY_HI = 108;
+    // "12 音级 × N 帧"的窗口缓冲：通道主序 out[pc*N + 列]，并带上 L2 命名轴 [ch, t]。
+    // 所有画布/基准线/快照共用这一个构造器 —— 窗口表的形状契约只此一处。
+    function newWindowBuf(cols) {
+        return stampShape(new Float32Array(SFM_PC * cols), ['ch', 't'], [SFM_PC, cols]);
+    }
     // A4 音准参考：以主面板的 localStorage['a4Ref'] 为准（同源跨页共享），本页不重复提供切换控件。
     // 主面板改 A4 后 storage 事件在同源其他页面触发 → 跟随；pcBins 缓存键含 A4，下一帧自动重建映射。
     let A4 = (() => { try { return parseFloat(localStorage.getItem('a4Ref')) || 440; } catch (e) { return 440; } })();
@@ -853,7 +858,8 @@
         const inp = new Float64Array(len);           // 旧实现工作区是 Float64，保持同一精度路径
         const src = b.buf;
         for (let i = 0; i < len; i++) inp[i] = src[i * CHART_N + idx];
-        stampShape(inp, [b.dim || (b.inputShape === 'vec12' ? 'ch' : 'bin')], [len]);   // L2：喂进链的值钉上命名轴
+        const dim = (b.dims && b.dims[0]) || (b.inputShape === 'vec12' ? 'ch' : 'bin');   // 帧内轴名取自 Buffer 契约
+        stampShape(inp, [dim], [len]);                     // L2：喂进链的值钉上命名轴
         ch.st.INPUT = inp;
         ch.st.PC_BINS = pcBins;                      // chroma-proj 等算子的音级映射（页面分拣口径，与缓冲共享）
         let r;
@@ -1014,7 +1020,7 @@
             pcBins[((note % 12) + 12) % 12].push(i);
         }
     }
-    const sfmLines = new Float32Array(SFM_PC * CHART_N);   // （保留名）当前输入源的窗口序重排，自检基准在用
+    const sfmLines = newWindowBuf(CHART_N);   // （保留名）当前输入源的窗口序重排，自检基准在用
     // ---------- 链输入源：数据面在 content/Buffers/（注册表见 Buffers.js），页面只认 id ----------
     // 三个 vec12 源同布局同值域，链和画布完全不感知换了源；写入点在各缓冲模块的 writeColumn，
     // 页面只负责列节拍（Buffers.writeColumn）与随流分发（Buffers.onMessage）。
@@ -1035,7 +1041,7 @@
     // 某个源的窗口序基准线（现算现用：12×250 一次循环，自检跑十几遍也无所谓）
     function linesOf(srcId) {
         const src = (Buffers.get(srcId) || Buffers.get('sfm.matrix')).buf;
-        const out = new Float32Array(SFM_PC * CHART_N);
+        const out = newWindowBuf(CHART_N);
         for (let pc = 0; pc < SFM_PC; pc++) {
             const base = pc * CHART_N;
             for (let p = 0; p < chartCount; p++) out[base + p] = src[base + ((chartWrite + p) % CHART_N)];
@@ -2133,7 +2139,7 @@
         card.addEventListener('dblclick', () => open({ file: t.file }));
         p.el.appendChild(card);
         const ch = {
-            file: t.file, stages, out: new Float32Array(SFM_PC * CHART_N), w: 0, h: LIST_C_H,
+            file: t.file, stages, out: newWindowBuf(CHART_N), w: 0, h: LIST_C_H,
             cv, ctx: cv.getContext('2d'), pipeEl: pp, card, isView: true,
             render: renderOf(t.file),
         };
@@ -2279,7 +2285,7 @@
         mk('← 列表', '回到 ' + dir + ' 的列表视图', () => open({ file: dir }));
         mk('✕ 关闭', '回到默认目录列表（content/Templates/）', () => open({ file: '' }));
         const ch = {
-            file, stages, out: new Float32Array(SFM_PC * CHART_N), w: 0, h: ONE_C_H,
+            file, stages, out: newWindowBuf(CHART_N), w: 0, h: ONE_C_H,
             cv, ctx: cv.getContext('2d'), pipeEl: null, card: host, isView: true,
             render: renderOf(file),
         };
@@ -2948,6 +2954,7 @@
             stages: (ch.stages || []).map((s) => ({ id: s.id, on: s.on !== false, p: s.p || {} })),
             rows: SFM_PC,
             cols: CHART_N,
+            dims: ['ch', 't'],                  // L2 命名轴（与 makeView/Buffer 同口径）
             notes: NOTE_NAMES.slice(),
             layout: 'out[pc * cols + col]',
             chartWrite,
@@ -3420,7 +3427,7 @@
     // 输出图：就是右栏上半身那块画布（HTML 里已就位，高度与左格画布一致）。
     // 数值上必然等于末级卡（都是跑完全部 N 级），但它不随逐级收起/展开，也不随滚动移出视野，
     // 所以单独留在上半身当"当前这一格的最终结果"。不需要卡片包裹，也没有额外标签。
-    const labOut = { stages: [], out: new Float32Array(SFM_PC * CHART_N), w: 0, h: CH, hidden: false };
+    const labOut = { stages: [], out: newWindowBuf(CHART_N), w: 0, h: CH, hidden: false };
     labOut.cv = document.getElementById('labCanvas');
     labOut.ctx = labOut.cv.getContext('2d');
     labOut.stages = DRAFT ? DRAFT.stages.slice() : [];   // 空态下没有草稿，逐级卡与画布都空转
@@ -3545,7 +3552,7 @@
             const ch = {
                 stages: S.slice(0, k),             // 前 k 级；元素是同一批对象引用，改参数即时生效
                 stagesRef: S,                      // 记住建卡时的级联数组：折叠/hint 刷新只读它，不依赖当前选中项
-                out: new Float32Array(SFM_PC * CHART_N),
+                out: newWindowBuf(CHART_N),
                 w: 0, h: LAB_C_H,
                 cv, ctx: cv.getContext('2d'),
                 card, caret, opEl, enEl: en, selEl: sel, labK: k,
@@ -3740,6 +3747,7 @@
         return {
             w: ch.w, h: ch.h, out: ch.out, ringMap, chartCount,
             rows: SFM_PC, cols: CHART_N, colors: SEMI_RGB, notes: NOTE_NAMES,
+            dims: ['ch', 't'],                    // L2 命名轴（rows/cols 保留为位置别名）
         };
     }
     function drawChart(ch) {
@@ -3831,7 +3839,7 @@
         const oldPathOk = (s) => OPS[s.id] && OPS[s.id].f && !OPS[s.id].needsFs;
         if (!stages.every((s) => oldPathOk(s)))
             return { err: '含 plain/sink 或跨帧状态算子：旧路径不可比，跳过' };
-        const oldOut = new Float32Array(SFM_PC * CHART_N);
+        const oldOut = newWindowBuf(CHART_N);
         // 基准线按这张图**自己的源**现算（链里的 input 级声明；没写 → 全局默认）
         const lines = linesOf(chartSrcOf(ch.stages));
         computeChart({ out: oldOut, stages }, lines);      // 旧路径（复用 pipeTmp；同步执行，打完即回）
@@ -3843,7 +3851,7 @@
 
         const st = createFrameState({});
         st.DSP_ARR = [proc];
-        const newOut = new Float32Array(SFM_PC * CHART_N);
+        const newOut = newWindowBuf(CHART_N);
         for (let p = 0; p < CHART_N; p++) {
             const inp = new Float64Array(SFM_PC);          // 旧实现内部工作区是 Float64，保持一致
             for (let pc = 0; pc < SFM_PC; pc++) inp[pc] = lines[pc * CHART_N + p];
@@ -3927,7 +3935,7 @@
                 if (!ch.proc) continue;
                 const stages = (ch.stages || []).map((s) => ({ id: s.id, on: s.on !== false, p: s.p || {} }));
                 if (!stages.every((s) => OPS[s.id] && OPS[s.id].f && !OPS[s.id].needsFs)) continue;   // 旧路径不可比：跳过
-                const ref = new Float32Array(SFM_PC * CHART_N);
+                const ref = newWindowBuf(CHART_N);
                 computeChart({ out: ref, stages }, linesOf(chartSrcOf(ch.stages)));   // 基准按本图的源现算
 
                 const diff = () => {

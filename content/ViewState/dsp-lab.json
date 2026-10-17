@@ -268,7 +268,7 @@
       }
     },
     "render": {
-      "content/My dsps/InputSwitch.json": "bars",
+      "content/My dsps/InputSwitch.json": "heatmap",
       "content/My dsps/untitled.json": "line",
       "content/Templates/inv+log+rescale.json": "line",
       "content/Templates/inv+pow+rescale.json": "line",

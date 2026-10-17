@@ -25,7 +25,7 @@
         unit: '电平（-100..-30 dBFS 线性映射）',
         role: 'input',
         inputShape: 'num[]',
-        dim: 'bin',
+        dims: ['bin', 't'],
         note: '有效通道 = 当前 bin 数（binLen()）；通道上限 4096 = FFT bin 上限，CQT 模式远低于此',
 
         binLen: () => binLen,

@@ -301,5 +301,45 @@ console.log('L2 命名轴');
   ok('out [ch=12] 不符 → 旁路并记错', rb.st.ERROR && rb.out.length === 12 && rb.out[0] === 7, rb.st.ERROR && rb.st.ERROR.msg);
 }
 
+/* ---------- 9. 值契约 Value：make/specOf/project/toValue + 搬运规则 ---------- */
+console.log('值契约 Value');
+{
+  const v = make(Float64Array.from([1, 2, 3]), { shape: [3], dims: ['ch'] });
+  ok('make 装 shape/dims/ndim', v.shape[0] === 3 && v.dims[0] === 'ch' && v.ndim === 1);
+  ok('make shape 与长度不符 → 抛', (() => { try { make(new Float64Array(4), { shape: [3] }); return false; } catch (e) { return /不符/.test(e.message); } })());
+  ok('project 回数组并盖上 spec', (() => { const a = project(v); return a === v.data && a.shape[0] === 3 && a.dims[0] === 'ch'; })());
+
+  // specOf 三口径统一：值 / 数组 / Buffer
+  ok('specOf(值)', specOf(v).dims[0] === 'ch');
+  ok('specOf(裸数组 → 按一维、无 dims)', eq(specOf(Float64Array.from([1, 2])).shape, [2]) && specOf(Float64Array.from([1, 2])).dims === null);
+  ok('specOf(Buffer 带 dims)', eq(specOf({ channels: 12, n: 250, dims: ['ch', 't'] }).shape, [12, 250]) && eq(specOf({ channels: 12, n: 250, dims: ['ch', 't'] }).dims, ['ch', 't']));
+  ok('specOf(Buffer 无 dims → 按 layout 推 shape)', eq(specOf({ channels: 3, n: 4 }).shape, [3, 4]));
+
+  // 搬运规则（三条，一个入口）
+  const hint = make(Float64Array.from([1, 2, 3]), { shape: [3], dims: ['ch'] });
+  ok('同长度无 shape → 自动继承', eq(toValue(Float64Array.from([4, 5, 6]), hint).dims, ['ch']));
+  const diff = toValue(Float64Array.from([4, 5, 6, 7, 8]), hint);
+  ok('长度不同 → 不乱盖', diff.dims === null && eq(diff.shape, [5]));
+  const kept = toValue(stampShape(Float64Array.from([4, 5]), ['t', 'ch'], [1, 2]), hint);
+  ok('自带 shape → 尊重算子', eq(kept.dims, ['t', 'ch']) && eq(kept.shape, [1, 2]));
+  ok('stampShape 维数不符 → 抛（不静默丢轴名）', (() => { try { stampShape(new Float64Array(2), ['t', 'ch']); return false; } catch (e) { return /维数不符/.test(e.message); } })());
+  ok('toValue(数字)', toValue(3.5, hint).data === 3.5);
+
+  // 端到端：plain 算子返回等长新数组 → 命名轴自动跟到出口
+  registerFunction({ id: 'Carry', kind: 'plain', io: { in: 'any', out: 'any' }, f: (fs) => Array.from(fs.INPUT) });
+  const stc = mkFS();
+  stc.DSP_ARR = [compileChart({ stages: [{ id: 'Carry', on: true, p: {} }] }, 'carry')];
+  stc.INPUT = stampShape(Float64Array.from([1, 2, 3]), ['ch'], [3]);
+  const oc = DSPRun(stc);
+  ok('端到端：元信息一路到出口', oc.dims && oc.dims[0] === 'ch' && oc.shape[0] === 3, { dims: oc.dims, shape: oc.shape });
+
+  // 输出抽头与输入历史同口径：[t, …帧轴]
+  const sth = mkFS();
+  sth.DSP_ARR = [compileChart({ stages: [{ id: 'inv', on: true, p: {} }] }, 'th', { tapCap: 3 })];
+  for (let i = 0; i < 2; i++) { sth.INPUT = stampShape(Float64Array.from(Array(12).fill(0)), ['ch'], [12]); sth.INPUT[0] = i; DSPRun(sth); }
+  const h2 = tapHistory(sth.DSP_ARR[0].instances[0]);
+  ok('输出抽头 dims = [t, ch]', h2 && h2.dims && eq(h2.dims, ['t', 'ch']) && eq(h2.shape, [2, 12]), h2 && { dims: h2.dims, shape: h2.shape });
+}
+
 console.log(`\n通过 ${pass}，失败 ${fail}。`);
 process.exit(fail === 0 ? 0 : 1);
