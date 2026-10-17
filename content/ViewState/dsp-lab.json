@@ -224,7 +224,6 @@
         "groups": [
           {
             "tabs": [
-              "content/UIControls/InputSourcePicker.js#InputSourcePicker",
               "content/UIControls/NumberBox.js#NumberBox",
               "content/My dsps/",
               "content/Snapshots/content_My_dsps_untitled-9.json.json",
@@ -250,7 +249,7 @@
               "content/My dsps/untitled-3.json",
               "content/Templates/"
             ],
-            "active": "content/My dsps/untitled-2.json",
+            "active": "content/Buffers/",
             "size": 1
           }
         ],
@@ -269,11 +268,12 @@
     },
     "render": {
       "content/My dsps/InputSwitch.json": "heatmap",
+      "content/My dsps/untitled-10.json": "bandwidth",
+      "content/My dsps/untitled-2.json": "line",
       "content/My dsps/untitled.json": "line",
       "content/Templates/inv+log+rescale.json": "line",
       "content/Templates/inv+pow+rescale.json": "line",
-      "content/ViewState/dsp-lab.json": "bars",
-      "content/My dsps/untitled-2.json": "line"
+      "content/ViewState/dsp-lab.json": "bars"
     },
     "input": "sfm.matrix"
   }

@@ -15,7 +15,7 @@
 (function () {
     const LIVE = [];   // 已挂载实例
 
-    const MODES = ['heatmap', 'wave', 'line', 'bars'];
+    const MODES = ['heatmap', 'wave', 'line', 'bars', 'bandwidth'];
     const nextMode = (m) => MODES[(MODES.indexOf(m) + 1) % MODES.length];
 
     Views.registerView({
