@@ -167,6 +167,9 @@ function project(v) {
   if (isNumArrayLike(v.data)) {
     if (v.shape) v.data.shape = v.shape.slice();
     if (v.dims) v.data.dims = v.dims.slice();
+    // coords（逐元素名，如 12 音级的 C…B）同样要过投影 —— 只搬 shape/dims 的话，
+    // 行名到渲染器那一层就断了（数组只剩长度，标签无处可取）
+    if (v.coords) v.data.coords = v.coords;
   }
   return v.data;
 }

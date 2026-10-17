@@ -367,6 +367,7 @@
 <script src="/content/Renderers/heatmap.js"></script>
 <script src="/content/Renderers/wave.js"></script>
 <script src="/content/Renderers/bandwidth.js"></script>
+<script src="/content/Renderers/table.js"></script>
 <!-- 面板视图（机制可视化 / 默认文本视图）：一个视图一个文件；目录的 $treeNode.json 用 viewtype 指到这里 -->
 <script src="/content/Views/Views.js"></script>
 <script src="/content/Views/bufview.js"></script>
@@ -862,7 +863,9 @@
         const src = b.buf;
         for (let i = 0; i < len; i++) inp[i] = src[i * CHART_N + idx];
         const dim = (b.dims && b.dims[0]) || (b.inputShape === 'vec12' ? 'ch' : 'bin');   // 帧内轴名取自 Buffer 契约
-        stampShape(inp, [dim], [len]);                     // L2：喂进链的值钉上命名轴
+        // 源这一层就把逐元素名（音名）盖上：coords 会随值流过整条链（copyOf/toValue 都搬它），
+        // 渲染器于是能对任意行报出名字，不必知道自己吃的是不是 12 音级。bin 轴暂不命名。
+        stampShape(inp, [dim], [len], (dim === 'ch' && len === SFM_PC) ? NOTE_NAMES : null);
         ch.st.INPUT = inp;
         ch.st.PC_BINS = pcBins;                      // chroma-proj 等算子的音级映射（页面分拣口径，与缓冲共享）
         let r;
@@ -870,7 +873,32 @@
         catch (e) { ch.procErr = String((e && e.message) || e); return; }
         if (ch.st.ERROR) { ch.procErr = ch.st.ERROR.key + ' ' + ch.st.ERROR.msg; return; }
         const out = ch.out;
-        for (let pc = 0; pc < SFM_PC; pc++) out[pc * CHART_N + idx] = Math.max(0, Math.min(1, r[pc]));
+        // 行数跟随链的实际输出（不是写死 12）：vec12 链 = 12 行；标量链（plain 返回数字）= 1 行；
+        // "每帧出 k 个数"的链（如 MinMaxBand）= k 行。空出来的旧行清 0，不给渲染器留残影。
+        const vals = (typeof r === 'number') ? [r] : r;
+        const n = vals ? vals.length : 0;
+        if (n > SFM_PC) {   // 窗口缓冲按 SFM_PC 行分配：超了只能记错，不静默截断（截断会画出假数据）
+            ch.procErr = `链输出 ${n} 行，超出窗口的 ${SFM_PC} 行`;
+            return;
+        }
+        for (let pc = 0; pc < SFM_PC; pc++) {
+            const v = pc < n ? vals[pc] : 0;
+            out[pc * CHART_N + idx] = Math.max(0, Math.min(1, v));
+        }
+        // 轴名/行名跟着值走（L2）：dims 说"哪根轴"，coords 说"每个元素叫什么"（音名 / min / max）
+        const vv = ch.st.VALUE;
+        const dims = (vv && Array.isArray(vv.dims) && vv.dims.length === 2)
+            ? vv.dims.slice()
+            : [(vv && vv.dims && vv.dims[0]) || (n === 1 ? 'v' : 'ch'), 't'];
+        // 行数变了才整窗重算；coords 每帧都是新数组，不能拿它判"变了"（会永远重算）
+        if (ch.rows !== n) {
+            ch.rows = n;
+            ch.dims = dims;
+            ch.lastIdx = null;
+            ch.lastSeq = null;
+        }
+        const crd = vv && vv.coords;
+        if (crd !== ch.coords) ch.coords = crd;          // 同一份数组就原样留着，换了才记
     }
 
     // 把历史推进到最新：首次 / 换链 / 落后太多时整窗算满，平时只补新进来那几列。
@@ -3772,10 +3800,18 @@ get: () => spec.dst[spec.key],
     // 渲染分派：模式挂在图表对象上（ch.render），渲染器在 content/Renderers/（策略模式）。
     // view 打包渲染所需的全部状态 —— 渲染器不摸全局，这是组件化的边界。
     function makeView(ch) {
+        // 行数与轴名跟着链走：12 音级矩阵是 12 行 ['ch','t']；标量链 1 行 ['v',…]；
+        // "每帧出 k 个数"的链 k 行。dims 是权威，rows/cols 只是位置别名。
+        const rows = ch.rows || SFM_PC;
+        const dims = ch.dims || ['ch', 't'];
+        const isPC = dims[0] === 'ch' && rows === SFM_PC;      // 只有真正的 12 音级矩阵才有音名
         return {
             w: ch.w, h: ch.h, out: ch.out, ringMap, chartCount,
-            rows: SFM_PC, cols: CHART_N, colors: SEMI_RGB, notes: NOTE_NAMES,
-            dims: ['ch', 't'],                    // L2 命名轴（rows/cols 保留为位置别名）
+            rows, cols: CHART_N, colors: SEMI_RGB,
+            hz: CHART_HZ,                                        // 列头换算"多少秒之前"用
+            notes: isPC ? NOTE_NAMES : null,                  // 非音级行给 null：渲染器据此跳过音名，不会张冠李戴
+            rowLabels: ch.coords || (isPC ? NOTE_NAMES : null),   // coords 优先（算子可改写），否则回落音名
+            dims,
         };
     }
     function drawChart(ch) {

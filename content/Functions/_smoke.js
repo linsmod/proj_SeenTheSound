@@ -506,5 +506,40 @@ console.log('TopK 沿轴 dim');
   ok('单帧版无 dim 参数', !getFunction('TopK').paramSchema.some((p) => p.name === 'dim'));
 }
 
+/* ---------- N. MinMaxBand：帧内归约成 [min, max] ---------- */
+console.log('MinMaxBand / 帧内归约');
+{
+  const mm = getFunction('minmaxband');
+  const run = (arr) => runChain([{ mod: mm, inst: {} }], arr);
+
+  const r = run(Float64Array.from([0.3, 0.9, 0.1, 0.5, 0.7, 0.2, 0.4, 0.6, 0.8, 0.05, 0.25, 0.65]));
+  ok('整帧归约成 2 个数 [min, max]', eq(Array.from(r.out), [0.05, 0.9]), Array.from(r.out));
+  ok('出口带轴名 band + 行名 min/max',
+    r.out.dims && r.out.dims[0] === 'band' && eq(r.out.coords, ['min', 'max']),
+    { dims: r.out.dims, coords: r.out.coords });
+  ok('不改上游输入（vector 拿到的是副本）', r.st.INPUT[0] === 0.3 && r.st.INPUT.length === 12, Array.from(r.st.INPUT).slice(0, 3));
+
+  // NaN 不参与比较；全 NaN 给 [0,0]，不把 NaN 漏进画布
+  const withNaN = run(Float64Array.from([NaN, 0.4, NaN, 0.8]));
+  ok('NaN 不参与比较', eq(Array.from(withNaN.out), [0.4, 0.8]), Array.from(withNaN.out));
+  const allNaN = run(Float64Array.from([NaN, NaN]));
+  ok('整帧全 NaN → [0,0]（不让 NaN 进画布）', eq(Array.from(allNaN.out), [0, 0]), Array.from(allNaN.out));
+  ok('空帧 → [0,0]', eq(Array.from(run(new Float64Array(0)).out), [0, 0]));
+
+  // 幂等：对 [min, max] 再归约一次还是它自己（重复插一级不会跑偏）
+  const again = runChain(
+    [{ mod: mm, inst: {} }, { mod: mm, inst: {} }],
+    Float64Array.from([0.2, 0.6, 0.9]),
+  );
+  ok('对自身再归约一次 = 幂等', eq(Array.from(again.out), [0.2, 0.9]), Array.from(again.out));
+
+  // 无跨帧状态 → 不该被页面判成 needsFs（那会让旧整窗路径失去可比性）
+  ok('无跨帧状态（源码不引用 fs → 不标 needsFs）', !/\bfs\b/.test(String(mm.f)));
+
+  // 出口长度固定 2，与输入长度无关
+  ok('输入长度无关，出口恒 2',
+    run(Float64Array.from([0.1, 0.2])).out.length === 2 && r.out.length === 2);
+}
+
 console.log(`\n通过 ${pass}，失败 ${fail}。`);
 process.exit(fail === 0 ? 0 : 1);

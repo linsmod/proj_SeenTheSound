@@ -59,11 +59,21 @@
         return b;
     };
 
-    /* 共享底图：背景 + 横向网格 + 0/0.5/1 刻度。返回几何参数给渲染器继续画。 */
+    /* 共享底图：背景 + 横向网格 + 0/0.5/1 刻度。返回几何参数给渲染器继续画。
+     * 只要底色不要坐标系（表格类渲染器）→ R.clear；只要几何 → R.frameGeo。 */
+    R.BG = '#0a1022';
+    R.frameGeo = function (v) {
+        const padL = 14, padR = 4, padT = 5, padB = 12;
+        return { padL, padR, padT, padB, iw: v.w - padL - padR, ih: v.h - padT - padB };
+    };
+    R.clear = function (ctx, v) {          // 画布不会自己清：不调 drawFrame 就得自己铺底色
+        ctx.fillStyle = R.BG;
+        ctx.fillRect(0, 0, v.w, v.h);
+    };
     R.drawFrame = function (ctx, v) {
-        const W = v.w, H = v.h, padL = 14, padR = 4, padT = 5, padB = 12;
-        const ih = H - padT - padB;
-        ctx.fillStyle = '#0a1022';
+        const g = R.frameGeo(v);
+        const W = v.w, H = v.h, padL = g.padL, padR = g.padR, padT = g.padT, ih = g.ih;
+        ctx.fillStyle = R.BG;
         ctx.fillRect(0, 0, W, H);
         ctx.font = '9px sans-serif';
         ctx.textAlign = 'left';
@@ -77,6 +87,6 @@
                 ctx.fillText(vv.toFixed(1), 2, y + 3);
             }
         }
-        return { padL, padR, padT, padB, iw: W - padL - padR, ih };
+        return g;
     };
 })();

@@ -8,14 +8,11 @@
       "p": {}
     },
     {
-      "id": "log",
+      "id": "TopK",
       "on": true,
-      "p": {}
-    },
-    {
-      "id": "rescale",
-      "on": true,
-      "p": {}
+      "p": {
+        "K": 10
+      }
     }
   ]
 }

@@ -27,14 +27,11 @@
           "p": {}
         },
         {
-          "id": "log",
+          "id": "TopK",
           "on": true,
-          "p": {}
-        },
-        {
-          "id": "rescale",
-          "on": true,
-          "p": {}
+          "p": {
+            "K": 10
+          }
         }
       ]
     },
@@ -182,7 +179,8 @@
       "content/My dsps/untitled-9.json",
       "content/My dsps/untitled.json",
       "content/My dsps/untitled-5.json",
-      "content/Snapshots/content_My_dsps_untitled-3.json.json"
+      "content/Snapshots/content_My_dsps_untitled-3.json.json",
+      "content/My dsps/untitled-2.json"
     ],
     "shots": {
       "content/My dsps/untitled-4.json": "/api/shots/content_My_dsps_untitled-4.json.png",
@@ -192,7 +190,8 @@
       "content/My dsps/untitled-8.json": "/api/shots/content_My_dsps_untitled-8.json.png",
       "content/My dsps/untitled-9.json": "/api/shots/content_My_dsps_untitled-9.json.png",
       "content/My dsps/untitled.json": "/api/shots/content_My_dsps_untitled.json.png",
-      "content/Snapshots/content_My_dsps_untitled-3.json.json": "/api/shots/content_Snapshots_content_My_dsps_untitled-3.json.json.png"
+      "content/Snapshots/content_My_dsps_untitled-3.json.json": "/api/shots/content_Snapshots_content_My_dsps_untitled-3.json.json.png",
+      "content/My dsps/untitled-2.json": "/api/shots/content_My_dsps_untitled-2.json.png"
     },
     "expanded": [
       "content/Favorates/",
@@ -249,7 +248,7 @@
               "content/My dsps/untitled-3.json",
               "content/Templates/"
             ],
-            "active": "content/Buffers/",
+            "active": "content/My dsps/untitled-2.json",
             "size": 1
           }
         ],
@@ -267,9 +266,9 @@
       }
     },
     "render": {
-      "content/My dsps/InputSwitch.json": "heatmap",
+      "content/My dsps/InputSwitch.json": "table",
       "content/My dsps/untitled-10.json": "bandwidth",
-      "content/My dsps/untitled-2.json": "line",
+      "content/My dsps/untitled-2.json": "table",
       "content/My dsps/untitled.json": "line",
       "content/Templates/inv+log+rescale.json": "line",
       "content/Templates/inv+pow+rescale.json": "line",
