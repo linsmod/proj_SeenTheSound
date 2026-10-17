@@ -157,6 +157,20 @@
           }
         }
       ]
+    },
+    {
+      "id": "untitled-10",
+      "title": "输入源接入 副本",
+      "desc": "",
+      "stages": [
+        {
+          "id": "input",
+          "on": true,
+          "p": {
+            "src": "sfm.matrix"
+          }
+        }
+      ]
     }
   ],
   "view": {
@@ -202,10 +216,14 @@
       "content/UIControls/DropdownList.js",
       "content/Functions/Id.js",
       "content/Functions/TopK.js",
+      "content/Compares/",
+      "content/Buffers/gate.grid.js",
       "content/Buffers/sfm.matrix.js",
       "content/Buffers/spec.fft.js",
-      "content/Compares/",
-      "content/Buffers/wave.pcm.js"
+      "content/Buffers/spec.raw.js",
+      "content/Buffers/wave.pcm.js",
+      "content/Templates/",
+      "content/My dsps/"
     ],
     "panels": {
       "center": {
@@ -223,9 +241,20 @@
               "content/Compares/",
               "content/Buffers/wave.pcm.js#wave.pcm",
               "content/Buffers/spec.raw.js",
-              "content/Buffers/spec.fft.js#spec.fft"
+              "content/Buffers/spec.fft.js#spec.fft",
+              "content/ViewState/dsp-lab.json",
+              "content/Buffers/sfm.matrix.js#sfm.matrix",
+              "content/Buffers/sfm.matrix.js",
+              "content/Buffers/gate.grid.js",
+              "content/Buffers/",
+              "content/Buffers/spec.fft.js",
+              "content/Buffers/gate.grid.js#gate.grid",
+              "content/Buffers/spec.raw.js#spec.raw",
+              "content/Templates/input.json",
+              "content/Templates/inv.json",
+              "content/My dsps/untitled-10.json"
             ],
-            "active": "content/Buffers/wave.pcm.js",
+            "active": "content/Buffers/",
             "size": 1
           }
         ],
@@ -238,7 +267,7 @@
           "untitled-9",
           "InputSwitch"
         ],
-        "active": "InputSwitch"
+        "active": "untitled-3"
       }
     },
     "render": {

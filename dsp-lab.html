@@ -364,6 +364,8 @@
 <script src="/content/Renderers/Renderers.js"></script>
 <script src="/content/Renderers/line.js"></script>
 <script src="/content/Renderers/bars.js"></script>
+<script src="/content/Renderers/heatmap.js"></script>
+<script src="/content/Renderers/wave.js"></script>
 <!-- 面板视图（机制可视化 / 默认文本视图）：一个视图一个文件；目录的 $treeNode.json 用 viewtype 指到这里 -->
 <script src="/content/Views/Views.js"></script>
 <script src="/content/Views/bufview.js"></script>
@@ -406,6 +408,7 @@
         CHART_N, SFM_PC, NOTE_NAMES, SEMI_RGB,
         chartWrite: () => chartWrite,
         chartSeq: () => chartSeq,
+        ringMap: () => ringMap,
     };
     // ---------- 管道计算（纯函数区，可独立数值测试） ----------
     // 管道：1-v（反相）→ 按序执行 ch.stages 的每一级 → OUTPUT
@@ -1868,9 +1871,6 @@
         p.stale = false;
         paneShow(p);             // 先定显隐再出图：隐藏着的容器量不出宽度（fitCanvas 会退回 80）
         viewImplOf(p.view).mount(p);
-        // 视图自管滚动（srcview 的代码区标了 data-scroller）：捕获与还原都改接这个容器
-        p.scroller = p.el.querySelector('[data-scroller]');
-        if (p.scroller) bindScrollCapture(p.scroller, () => paneVisible(p.key) ? p.key : '');
     }
     // 唯一的路由入口：开 / 切到某条标签（已开过就激活，没开过就新建）
     function open(spec) {
@@ -3864,7 +3864,7 @@
     }
 
     // 每次改自检就 bump 一下：控制台第一行会打出来，一眼分清"新构建"还是"缓存的旧页面"
-    const ST_BUILD = 'r14';
+    const ST_BUILD = 'r15';
     window.dspSelfTest = function (opts) {
         const quiet = !!(opts && opts.quiet);
         const withTpl = !(opts && opts.templates === false);
