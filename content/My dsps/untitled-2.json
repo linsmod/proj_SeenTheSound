@@ -8,10 +8,14 @@
       "p": {}
     },
     {
-      "id": "TopK",
+      "id": "TopKWin",
       "on": true,
       "p": {
-        "K": 10
+        "K": 10,
+        "dim": "ch",
+        "spanMode": "as-is",
+        "span": 25,
+        "agg": "max"
       }
     }
   ]

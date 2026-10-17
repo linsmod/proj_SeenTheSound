@@ -56,7 +56,7 @@ function topKApply(fs, arr, n, k, score) {
     for (; j < k; j++) { out[idx[j]] = score[idx[j]]; rest[idx[j]] = 0; }   // 选中
     for (; j < n; j++) out[idx[j]] = 0;                                     // 未选中
 
-    stampShape(out, dimsOf(arr), shapeOf(arr));            // 位置保持 → 出口与输入同形
+    stampShape(out, dimsOf(arr), shapeOf(arr), arr.coords);  // 位置保持 → 出口与输入同形，同名（音名一并带走）
     copyOut(fs, 'dupRest', rest);
     copyOut(fs, 'dupOut', out);
     return out;

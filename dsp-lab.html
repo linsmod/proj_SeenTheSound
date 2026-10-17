@@ -246,7 +246,9 @@
     .prow button { flex: none; min-width: 22px; height: 18px; padding: 0 5px; background: #141d34; color: #8fa2c8; border: 1px solid rgba(255,255,255,0.10); border-radius: 5px; font-size: 11px; line-height: 1; cursor: pointer; }
     .prow button:hover { background: #263a60; color: #fff; }
     .foot { margin-top: auto; }          /* 参数条 + 播放按钮贴底，各卡画布位置一致 */
-    .tcard.paused canvas.mx, .dspview.paused canvas.mx { opacity: 0.55; }
+    /* 暂停 = 画布还在（冻结那一帧），别用太重的变暗把它糊掉 ——
+       0.55 会让暂停的图整块发灰、读不出数；0.85 只差一点点，一眼看出停了但内容还清楚。 */
+    .tcard.paused canvas.mx, .dspview.paused canvas.mx { opacity: 0.85; }
     .tcard.paused .ttitle { color: #7d8db3; }
     /* dsplistview：某个目录的列表视图，一格一个文件，小画布即取即看 */
     .dsplist { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; align-content: start; }

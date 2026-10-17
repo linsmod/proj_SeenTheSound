@@ -19,28 +19,30 @@
 (function () {
     const R = window.ChartRenderers;
 
-    R.register({
-        id: 'table',
-        label: '数值表',
-        draw(ctx, v) {
-            R.clear(ctx, v);                              // 只铺底色，不画坐标系
-            const geo = R.frameGeo(v);
-            const padL = geo.padL, padT = geo.padT, iw = geo.iw, ih = geo.ih;
+    // 两个渲染器共用一张表：wantCols = 0 → 按宽度铺满时间列；wantCols = 1 → 只留最新一列。
+    // （同一文件注册两个，与 TopK.js 一个文件出 TopK/TopKWin/TopKBatch 同做法。）
+    function drawTable(ctx, v, wantCols) {
+        R.clear(ctx, v);                              // 只铺底色，不画坐标系
+        const geo = R.frameGeo(v);
+        const padL = geo.padL, padT = geo.padT, iw = geo.iw, ih = geo.ih;
 
-            const rows = Math.max(1, v.rows);
-            const lastP = Math.max(0, v.chartCount - 1);
-            const hz = v.hz || 0;                          // 列头换算秒数用；没有就退回帧号
+        const rows = Math.max(1, v.rows);
+        const lastP = Math.max(0, v.chartCount - 1);
+        const hz = v.hz || 0;                          // 列头换算秒数用；没有就退回帧号
 
-            // 小画布（列表缩略图）把表头和行头让掉，先保证数据格
-            const small = ih < 84 || iw < 170;
-            const HDR = small ? 9 : 12, GUT = small ? 18 : 34;
-            const cols = Math.min(v.chartCount, Math.max(1, Math.floor((iw - GUT) / (small ? 20 : 28))));
-            const cw = (iw - GUT) / cols;
-            const x0 = padL + GUT, y0 = padT + HDR;
-            const availH = Math.max(6, ih - HDR);
-            const rh = Math.max(6, availH / rows);         // 先压行高
-            const shown = Math.max(1, Math.min(rows, Math.floor(availH / rh)));
-            const fs = small ? 7 : (rh >= 13 ? 10 : (rh >= 10 ? 9 : 8));
+        // 小画布（列表缩略图）把表头和行头让掉，先保证数据格
+        const small = ih < 84 || iw < 170;
+        const HDR = small ? 9 : 12, GUT = small ? 18 : 34;
+        const fit = Math.max(1, Math.floor((iw - GUT) / (small ? 20 : 28)));
+        const cols = Math.min(v.chartCount, wantCols > 0 ? wantCols : fit);
+        const one = cols === 1;                        // 单帧表：只有一列，格子宽 → 字可以大
+        const cw = (iw - GUT) / cols;
+        const x0 = padL + GUT, y0 = padT + HDR;
+        const availH = Math.max(6, ih - HDR);
+        const rh = Math.max(6, availH / rows);         // 先压行高
+        const shown = Math.max(1, Math.min(rows, Math.floor(availH / rh)));
+        const fs = one ? Math.max(9, Math.min(18, Math.round(rh * 0.62)))
+            : (small ? 7 : (rh >= 13 ? 10 : (rh >= 10 ? 9 : 8)));
 
             const LINE = 'rgba(255,255,255,0.10)';
             const HEAD = 'rgba(150,168,200,0.90)';
@@ -92,7 +94,7 @@
                     if (p < 0) continue;
                     const raw = v.out[r * v.cols + v.ringMap[p]];
                     const val = Math.max(0, Math.min(1, isFinite(raw) ? raw : 0));
-                    if (c === cols - 1) {                   // 最新帧提亮，一眼定位"当前"
+                    if (c === cols - 1 && !one) {            // 多列时把最新那列提亮；单帧表它就是全部，不用提亮
                         ctx.fillStyle = NOW;
                         ctx.fillRect(x0 + cw * c, y0 + rh * r, cw, rh);
                     }
@@ -130,6 +132,19 @@
                 ctx.moveTo(x0 - 0.5, y); ctx.lineTo(padL + iw + 0.5, y);
             }
             ctx.stroke();
-        },
+    }
+
+    R.register({
+        id: 'table',
+        label: '数值表',
+        draw(ctx, v) { drawTable(ctx, v, 0); },          // 0 = 按宽度铺满时间列
+    });
+
+    // 单帧表：只留最新一列，历史列一律不画 —— 链本身是逐帧量（标量 / min-max / 任意单值）时，
+    // 时间列没有意义，留着只是把当前值挤成一条细缝。格子宽了字也更大。
+    R.register({
+        id: 'singleframe',
+        label: '单帧',
+        draw(ctx, v) { drawTable(ctx, v, 1); },
     });
 })();
