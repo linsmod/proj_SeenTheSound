@@ -341,5 +341,48 @@ console.log('值契约 Value');
   ok('输出抽头 dims = [t, ch]', h2 && h2.dims && eq(h2.dims, ['t', 'ch']) && eq(h2.shape, [2, 12]), h2 && { dims: h2.dims, shape: h2.shape });
 }
 
+/* ---------- 10. io.in 入口校验 + TopK 跨帧轴（axis='t'） ---------- */
+console.log('入口校验 / TopK axis=t');
+{
+  // 入口形状不符 → 旁路 + 记错
+  registerFunction({ id: 'Want12', kind: 'plain', io: { in: '[ch=12]', out: 'num[]' }, f: (fs) => Float64Array.from(Array(7).fill(9)) });
+  const rIn = runChain([{ mod: getFunction('Want12') }], stampShape(Float64Array.from(Array(5).fill(1)), ['ch'], [5]));
+  ok('io.in 不符 → 旁路并记错', !!rIn.st.ERROR && /输入形状不符/.test(rIn.st.ERROR.msg), rIn.st.ERROR && rIn.st.ERROR.msg);
+  ok('入口不符时输出 = 输入（链未断）', eq(Array.from(rIn.out), [1, 1, 1, 1, 1]), Array.from(rIn.out));
+  const rInOk = runChain([{ mod: getFunction('Want12') }], stampShape(Float64Array.from(Array(12).fill(1)), ['ch'], [12]));
+  ok('io.in 相符 → 正常执行', !rInOk.st.ERROR && rInOk.out.length === 7, rInOk.out.length);
+  // 停用级不校验入口
+  const rOff = runChain([{ mod: getFunction('Want12'), inst: { on: false } }], Float64Array.from(Array(5).fill(3)));
+  ok('停用级不校验入口', !rOff.st.ERROR && eq(Array.from(rOff.out), [3, 3, 3, 3, 3]));
+
+  // TopK axis=t：分数来自最近 span 帧的聚合，用只读输入历史
+  const proc = compileChart({ stages: [{ id: 'TopK', on: true, p: { K: 2, axis: 't', span: 3, agg: 'max' } }] }, 'tkT', { winCap: 8 });
+  const st = mkFS();
+  st.DSP_ARR = [proc];
+  // 通道 0 在三帧里是 0.1/0.2/0.9 → max 0.9；通道 3 是 0.5/0.5/0.5 → max 0.5
+  const frames = [
+    [0.1, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0.2, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0.9, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0],
+  ];
+  let o = null;
+  for (const f of frames) { st.INPUT = stampShape(Float64Array.from(f), ['ch'], [12]); o = DSPRun(st); }
+  // 最近 3 帧 max：ch0=0.9, ch3=0.5 → 选中这两条，其余 0；值是分数本身
+  ok('axis=t 取窗口 max 选出 ch0/ch3', o[0] === 0.9 && o[3] === 0.5, Array.from(o).slice(0, 5));
+  ok('axis=t 未选中通道清零', Array.from(o).filter((v, i) => i !== 0 && i !== 3).every((v) => v === 0), Array.from(o));
+  ok('axis=t 出口仍带命名轴', o.dims && o.dims[0] === 'ch', o.dims);
+
+  // agg=mean：ch0 均值 = (0.1+0.2+0.9)/3 ≈ 0.4，与 ch3 的 0.5 相比仍取 ch3
+  const proc2 = compileChart({ stages: [{ id: 'TopK', on: true, p: { K: 1, axis: 't', span: 3, agg: 'mean' } }] }, 'tkM', { winCap: 8 });
+  const st2 = mkFS();
+  st2.DSP_ARR = [proc2];
+  for (const f of frames) { st2.INPUT = stampShape(Float64Array.from(f), ['ch'], [12]); o = DSPRun(st2); }
+  ok('agg=mean 选出均值最高的 ch3', o[3] > 0 && o[0] === 0, Array.from(o).slice(0, 5));
+
+  // 未开窗时 axis=t 退化为当前帧（不凭空造数、不报错）
+  const rNo = runChain([{ mod: getFunction('TopK'), inst: { args: { K: 1, axis: 't' } } }], Float64Array.from([0.4, 0.9]));
+  ok('未开窗时 axis=t 退化按当前帧', rNo.out[1] === 0.9 && rNo.out[0] === 0, Array.from(rNo.out));
+}
+
 console.log(`\n通过 ${pass}，失败 ${fail}。`);
 process.exit(fail === 0 ? 0 : 1);

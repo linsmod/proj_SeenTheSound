@@ -433,6 +433,7 @@ function bindFn(mod, inst) {
     };
   }
 
+  const inShape = (mod.io && mod.io.in) || 'any';
   const outShape = (mod.io && mod.io.out) || 'any';
   const tapCap = inst.tap === undefined ? 0 : inst.tap;
 
@@ -468,6 +469,15 @@ function bindFn(mod, inst) {
     fs.FN_SWITCHES = swi;
     fs.DSP_PORTS = ports;
     fs.FN_KEY = key;                             // 资源 key 的命名空间：WIN(fs, key+'/env', …)
+
+    // 入口形状校验：io.in 对不上就旁路并记 fs.ERROR。
+    // 停用级不校验（它就是直通），报错级同样不重复报。
+    if (!shapeOk(inVal, inShape)) {
+      bound.errors++;
+      fs.ERROR = { key, id, msg: `输入形状不符：期望 ${inShape}，实际 ${describe(inVal)}` };
+      fs.VALUE = inVal;
+      return fs.INPUT;
+    }
 
     let out;
     try {

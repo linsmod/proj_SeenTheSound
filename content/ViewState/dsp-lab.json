@@ -175,7 +175,6 @@
   ],
   "view": {
     "paused": [
-      "content/My dsps/untitled-2.json",
       "content/My dsps/untitled-4.json",
       "content/My dsps/untitled-6.json",
       "content/My dsps/untitled-7.json",
@@ -186,7 +185,6 @@
       "content/Snapshots/content_My_dsps_untitled-3.json.json"
     ],
     "shots": {
-      "content/My dsps/untitled-2.json": "/api/shots/content_My_dsps_untitled-2.json.png",
       "content/My dsps/untitled-4.json": "/api/shots/content_My_dsps_untitled-4.json.png",
       "content/My dsps/untitled-5.json": "/api/shots/content_My_dsps_untitled-5.json.png",
       "content/My dsps/untitled-6.json": "/api/shots/content_My_dsps_untitled-6.json.png",
@@ -249,9 +247,10 @@
               "content/My dsps/untitled-10.json",
               "content/My dsps/InputSwitch.json",
               "content/My dsps/untitled-2.json",
-              "content/My dsps/untitled-3.json"
+              "content/My dsps/untitled-3.json",
+              "content/Templates/"
             ],
-            "active": "content/My dsps/InputSwitch.json",
+            "active": "content/My dsps/untitled-2.json",
             "size": 1
           }
         ],
@@ -262,9 +261,10 @@
           "untitled-3",
           "untitled",
           "untitled-9",
-          "InputSwitch"
+          "InputSwitch",
+          "untitled-2"
         ],
-        "active": "InputSwitch"
+        "active": "untitled-2"
       }
     },
     "render": {
@@ -272,7 +272,8 @@
       "content/My dsps/untitled.json": "line",
       "content/Templates/inv+log+rescale.json": "line",
       "content/Templates/inv+pow+rescale.json": "line",
-      "content/ViewState/dsp-lab.json": "bars"
+      "content/ViewState/dsp-lab.json": "bars",
+      "content/My dsps/untitled-2.json": "line"
     },
     "input": "sfm.matrix"
   }

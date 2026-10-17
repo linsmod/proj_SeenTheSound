@@ -34,9 +34,15 @@ function loadRuntime() {
     .sort();
   for (const f of mods) vm.runInThisContext(fs.readFileSync(path.join(HERE, f), 'utf8'), { filename: f });
 
+  // 抠出来的 OPS 构建循环会调 UIControls.normalizeParam（参数控件库，与算子无关）。
+  // 该库在挂 window 上，Node 里没有 → 补一个指向 globalThis 的 shim 再载入。
+  globalThis.window = globalThis;
+  const ui = path.join(ROOT, 'content/UIControls/UIControls.js');
+  if (fs.existsSync(ui)) vm.runInThisContext(fs.readFileSync(ui, 'utf8'), { filename: 'UIControls.js' });
+
   if (typeof DSPRun !== 'function') throw new Error('Processor.js 没载入成功');
   if (typeof compileChart !== 'function') throw new Error('Compile.js 没载入成功');
-  if (!getFunction('zscore')) throw new Error('zscore 没注册成功');
+  if (typeof getFunction('zscore') !== 'function' && !getFunction('zscore')) throw new Error('zscore 没注册成功');
   global.__modules = mods;
 }
 
@@ -60,9 +66,13 @@ function sliceBlock(text, marker) {
   throw new Error('括号不配对: ' + marker);
 }
 
+// 旧实现里 OPS 曾是一份字面量，`const OPS = {…}` 配平花括号就能抠出来；现在 dsp-lab 的 OPS
+// 是 `const OPS = {};` + 一段 for 循环从 DSPFunctions 派生（见 dsp-lab "变换注册表 OPS"），
+// 按 `const OPS = {` 抠只会得到一个空对象 → 整条等价回归静默失效。改成抠那段 for 循环。
+// 注意别按"从 const OPS 到 computeChart"取区间：中间还夹着几百行无关的页面代码。
 function loadLegacy() {
   const html = fs.readFileSync(path.join(ROOT, 'dsp-lab.html'), 'utf8');
-  const opsText = sliceBlock(html, 'const OPS = {');
+  const opsText = 'const OPS = {};\n' + sliceBlock(html, 'for (const mod of DSPFunctions)');
   const cmpText = sliceBlock(html, 'function computeChart(ch, sfmLines) {');
   const code = [
     `var SFM_PC = ${PC}, CHART_N = ${N}, chartCount = ${N};`,
@@ -133,15 +143,25 @@ loadRuntime();
 const legacy = loadLegacy();
 const sfmLines = makeSfmLines();
 
+// 旧整窗路径的守卫，与 dspSelfTest 同口径：plain/sink 没有 f、引用了 fs 的算子需要跨帧状态，
+// 两者旧路径都执行不了 → 跳过（不是失败）。少了这道过滤，rank/lowpass 会在旧路径上崩。
+const oldPathOk = (s) => !!(legacy.OPS[s.id] && legacy.OPS[s.id].f && !legacy.OPS[s.id].needsFs);
+
 const dir = path.join(ROOT, 'content/Templates');
 const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json') && f !== '$schema.json').sort();
 
-let total = 0, badTotal = 0;
+let total = 0, badTotal = 0, skipped = 0;
 for (const f of files) {
   const card = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
   if (!Array.isArray(card.stages)) continue;
   const stages = card.stages.map((s) => ({ id: s.id, on: s.on !== false, p: s.p || {} }));
 
+  if (!stages.every(oldPathOk)) {
+    const why = stages.filter((s) => !oldPathOk(s)).map((s) => s.id).join(',');
+    console.log(`[SKIP] ${f.padEnd(26)} 旧路径不可比（plain/sink 或跨帧状态）：${why}`);
+    skipped++;
+    continue;
+  }
   const a = runLegacy(legacy, stages, sfmLines);
   const b = runNew(stages, sfmLines);
   total++;
@@ -155,6 +175,7 @@ for (const f of ['inv+zscore.json', 'inv+rank.json', 'inv+log+rescale.json']) {
   const card = JSON.parse(fs.readFileSync(fp, 'utf8'));
   if (!Array.isArray(card.stages) || !card.stages.length) continue;
   const stages = card.stages.map((s) => ({ id: s.id, on: s.on !== false, p: s.p || {} }));
+  if (!stages.every(oldPathOk)) { skipped++; continue; }     // 同守卫
   stages[0].on = false;
   const a = runLegacy(legacy, stages, sfmLines);
   const b = runNew(stages, sfmLines);
@@ -162,5 +183,5 @@ for (const f of ['inv+zscore.json', 'inv+rank.json', 'inv+log+rescale.json']) {
   badTotal += compare(f + '（首级停用）', a, b);
 }
 
-console.log(`\n合计 ${total} 组，不一致 ${badTotal} 点。`);
+console.log(`\n合计 ${total} 组（跳过 ${skipped} 组旧路径不可比），不一致 ${badTotal} 点。`);
 process.exit(badTotal === 0 ? 0 : 1);

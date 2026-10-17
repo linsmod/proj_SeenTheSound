@@ -433,6 +433,8 @@
             // 需要帧状态（fs）→ 旧整窗路径不可执行。自动检测：f 的源码里引用了 fs 参数
             // （声明了 fs 形参的函数，其源码必含 \bfs\b）；mod.needsFs 可显式强制。
             needsFs: !!mod.needsFs || (typeof mod.f === 'function' && /\bfs\b/.test(String(mod.f))),
+            // 跨帧输入历史（fs.FN_IN）：编译期按 winCap 自动开窗。纯函数基准路径同样不可比。
+            needsFrames: !!mod.needsFrames,
             f: (typeof mod.f === 'function') ? mod.f : null,
             params: (mod.paramSchema || []).map((s) => UIControls.normalizeParam(s)),
             category: mod.category || '其他',
@@ -1812,6 +1814,7 @@
         chip('category: ' + op.category);
         if (op.srcFile) chip('source: ' + FN_DIR + op.srcFile);
         if (op.needsFs) chip('needsFs：跨帧状态，旧批算路径不可比');
+        if (op.needsFrames) chip('needsFrames：读只读输入历史 fs.FN_IN（跨帧 TopK 一类）');
         host.appendChild(tags);
         if (op.description) {
             const d = document.createElement('div');
