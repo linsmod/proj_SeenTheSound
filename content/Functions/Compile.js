@@ -445,6 +445,9 @@ function bindFn(mod, inst) {
     get count() { return inTap.count; },                 // 已到帧数（<= cap）
     get n() { return inTap.n; },                         // 每帧长度
     get cap() { return inTap.cap; },
+    // 该历史的权威轴名：['t', …帧轴]。帧轴名来自最近一帧的输入值（页面按 Buffer 的 dims 盖的），
+    // 所以算子可以据此把"沿哪根轴操作"做成参数，而不用写死 'ch'/'t'。
+    get dims() { return ['t'].concat(inTap.frameDims || [String(inTap.n)]); },
     at: (age) => inFrameAt(inTap, age),                  // age=0 最新；只读视图（subarray）
     latest: () => inFrameAt(inTap, 0),
     read: (out) => inFrameRead(inTap, out),              // 老→新 扁平读出（count×n）

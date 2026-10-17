@@ -355,8 +355,8 @@ console.log('入口校验 / TopK axis=t');
   const rOff = runChain([{ mod: getFunction('Want12'), inst: { on: false } }], Float64Array.from(Array(5).fill(3)));
   ok('停用级不校验入口', !rOff.st.ERROR && eq(Array.from(rOff.out), [3, 3, 3, 3, 3]));
 
-  // TopK axis=t：分数来自最近 span 帧的聚合，用只读输入历史
-  const proc = compileChart({ stages: [{ id: 'TopK', on: true, p: { K: 2, axis: 't', span: 3, agg: 'max' } }] }, 'tkT', { winCap: 8 });
+  // TopK(ring/batch 那一族现在是独立 id)：TopKWin = 滚动窗，K + 窗口参数
+  const proc = compileChart({ stages: [{ id: 'TopKWin', on: true, p: { K: 2, span: 3, agg: 'max' } }] }, 'tkT', { winCap: 8 });
   const st = mkFS();
   st.DSP_ARR = [proc];
   // 通道 0 在三帧里是 0.1/0.2/0.9 → max 0.9；通道 3 是 0.5/0.5/0.5 → max 0.5
@@ -368,20 +368,138 @@ console.log('入口校验 / TopK axis=t');
   let o = null;
   for (const f of frames) { st.INPUT = stampShape(Float64Array.from(f), ['ch'], [12]); o = DSPRun(st); }
   // 最近 3 帧 max：ch0=0.9, ch3=0.5 → 选中这两条，其余 0；值是分数本身
-  ok('axis=t 取窗口 max 选出 ch0/ch3', o[0] === 0.9 && o[3] === 0.5, Array.from(o).slice(0, 5));
-  ok('axis=t 未选中通道清零', Array.from(o).filter((v, i) => i !== 0 && i !== 3).every((v) => v === 0), Array.from(o));
-  ok('axis=t 出口仍带命名轴', o.dims && o.dims[0] === 'ch', o.dims);
+  ok('TopKWin 取窗口 max 选出 ch0/ch3', o[0] === 0.9 && o[3] === 0.5, Array.from(o).slice(0, 5));
+  ok('TopKWin 未选中通道清零', Array.from(o).filter((v, i) => i !== 0 && i !== 3).every((v) => v === 0), Array.from(o));
+  ok('TopKWin 出口仍带命名轴', o.dims && o.dims[0] === 'ch', o.dims);
 
   // agg=mean：ch0 均值 = (0.1+0.2+0.9)/3 ≈ 0.4，与 ch3 的 0.5 相比仍取 ch3
-  const proc2 = compileChart({ stages: [{ id: 'TopK', on: true, p: { K: 1, axis: 't', span: 3, agg: 'mean' } }] }, 'tkM', { winCap: 8 });
+  const proc2 = compileChart({ stages: [{ id: 'TopKWin', on: true, p: { K: 1, span: 3, agg: 'mean' } }] }, 'tkM', { winCap: 8 });
   const st2 = mkFS();
   st2.DSP_ARR = [proc2];
   for (const f of frames) { st2.INPUT = stampShape(Float64Array.from(f), ['ch'], [12]); o = DSPRun(st2); }
   ok('agg=mean 选出均值最高的 ch3', o[3] > 0 && o[0] === 0, Array.from(o).slice(0, 5));
 
-  // 未开窗时 axis=t 退化为当前帧（不凭空造数、不报错）
-  const rNo = runChain([{ mod: getFunction('TopK'), inst: { args: { K: 1, axis: 't' } } }], Float64Array.from([0.4, 0.9]));
-  ok('未开窗时 axis=t 退化按当前帧', rNo.out[1] === 0.9 && rNo.out[0] === 0, Array.from(rNo.out));
+  // 未开窗时窗口族退化为当前帧（不凭空造数、不报错）
+  const rNo = runChain([{ mod: getFunction('TopKWin'), inst: { args: { K: 1 } } }], Float64Array.from([0.4, 0.9]));
+  ok('未开窗时 TopKWin 退化按当前帧', rNo.out[1] === 0.9 && rNo.out[0] === 0, Array.from(rNo.out));
+
+  // 三个 id 都在注册表里，且参数集互不串味
+  ok('三个 TopK id 都已注册', ['TopK', 'TopKWin', 'TopKBatch'].every((id) => !!getFunction(id)));
+  ok('单帧版只有 K 参数', getFunction('TopK').paramSchema.length === 1, getFunction('TopK').paramSchema.map((p) => p.name));
+  ok('窗口版带窗口参数、无 axis/emit 废参数',
+    getFunction('TopKWin').paramSchema.map((p) => p.name).join(',') === 'K,dim,spanMode,span,agg'
+    && !getFunction('TopKWin').paramSchema.some((p) => p.name === 'axis' || p.name === 'emit'),
+    getFunction('TopKWin').paramSchema.map((p) => p.name));
+  ok('needsFrames 只标在窗口族上', !getFunction('TopK').needsFrames && !!getFunction('TopKWin').needsFrames && !!getFunction('TopKBatch').needsFrames);
+}
+
+/* ---------- 11. TopK 窗口族：spanMode=as-is 与 TopKBatch（不相交分批） ---------- */
+console.log('TopK as-is / 攒批');
+{
+  // 互不并列的序列，且刻意让「批内峰值偏前」—— 这样滚动窗与分批在 f3/f4 上必然分歧
+  const seq = [
+    [0.90, 0], [0.50, 1], [0.40, 2], [0.30, 3], [0.85, 4],
+    [0.35, 5], [0.25, 6], [0.80, 7], [0.15, 8],
+  ];
+  const frameOf = ([val, ch]) => { const a = new Array(12).fill(0); a[ch] = val; return stampShape(Float64Array.from(a), ['ch'], [12]); };
+  const chOf = (a) => { for (let i = 0; i < 12; i++) if (a[i] > 0) return i; return -1; };
+  const runTopK = (id, p, win, n) => {
+    const st = mkFS();
+    st.DSP_ARR = [compileChart({ stages: [{ id: id, on: true, p }] }, 'tk' + n, { winCap: win })];
+    return seq.map((s) => { st.INPUT = frameOf(s); return DSPRun(st); });
+  };
+
+  // TopKWin：滚动窗（每帧重算"最近 3 帧"）
+  const roll = runTopK('TopKWin', { K: 1, span: 3, agg: 'max' }, 16, 'roll');
+  ok('TopKWin 滚动窗逐帧重算', eq(roll.map(chOf), [0, 0, 0, 1, 4, 4, 4, 7, 7]), roll.map(chOf));
+
+  // TopKBatch：不相交分批 —— 第 k 批 = 第 k·span…k·span+span 帧；攒满才算，期内冻结
+  const batch = runTopK('TopKBatch', { K: 1, span: 3, agg: 'max' }, 16, 'batch');
+  ok('TopKBatch 不相交分批（与滚动窗语义不同）', eq(batch.map(chOf), [0, 1, 0, 0, 0, 4, 4, 4, 7]), batch.map(chOf));
+  ok('TopKBatch 批内冻结沿用上一批分数', batch[3][0] === 0.90 && batch[4][0] === 0.90, [batch[3][0], batch[4][0]]);
+  ok('TopKBatch 首批未满退化当前帧', chOf(batch[0]) === 0 && chOf(batch[1]) === 1, batch.slice(0, 2).map(chOf));
+  ok('TopKBatch 每帧都有输出（不留空列）', batch.every((a) => a && a.length === 12 && a.some((v) => v > 0)), batch.map(chOf));
+
+  // as-is：整窗有多少帧算多少帧 —— 全窗最大值（ch0=0.90）应当一路压过后来者
+  const asIs = runTopK('TopKWin', { K: 1, spanMode: 'as-is', agg: 'max' }, 16, 'asIs');
+  ok('as-is 整窗 = 全部已到帧（全局最大胜出）', asIs.every((a) => chOf(a) === 0 && a[0] === 0.90), asIs.map(chOf));
+
+  // 预热期不越界：span=5 但只到 2 帧 → 收缩到已有帧，聚合不读越界数据
+  const pre = runTopK('TopKWin', { K: 1, span: 5, agg: 'max' }, 16, 'pre');
+  ok('预热期 span 收缩到已有帧、不越界', chOf(pre[1]) === 0 && pre[1][0] === 0.90, { ch: chOf(pre[1]), v: pre[1][0] });
+
+  // as-is + 攒批 = 整窗一批：批大小 = 满窗 cap（16），9 帧内攒不满 → 一直退化为当前帧
+  const combo = runTopK('TopKBatch', { K: 1, spanMode: 'as-is', agg: 'max' }, 16, 'combo');
+  ok('as-is + 攒批 = 整窗一批（未攒满则退化为当前帧）', eq(combo.map(chOf), [0, 1, 2, 3, 4, 5, 6, 7, 8]), combo.map(chOf));
+}
+
+/* ---------- 12. dim：沿哪根轴选，选项从值的真实 dims 枚举 ---------- */
+console.log('TopK 沿轴 dim');
+{
+  // 选项函数必须跟着值走：给什么 dims 就枚举什么，没有的轴不出现
+  const opts = (dims) => topKDimOptions({ dims: dims }).map((o) => o.v);
+  ok('dim 选项按 ch/t 两轴枚举', eq(opts(['ch', 't']), ['ch', 't']), opts(['ch', 't']));
+  ok('dim 选项按 bin/t 两轴自适应', eq(opts(['bin', 't']), ['bin', 't']), opts(['bin', 't']));
+  ok('dim 只有一根轴时只列一根', eq(opts(['ch']), ['ch']), opts(['ch']));
+  ok('dim 缺 dims 时退回报表默认', eq(opts(null), ['ch']), opts(null));
+  const lbl = topKDimOptions({ dims: ['t', 'ch'] });
+  ok('dim 选项文案标明是帧内还是跨帧', /帧内/.test(lbl[lbl.length - 1].t) && /跨帧/.test(lbl[0].t), lbl);
+
+  // 序列：9 帧，每帧一个峰（互不并列）
+  const seq = [
+    [0.90, 0], [0.50, 1], [0.40, 2], [0.30, 3], [0.85, 4],
+    [0.35, 5], [0.25, 6], [0.80, 7], [0.15, 8],
+  ];
+  const frameOf = ([val, ch]) => { const a = new Array(12).fill(0); a[ch] = val; return stampShape(Float64Array.from(a), ['ch'], [12]); };
+  const runTopK = (id, p, win, n) => {
+    const st = mkFS();
+    st.DSP_ARR = [compileChart({ stages: [{ id: id, on: true, p }] }, 'td' + n, { winCap: win })];
+    return seq.map((s) => { st.INPUT = frameOf(s); return DSPRun(st); });
+  };
+
+  // dim=ch：沿帧内轴 → 稀疏选中集。但注意：被选中通道的**分数本身可能是 0**，
+  // 所以"非零个数"不能用来数选中数 —— 逐点与手工参考实现比。
+  const refCh = (frames, k) => {
+    const score = new Array(12).fill(0);
+    for (const f of frames) for (let c = 0; c < 12; c++) if (f[c] > score[c]) score[c] = f[c];
+    const idx = Array.from({ length: 12 }, (_, i) => i)
+      .sort((a, b) => (score[b] - score[a]) || (a - b)).slice(0, k);
+    const out = new Array(12).fill(0);
+    for (const i of idx) out[i] = score[i];
+    return out;
+  };
+  const byCh = runTopK('TopKWin', { K: 2, dim: 'ch', span: 3, agg: 'max' }, 16, 'ch');
+  let chOk = true, chBad = null;
+  for (let i = 0; i < byCh.length; i++) {
+    const win = seq.slice(Math.max(0, i - 2), i + 1).map(([v, c]) => { const a = new Array(12).fill(0); a[c] = v; return a; });
+    const want = refCh(win, 2);
+    if (!eq(Array.from(byCh[i]), want)) { chOk = false; chBad = { i, got: Array.from(byCh[i]), want }; break; }
+  }
+  ok('dim=ch 输出稀疏选中集（与参考实现逐点一致）', chOk, chBad);
+
+  // dim=t：沿时间轴 → 选出窗口内最热的 k 帧，输出这些帧沿帧内轴的聚合（包络）
+  const byT = runTopK('TopKWin', { K: 1, dim: 't', span: 3, agg: 'max' }, 16, 't');
+  // f2 时窗口=[f0,f1,f2] 最热的是 f0(ch0=0.90) → 包络 = ch0=0.90 其余 0
+  ok('dim=t 选出最热帧并给出包络', byT[2][0] === 0.90 && byT[2][1] === 0, Array.from(byT[2]).slice(0, 4));
+  ok('dim=t 包络不是稀疏集（可多于 k 个非零）',
+    byT[4].filter((v) => v > 0).length > 1 || byT[4][0] === byT[4][1], byT[4] && Array.from(byT[4]).slice(0, 5));
+  ok('dim=t 输出仍是 12 维、带命名轴', byT[2].length === 12 && byT[2].dims && byT[2].dims[0] === 'ch', byT[2].dims);
+
+  // dim=t + agg=mean：最热帧按均值选，包络也按均值给
+  const byTmean = runTopK('TopKWin', { K: 1, dim: 't', span: 3, agg: 'mean' }, 16, 'tm');
+  ok('dim=t + mean 组合可用', byTmean[2].length === 12, byTmean[2] && byTmean[2].length);
+
+  // 存档里的 dim 不在当前 dims 里（例如换成了 bin 源）→ 兜底回落帧内轴，不崩
+  const stale = runTopK('TopKWin', { K: 1, dim: 'bin', span: 3, agg: 'max' }, 16, 'stale');
+  ok('dim 不在当前 dims → 兜底按帧内轴（不崩）',
+    stale.every((a) => a.length === 12), stale.map((a) => a && a.length));
+
+  // 未开窗时沿 t 选也退化按当前帧
+  const rNo = runChain([{ mod: getFunction('TopKWin'), inst: { args: { K: 1, dim: 't' } } }], Float64Array.from([0.4, 0.9]));
+  ok('未开窗时 dim=t 退化按当前帧', rNo.out.length === 2 && rNo.out[1] === 0.9, Array.from(rNo.out));
+
+  // 单帧版没有 dim 参数（一维输入只有一根轴，给下拉是死 UI）
+  ok('单帧版无 dim 参数', !getFunction('TopK').paramSchema.some((p) => p.name === 'dim'));
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}。`);

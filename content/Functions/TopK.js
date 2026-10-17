@@ -1,23 +1,25 @@
 'use strict';
 
 /* ============================================================
- * TopK：按**分数**选出最大的 k 个通道，**保留原位置**，其余通道置 0。
+ * TopK 一族：按**分数**选出最大的 k 个通道，**保留原位置**，其余通道置 0。
+ *
+ * 三个独立算子（不是一个 + mode 下拉）：
+ *   TopK       id=TopK       单帧：分数 = 当前帧的值，只有 K 一个参数
+ *   TopKWin    id=TopKWin    环形/滚动窗：分数 = 最近 span 帧的聚合，每帧重算
+ *   TopKBatch  id=TopKBatch  攒批：分数 = 不相交的第 k 批（每 span 帧一批），期内冻结
+ *
+ * 为什么要三个 id（而不是一个 mode 参数）：
+ *   paramSchema 是扁平的，UI 没有条件显隐 —— 单 id 的话，"当前帧"模式的面板上
+ *   也会冒出"跨度/节拍/聚合"，全是废参数。三个 id 各自只带自己用得上的参数。
+ *   三者的**输出契约完全相同**（位置保持），所以共用下面同一份选择核心。
  *
  * 输出契约 = 位置保持：输出长度 = 输入长度，选中通道留分数、未选中清零。
- * 交错输入 → 交错输出，每个通道的颜色/位置不乱串；可选把「选中 / 未选中」写到端口。
+ * 交错输入 → 交错输出；下游按通道下标取数（runColumn 的 out[pc]=r[pc]）不会错位。
  *
- * 为什么不是"前 k 个值排到前面"：下游按通道下标取数（runColumn 的 out[pc]=r[pc]），
- * 紧凑的排序数组会丢掉通道身份、长度也不对 → 画出来永远是连续 K 个颜色。
- *
- * 分数从哪来 = axis（两条都是命名轴，所以"选哪条轴"是显式参数，不用猜）：
- *   ch（默认）  当前帧的值                     —— 逐帧 TopK，不碰历史
- *   t           最近 span 帧的聚合（max/mean）  —— 跨帧 TopK，读只读输入历史 fs.FN_IN
- *
- * t 模式的历史是 read() 出来的二维表 [t, ch]（含当前帧）；预热期 count < span 时
- * 按"已有帧"算，不外推、不补零。
+ * 为什么不是"前 k 个值排到前面"：那样丢掉通道身份、长度也对不上，
+ * 画出来永远是顶部连续 K 个颜色。
  *
  * 写法要点（也是给其它模块的样板）：
- *   · 先声明函数，再挂元数据 —— 反过来会被 `TopK = function(){}` 把元数据冲掉
  *   · 端口写入走 DSP_PORTS[name].value（描述符与数据分两个槽）
  *   · wired 由编译期决定，运行期不再判断"线有没有接"
  *   · 不就地改 fs.INPUT，避免污染上游
@@ -30,76 +32,22 @@ var copyOut = function (fs, which, data) {
     if (p && p.wired && sw && sw.enabled) p.value = data;
 };
 
-// t 模式的窗口表缓冲：帧数会变（预热期），按 cap*n 预留最大值再复用，避免每帧 new
-function topKWindow(fs, need) {
-    var rec = ST(fs, (fs.FN_KEY || 'TopK') + '/win', null);
-    if (!rec.value || rec.value.length < need) rec.value = new Float64Array(need);
-    return rec.value;
-}
-
-// t 模式的逐通道分数缓冲：长度变了重开（与 Lowpass 同策略）
-function topKScratch(fs, n) {
-    var rec = ST(fs, (fs.FN_KEY || 'TopK') + '/scr', null);
-    if (!rec.value || rec.value.length !== n) rec.value = new Float64Array(n);
-    return rec.value;
-}
-
-/* 分数：ch 模式就是当前帧本身（不复制）；t 模式返回每通道的窗口聚合。
- * 没有可用历史（未开窗 / 通道数对不上）→ 返回 null，由调用方退化为当前帧。 */
-function topKScore(fs, arr, n, args) {
-    if (args.axis !== 't') return arr;
-
-    var fr = fs.FN_IN;
-    if (!fr || !fr.count || fr.n !== n) return null;
-
-    var span = Math.round(Number(args.span));
-    if (!isFinite(span) || span < 1) span = 25;
-    if (span > fr.count) span = fr.count;
-
-    var tab = fr.read(topKWindow(fs, fr.count * fr.n));   // [t, ch]，老→新
-    var base = (tab.count - span) * n;                   // 只看最近 span 帧（表尾）
-    var s = topKScratch(fs, n);
-    var mean = args.agg === 'mean';
-
-    for (var c = 0; c < n; c++) {
-        var acc = 0, mx = -Infinity;
-        for (var t = 0; t < span; t++) {
-            var v = tab[base + t * n + c];
-            if (v > mx) mx = v;
-            acc += v;
-        }
-        s[c] = mean ? acc / span : mx;
-    }
-    return s;
-}
-
-function TopK(fs) {
-    var arr = fs.INPUT;
-    var n = arr.length;
-    var args = fs.FS_ARGS || {};
-
-    // k 防御：非法 / 缺省 → paramSchema 的默认值；取整 + 超出范围截断
-    var k = Number(args.K);
-    if (!isFinite(k)) k = 10;
-    k = Math.round(k);
-    if (k < 0) k = 0;
-    if (k > n) k = n;
-
-    var score = topKScore(fs, arr, n, args) || arr;   // t 模式没历史 → 退化按当前帧
-
-    // 两份副本：out = 选中通道留分数、其余 0；rest = 未选中通道留原值、其余 0
+/* ---------- 共用核心 ----------
+ * 1) k 防御：非法 / 缺省 → paramSchema 默认值；取整 + 超出输入长度截断
+ * 2) 选择：按分数降序排下标（并列取小下标 → 逐帧确定不抖动），前 k 个即选中通道
+ * 3) 输出：选中位置留分数、其余清零；rest 是互补的那份
+ */
+function topKApply(fs, arr, n, k, score) {
     var out = arr.slice();
     var rest = arr.slice();
 
-    // k=0：不需要排序，选中集恒空 → out 全 0，rest 就是原数组
-    if (k === 0) {
+    if (k === 0) {                                       // 不需要排序，选中集恒空
         for (var z = 0; z < n; z++) out[z] = 0;
         copyOut(fs, 'dupOut', out);
         copyOut(fs, 'dupRest', rest);
         return out;
     }
 
-    // 按分数降序排「下标」（并列取小下标，逐帧确定不抖动），前 k 个即选中通道
     var idx = new Array(n);
     for (var i = 0; i < n; i++) idx[i] = i;
     idx.sort(function (a, b) { var d = score[b] - score[a]; return d !== 0 ? d : a - b; });
@@ -114,15 +62,20 @@ function TopK(fs) {
     return out;
 }
 
-TopK.id = 'TopK';
-TopK.kind = 'plain';                       // 自己读 fs、自己返回（不走 scalar/vector 适配器）
-TopK.io = { in: 'num[]', out: 'num[]' };   // 帧内轴名随源走（ch / bin），故只约束"是条一维数值轴"
-TopK.needsFrames = true;                   // t 模式要读只读输入历史 → 编译期自动开窗（见 Compile）
-TopK.description = '按分数选出最大的 k 个通道并保留原位置（其余置 0）：axis=ch 取当前帧，axis=t 取最近 span 帧的聚合';
-TopK.category = '选择';
-TopK.tags = '选择 最大 前k topk topn top 通道 channel 位置保持 峰值 peak 窗口 时间 t轴 axis';
-TopK.paramSchema = [
-    {
+function topKClampK(args, n) {
+    var k = Number(args.K);
+    if (!isFinite(k)) k = 10;
+    k = Math.round(k);
+    if (k < 0) k = 0;
+    return k > n ? n : k;
+}
+
+/* ---------- 三个算子共用的参数表 ----------
+ * frame 变体只有 K；两个窗口变体再加"跨度口径 / 跨度 / 聚合"。
+ * 注意 DropdownList 提交的是字符串，所以数值项一律走 NumberBox，别塞进 options。
+ */
+function topKSchema(withWindow) {
+    var ps = [{
         name: 'K',
         label: 'K',
         type: 'number',
@@ -130,51 +83,39 @@ TopK.paramSchema = [
         control: {
             type: 'NumberBox',
             fractionDigits: 0,               // 整数：显示与存档都取整
-            step: 1,                         // 可为 fn
-            min: 1,                          // 可为 fn
+            step: 1,
+            min: 1,
             max: (ctx) => ctx.input.length,  // 上限跟输入长度走（UI 重建时求值；存档清洗跳过 fn 边界）
         },
-    },
-    {
-        name: 'axis',
-        label: '分数轴',
-        type: 'select',
-        default: 'ch',
-        control: {
-            type: 'DropdownList',
-            options: [{ v: 'ch', t: '当前帧（通道内）' }, { v: 't', t: '最近 N 帧（跨帧峰值）' }],
-        },
-    },
-    {
-        name: 'span',
-        label: '时间跨度帧',
-        type: 'number',
-        default: 25,                        // 50Hz → 0.5s
-        control: { type: 'NumberBox', fractionDigits: 0, step: 1, min: 1, max: 250 },
-    },
-    {
-        name: 'agg',
-        label: '跨帧聚合',
-        type: 'select',
-        default: 'max',
-        control: {
-            type: 'DropdownList',
-            options: [{ v: 'max', t: '峰值 max' }, { v: 'mean', t: '均值 mean' }],
-        },
-    },
-];
+    }];
+    if (withWindow) {
+        // 沿哪根轴选：只对**二维表**（有 t 轴）才有意义，所以放窗口族里，不放单帧版。
+        ps.push({
+            name: 'dim', label: '沿哪根轴选', type: 'select', default: 'ch',
+            control: { type: 'DropdownList', options: topKDimOptions },
+        });
+        ps.push({
+            name: 'spanMode', label: '跨度口径', type: 'select', default: 'num',
+            control: {
+                type: 'DropdownList',
+                options: [{ v: 'num', t: '固定帧数' }, { v: 'as-is', t: 'as-is（整窗有多少帧算多少）' }],
+            },
+        });
+        ps.push({
+            name: 'span', label: '时间跨度帧', type: 'number', default: 25,   // 50Hz → 0.5s
+            control: { type: 'NumberBox', fractionDigits: 0, step: 1, min: 0, max: 250 },
+        });
+        ps.push({
+            name: 'agg', label: '跨帧聚合', type: 'select', default: 'max',
+            control: { type: 'DropdownList', options: [{ v: 'max', t: '峰值 max' }, { v: 'mean', t: '均值 mean' }] },
+        });
+    }
+    return ps;
+}
 
-// 私有工作区声明（元数据视图用）：ST 的 key 相对 fs.FN_KEY。纯声明，运行期不读。
-TopK.state = [
-    { key: '/win', shape: 'Float64Array(count*n)', note: 't 模式的窗口表缓冲（读 fs.FN_IN 的 [t,ch] 表，按最大长度预留复用）' },
-    { key: '/scr', shape: 'Float64Array(n)', note: 't 模式逐通道分数暂存；通道数变了就重开' },
-];
-
-// 东南西北 ESWN 四边
-// XY绝对位置 eg. X30Y120
-// TLRB绝对位置 eg. T120L30
-// 相对于底边 eg. T120L30,F1B,
-TopK.copyOutSchema = {
+var TOPK_IO = { in: 'num[]', out: 'num[]' };   // 帧内轴名随源走（ch / bin），故只约束"是条一维数值轴"
+var TOPK_CATEGORY = '选择';
+var TOPK_PORTS = {
     dupRest: {
         defaultPin: 'dsppin-S0',
         conflictPolicy: 'CW-next',
@@ -190,6 +131,222 @@ TopK.copyOutSchema = {
         hint: '复制选中通道（分数保留，其余位置为 0；= 返回值）',
     },
 };
+// 东南西北 ESWN 四边
+// XY绝对位置 eg. X30Y120
+// TLRB绝对位置 eg. T120L30
+// 相对于底边 eg. T120L30,F1B,
 
-if (typeof registerFunction === 'function') registerFunction(TopK);
-else DSPFunctions.push(TopK);
+/* ---------- 1) TopK：单帧 ---------- */
+registerFunction({
+    id: 'TopK',
+    kind: 'plain',
+    io: TOPK_IO,
+
+    label: 'TopK（当前帧）',
+    description: '在当前帧里选出分数最大的 k 个通道并保留原位置（其余置 0）。只认当前帧，不读历史',
+    category: TOPK_CATEGORY,
+    tags: '选择 最大 前k topk topn top 通道 channel 位置保持 单帧 frame',
+
+    paramSchema: topKSchema(false),
+
+    f: (fs) => {
+        var arr = fs.INPUT, n = arr.length;
+        return topKApply(fs, arr, n, topKClampK(fs.FS_ARGS || {}, n), arr);
+    },
+
+    copyOutSchema: TOPK_PORTS,
+});
+
+/* ---------- 2/3 的共用：窗口分数 ---------- */
+
+// 滚动窗的表缓冲（读 fs.FN_IN 的 [t, ch] 表）：帧数会变，按 cap*n 预留最大值复用
+function topKWindow(fs, need) {
+    var rec = ST(fs, (fs.FN_KEY || 'TopKWin') + '/win', null);
+    if (!rec.value || rec.value.length < need) rec.value = new Float64Array(need);
+    return rec.value;
+}
+
+// 逐通道分数暂存：通道数变了就重开（与 Lowpass 同策略）
+function topKScratch(fs, n) {
+    var rec = ST(fs, (fs.FN_KEY || 'TopKWin') + '/scr', null);
+    if (!rec.value || rec.value.length !== n) rec.value = new Float64Array(n);
+    return rec.value;
+}
+
+// 攒批态：一批的累加缓冲 + 冻结的那一批（批内帧都读它 → 结果自然冻结）+ 已填帧数
+function topKBatch(fs) {
+    var rec = ST(fs, (fs.FN_KEY || 'TopKBatch') + '/batch', null);
+    if (!rec.value) rec.value = { acc: null, frozen: null, filled: 0, ready: false, span: -1 };
+    return rec.value;
+}
+
+// 逐帧分数暂存（沿时间轴选时用），按最大帧数预留
+function topKFrameScratch(fs, need) {
+    var rec = ST(fs, (fs.FN_KEY || 'TopKWin') + '/fscr', null);
+    if (!rec.value || rec.value.length < need) rec.value = new Float64Array(need);
+    return rec.value;
+}
+
+/* 跨度：
+ *   滚动窗：固定跨度超出"已到帧"时收缩到已有帧 —— 否则表尾会读到越界数据。
+ *   分批：  **批大小必须稳定**：预热期若跟着已到帧收缩，攒批缓冲会每帧重置、分批永远攒不满
+ *           （实测踩到的坑）。as-is 在分批下取满窗 cap = 「整窗一批」，仍是常量。
+ */
+function topKSpan(args, available, cap, batched) {
+    var s;
+    if (args.spanMode === 'as-is') s = batched ? cap : available;
+    else {
+        s = Math.round(Number(args.span));
+        if (!isFinite(s) || s < 1) s = 25;                 // 0 / 非法 → 默认 25
+    }
+    s = Math.max(1, s);
+    return batched ? s : Math.max(1, Math.min(s, Math.max(1, available)));
+}
+
+
+
+/* 取参与本次运算的"块"（行=切片、列=帧内位置）与它在表里的偏移。
+ * 两种时间模式统一成同一种块，之后沿哪根轴选就与时间模式无关了。
+ * 不可用（未开窗 / 帧长对不上 / 首批未攒够）→ null，由调用方退化为当前帧。 */
+function topKBlock(fs, arr, n, args, batched) {
+    var fr = fs.FN_IN;
+    if (!fr || !fr.count || fr.n !== n) return null;
+
+    var span = topKSpan(args, fr.count, fr.cap, batched);
+    var mean = args.agg === 'mean';
+    var dims = fr.dims || ['t', '0'];        // ['t', …帧轴]，轴名来自值的 dims
+
+    if (batched) {
+        var b = topKBatch(fs);
+        if (b.span !== span || !b.acc || b.acc.length < span * n) {
+            b.acc = new Float64Array(span * n);
+            b.frozen = new Float64Array(span * n);
+            b.filled = 0; b.ready = false; b.span = span;
+        }
+        var boff = b.filled * n;
+        for (var i = 0; i < n; i++) b.acc[boff + i] = arr[i];
+        b.filled++;
+        if (b.filled >= span) {               // 攒满：冻结这一批，批内所有帧都读它 → 结果整批不变
+            b.frozen.set(b.acc);
+            b.filled = 0; b.ready = true;
+        }
+        if (!b.ready) return null;            // 首批未满 → 退化当前帧，画面不留空洞
+        return { block: b.frozen, off: 0, rows: span, mean: mean, dims: dims };
+    }
+
+    var tab = fr.read(topKWindow(fs, fr.count * n));    // [t, ch]，老→新；只看表尾 span 帧
+    return { block: tab, off: (tab.count - span) * n, rows: span, mean: mean, dims: tab.dims || dims };
+}
+
+/* 沿帧内轴选（默认）：分数 = 每个帧内位置在其余轴上的聚合；输出是稀疏选中集。 */
+function topKChannelScore(fs, blk, n) {
+    var b = blk.block, off = blk.off, rows = blk.rows, mean = blk.mean;
+    var s = topKScratch(fs, n);
+    for (var c = 0; c < n; c++) {
+        var acc = 0, mx = -Infinity;
+        for (var r = 0; r < rows; r++) {
+            var v = b[off + r * n + c];
+            if (v > mx) mx = v;
+            acc += v;
+        }
+        s[c] = mean ? acc / rows : mx;
+    }
+    return s;
+}
+
+/* 沿时间轴选：分数 = 每帧在其余轴上的聚合 → 选出 k 个最"热"的切片；
+ * 输出是这些切片沿帧内轴的聚合（**包络**，不是稀疏选中集 —— 没有"未选中"的对应物）。
+ * 沿哪根轴由 args.dim 决定，轴名来自值的 dims（不写死 'ch'/'t'）。 */
+function topKAlongTime(fs, arr, n, k, blk) {
+    var b = blk.block, off = blk.off, rows = blk.rows, mean = blk.mean;
+    var fsc = topKFrameScratch(fs, rows);
+    for (var r = 0; r < rows; r++) {
+        var acc = 0, mx = -Infinity;
+        for (var c = 0; c < n; c++) {
+            var v = b[off + r * n + c];
+            if (v > mx) mx = v;
+            acc += v;
+        }
+        fsc[r] = mean ? acc / n : mx;
+    }
+    var idx = new Array(rows);
+    for (var i = 0; i < rows; i++) idx[i] = i;
+    idx.sort(function (x, y) { var d = fsc[y] - fsc[x]; return d !== 0 ? d : x - y; });   // 并列取小下标
+    if (idx.length > k) idx.length = k;
+
+    var out = arr.slice();
+    for (var c2 = 0; c2 < n; c2++) {
+        if (!idx.length) { out[c2] = 0; continue; }
+        var a2 = 0, m2 = -Infinity;
+        for (var q = 0; q < idx.length; q++) {
+            var v2 = b[off + idx[q] * n + c2];
+            if (v2 > m2) m2 = v2;
+            a2 += v2;
+        }
+        out[c2] = mean ? a2 / idx.length : m2;
+    }
+    stampShape(out, dimsOf(arr), shapeOf(arr));
+    copyOut(fs, 'dupOut', out);                        // 包络没有互补面，dupRest 不写
+    return out;
+}
+
+/* 沿哪根轴取 top-k —— 选项从「值真实拥有的轴」枚举，不是写死的 ch/t。
+ * ctx.dims 由页面按**该级**的 bound.lastSpec.dims 提供（上游变形过也准，见 stageCtxFn）；
+ * 拿不到时退回报表默认值 ['ch']。默认值取**帧内轴**（dims 的最后一根），所以对任何源都成立。 */
+function topKDimOptions(ctx) {
+    const dims = (ctx && Array.isArray(ctx.dims) && ctx.dims.length) ? ctx.dims : ['ch'];
+    const last = dims[dims.length - 1];
+    return dims.map((d, i) => ({
+        v: d,
+        t: d + (i === dims.length - 1 ? '（帧内：选这一轴上的位置）' : '（跨帧：选这一轴上的切片）'),
+    }));
+}
+
+var TOPK_TAGS = '选择 最大 前k topk topn top 通道 channel 位置保持 峰值 peak 窗口 时间 t轴 轴 dim axis';
+
+function topKWindowed(batched, id, label, desc, tags, state) {
+    return {
+        id: id,
+        kind: 'plain',
+        io: TOPK_IO,
+        needsFrames: true,                            // 读只读输入历史 → 编译期按 winCap 自动开窗
+
+        label: label,
+        description: desc,
+        category: TOPK_CATEGORY,
+        tags: tags,
+        paramSchema: topKSchema(true),
+        state: state,
+        copyOutSchema: TOPK_PORTS,
+
+        f: (fs) => {
+            var arr = fs.INPUT, n = arr.length, args = fs.FS_ARGS || {};
+            var k = topKClampK(args, n);
+            var blk = topKBlock(fs, arr, n, args, batched);
+            if (!blk) return topKApply(fs, arr, n, k, arr);           // 退化：按当前帧
+
+            var dims = blk.dims;
+            var last = dims[dims.length - 1];                          // 帧内轴（表最后一根）
+            var want = String(args.dim == null ? last : args.dim);
+            var axis = (dims.indexOf(want) >= 0) ? dims.indexOf(want) : dims.length - 1;
+
+            // 沿帧内轴 → 稀疏选中集（位置保持）；沿时间轴 → 包络（无"未选中"对应物）
+            if (axis === dims.length - 1) return topKApply(fs, arr, n, k, topKChannelScore(fs, blk, n));
+            return topKAlongTime(fs, arr, n, k, blk);
+        },
+    };
+}
+
+/* ---------- 2) TopKWin：环形 / 滚动窗（每帧重算） ---------- */
+registerFunction(topKWindowed(false, 'TopKWin', 'TopK（滚动窗）',
+    '在最近若干帧的窗口里按聚合分数选出最大的 k 个通道并保留原位置（其余置 0）；跨度可固定也可 as-is 整窗',
+    TOPK_TAGS + ' 环形 滚动 ring rolling',
+    [{ key: '/win', shape: 'Float64Array(count*n)', note: '滚动窗的表缓冲（读 fs.FN_IN 的 [t,ch] 表，按最大长度预留复用）' },
+     { key: '/scr', shape: 'Float64Array(n)', note: '逐通道分数暂存；通道数变了就重开' }]));
+
+/* ---------- 3) TopKBatch：攒批（每 span 帧一批，期内冻结） ---------- */
+registerFunction(topKWindowed(true, 'TopKBatch', 'TopK（攒批）',
+    '按不相交的批选通道：每 span 帧攒满一批才算一次分数，批内帧沿用上一批；跨度可固定也可 as-is 整窗',
+    TOPK_TAGS + ' 批 batch 分批 节拍',
+    [{ key: '/batch', shape: '{ acc: Float64Array(span*n), filled, s, ready, span }', note: '攒批缓冲：一批攒满才算一次，span 变了就重攒' },
+     { key: '/scr', shape: 'Float64Array(n)', note: '逐通道分数暂存；通道数变了就重开' }]));
