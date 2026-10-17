@@ -848,13 +848,13 @@
     // 算一列（绝对下标 idx）：取输入 → DSPRun → 夹紧写回 ch.out
     function runColumn(ch, idx) {
         const b = Buffers.get(chartSrcOf(ch.stages));
-        // 有效通道数：vec12 源 = 12；spec.raw 这类 num[] 源 = 当前 bin 数（INPUT 变长，fold 消费）
+        // 有效通道数：vec12 源 = 12；spec.raw 这类 num[] 源 = 当前 bin 数（INPUT 变长，chroma-proj 消费）
         const len = (b.binLen ? Math.min(b.binLen(), b.channels) : b.channels) || b.channels;
         const inp = new Float64Array(len);           // 旧实现工作区是 Float64，保持同一精度路径
         const src = b.buf;
         for (let i = 0; i < len; i++) inp[i] = src[i * CHART_N + idx];
         ch.st.INPUT = inp;
-        ch.st.PC_BINS = pcBins;                      // fold 等算子的音级映射（页面分拣口径，与缓冲共享）
+        ch.st.PC_BINS = pcBins;                      // chroma-proj 等算子的音级映射（页面分拣口径，与缓冲共享）
         let r;
         try { r = DSPRun(ch.st); }
         catch (e) { ch.procErr = String((e && e.message) || e); return; }
@@ -3616,7 +3616,7 @@
         if (!DRAFT) return;
         const S = DRAFT.stages;
         if (S.length >= MAX_STAGES) return;               // 12 音级 × 250 点，8 级已远超需要
-        // 算子选择：按类别分组的下拉。旧逻辑只会复制上一级算子 —— input/fold 这类新算子
+        // 算子选择：按类别分组的下拉。旧逻辑只会复制上一级算子 —— input/chroma-proj 这类新算子
         // 从 UI 永远加不进来（只能手改 JSON），注册表里有什么这里就要能选什么。
         const sel = document.createElement('select');
         sel.style.cssText = 'width:100%;padding:4px;background:#0e1630;color:#cbeeff;border:1px solid rgba(255,255,255,0.2);border-radius:5px;font-size:12px;';
@@ -3864,7 +3864,7 @@
     }
 
     // 每次改自检就 bump 一下：控制台第一行会打出来，一眼分清"新构建"还是"缓存的旧页面"
-    const ST_BUILD = 'r15';
+    const ST_BUILD = 'r16';
     window.dspSelfTest = function (opts) {
         const quiet = !!(opts && opts.quiet);
         const withTpl = !(opts && opts.templates === false);

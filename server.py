@@ -687,7 +687,7 @@ def _sources_meta():
             "iface": "/stream#s", "fmt": "table", "dtype": "u8",
             "dims": [spec_dim, {"name": "t", "unit": "帧"}],
             "rate": FPS, "shape": "num[]", "status": "live",
-            "note": "bin 级原始频谱（未折叠），供 fold 算子按任意口径折叠（mean/max 每图自选）；实验室 ring 通道上限 = FFT bin 数",
+            "note": "bin 级原始频谱（未折叠），供 chroma-proj 算子按任意口径聚合（mean/max 每图自选）；实验室 ring 通道上限 = FFT bin 数",
         },
         {
             "id": "gate.grid", "label": "门控包络(AHDSR)",
