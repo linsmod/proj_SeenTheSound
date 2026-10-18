@@ -207,6 +207,32 @@
         return prov.exists ? !!prov.exists(res.path) : true;  // 实体：provider 自己说了算
     };
 
+    /* ---------- 扩展名注册表（服务端 EXT_TYPES 的镜像） ----------
+     * 服务端是唯一真相（/api/exts），这里只是它的一份运行时拷贝：改 view 名、加新扩展名
+     * 都只落 server.py 一行，前端不用跟着改代码就能把新扩展名认成该有的视图。
+     * 拉下来之前先用一份保守默认值兜底 —— 宁可退化，也不要"认不出 → 打不开"。 */
+    const DEFAULT_EXTS = {
+        '.json': { kind: 'dsp', view: 'dspview' },
+        '.cmpv': { kind: 'cmpv', view: 'dsplistview' },
+        '.js': { kind: 'src', view: 'srcview' },
+    };
+    let EXT_TYPES = DEFAULT_EXTS;
+
+    R.adoptExts = function (payload) {
+        const t = payload && payload.exts;
+        if (!t || typeof t !== 'object') return false;
+        EXT_TYPES = t;
+        return true;
+    };
+    // 'a/b.c.json' → '.json'；没有扩展名 / 目录 / 路径畸形 → ''（点开头与目录分隔符不比）
+    R.extOf = function (path) {
+        if (typeof path !== 'string') return '';
+        const dot = path.lastIndexOf('.');
+        return dot > path.lastIndexOf('/') && dot > 0 ? path.slice(dot).toLowerCase() : '';
+    };
+    R.kindOf = function (key) { const t = EXT_TYPES[R.extOf(key)]; return (t && t.kind) || ''; };
+    R.viewForExt = function (key) { const t = EXT_TYPES[R.extOf(key)]; return (t && t.view) || ''; };
+
     // 这个 uri 该开哪个视图（fnview / srcview / …；file: 由页面自己按目录描述符决定）
     R.viewFor = function (key) {
         const res = R.parse(key);
@@ -216,7 +242,9 @@
         if (res.fragment) return prov.memberView;
         // entityView 指的是"这个 provider 下的**源码文件本体**"，不是它那个目录：
         // 'content/Functions/'（目录键）要落到页面的目录描述符逻辑里去，不能被这里认领。
-        if (!res.path.endsWith('.js')) return '';
+        // 注意这条判的是 provider 自己的实体（代码文件），与上面那张扩展名表是两回事 ——
+        // 表管的是"内容文件按扩展名开哪个面板"，这里管的是"provider 的源码文件开哪个面板"。
+        if (R.extOf(res.path) !== '.js') return '';
         return prov.entityView;
     };
 
@@ -260,6 +288,20 @@
 
     R.register({
         scheme: 'fn', label: '算子', srcDir: 'content/Functions/',
+        list: () => Object.keys(mapOf(reg('OPS'))).map((id) => ({ id, label: OPS[id].label, srcFile: OPS[id].srcFile })),
+        get: (id) => mapOf(reg('OPS'))[id] || null,
+        entityView: 'srcview', memberView: 'fnview', suffix: '',
+    });
+
+    /* 用户自己的算子（content/My Functions/）：与出厂算子**共用同一张注册表** OPS ——
+     * 服务端把两个目录合并成 all.js 一起载入，registerFunction 不区分来源。
+     * 所以这里 list/get 与 fn 完全一样；真正区分归属的是 srcDir：
+     * Resources.childrenOf 先按 srcDir 切前缀、再拿它去 list() 里按 srcFile 比对，
+     * 于是每个算子只会挂回它**真正住在的那个 .js** 下面，两个目录里同名文件也不串。
+     * 必须单独注册：scheme 不能重名，而 ownerOf() 靠 srcDir 前缀反推归属 ——
+     * 不注册的话 content/My Functions/ 里的 .js 找不到主人，虚拟叶子挂不上去。 */
+    R.register({
+        scheme: 'myfn', label: '我的算子', srcDir: 'content/My Functions/',
         list: () => Object.keys(mapOf(reg('OPS'))).map((id) => ({ id, label: OPS[id].label, srcFile: OPS[id].srcFile })),
         get: (id) => mapOf(reg('OPS'))[id] || null,
         entityView: 'srcview', memberView: 'fnview', suffix: '',

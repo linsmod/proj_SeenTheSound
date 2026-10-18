@@ -61,9 +61,10 @@
               "content/Views/textview.js#srcview",
               "content/Views/dspeditview.js",
               "content/Views/bufview.js#bufview",
-              "content/My Modules/"
+              "content/My Modules/",
+              "content/Devices/"
             ],
-            "active": "content/My Modules/",
+            "active": "content/Devices/",
             "size": 1
           }
         ],

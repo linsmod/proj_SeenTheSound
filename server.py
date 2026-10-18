@@ -130,21 +130,52 @@ class Capture:
         self.pos = 0
         self.lock = threading.Lock()
         self.tone = tone
+        self.device = device
         self.ok = False
         self.err = ""
         self._stream = None
         if tone is None:
-            try:
-                import sounddevice as sd
-                self._stream = sd.InputStream(
-                    samplerate=fs, channels=1, dtype="float32",
-                    blocksize=1024, device=device, callback=self._cb)
-                self._stream.start()
-                self.ok = True
-            except Exception as e:  # 设备/驱动问题直接报给页面
-                self.err = f"{type(e).__name__}: {e}"
+            self._open(device)
         else:
             self.ok = True
+
+    def _open(self, device):
+        """开一条输入流。成功返回 True；失败只记 err 不抛 —— 设备/驱动问题要能显示到页面上。"""
+        try:
+            import sounddevice as sd
+            self._stream = sd.InputStream(
+                samplerate=self.fs, channels=1, dtype="float32",
+                blocksize=1024, device=device, callback=self._cb)
+            self._stream.start()
+            self.device = device
+            self.ok = True
+            self.err = ""
+            return True
+        except Exception as e:
+            self.ok = False
+            self.err = f"{type(e).__name__}: {e}"
+            return False
+
+    def switch(self, device):
+        """热切换输入设备：只换底下那条流，**Capture 这个对象本身不动**。返回 (成功?, 错误串)。
+
+        刻意不"新建一个 Capture"：/stream 上已经在跑的 SSE 循环握的是同一个 CAP 引用，
+        换对象的话页面已经打开的那些流会一直吃旧设备的音频，非得重开页面不可。
+        就地换流则所有在跑的流下一帧就跟着切过去了。
+        """
+        if self.tone is not None:
+            return False, "当前是内置测试音（--tone），没有真实设备可切"
+        if device is not None and device == self.device and self.ok:
+            return True, ""                              # 已经绑在这个设备上，别白开一条
+        old = self._stream
+        if old is not None:
+            try:
+                old.stop()
+                old.close()
+            except Exception:
+                pass
+            self._stream = None
+        return self._open(device), ("" if self.ok else self.err)
 
     def _cb(self, indata, frames, time_info, status):
         x = indata[:, 0]
@@ -576,11 +607,14 @@ def dsp_lab():
 # 前端那侧的同一个表是 content/Resources.js 的 provider 注册表，两边靠目录名对齐。
 SRC_DIRS = {
     "Functions": os.path.join(HERE, "content", "Functions"),
+    "My Functions": os.path.join(HERE, "content", "My Functions"),
     "UIControls": os.path.join(HERE, "content", "UIControls"),
     "Buffers": os.path.join(HERE, "content", "Buffers"),
     "Views": os.path.join(HERE, "content", "Views"),
     "Renderers": os.path.join(HERE, "content", "Renderers"),
 }
+# 算子来源目录：出厂的 Functions/ + 用户自己的 My Functions/。两者都参与 all.js 合并。
+FUNC_DIRS = (SRC_DIRS["Functions"], SRC_DIRS["My Functions"])
 FUNC_DIR = SRC_DIRS["Functions"]
 UIC_DIR = SRC_DIRS["UIControls"]
 BUF_DIR = SRC_DIRS["Buffers"]
@@ -592,8 +626,12 @@ def _make_src_viewer(subdir, dirpath):
     """一条代码目录路由的闭包：/content/<子目录>/<name>.js → 只读那份 .js。"""
 
     def serve(name):
-        if not name.lower().endswith(".js"):
-            return jsonify({"ok": False, "error": "only .js is served here"}), 404
+        # 两道闸门分工：SRC_DIRS 决定"从哪个目录下发"，扩展名注册表的 srcDir 决定"什么算代码"。
+        # 只放行注册表里 srcDir 的扩展名（今天就是 .js）—— 别顺手改成"content/ 下的都放行"，
+        # 那等于把用户的 .json/.sad 也当脚本端出去。放宽别的类型请走 /api/raw（它只给纯文本）。
+        t = ext_type(name)
+        if not t or not t.get("srcDir"):
+            return jsonify({"ok": False, "error": "only code files are served here"}), 404
         resp = send_from_directory(dirpath, name, mimetype="text/javascript")
         resp.headers["Cache-Control"] = "no-cache"      # 改完刷新生效，别被浏览器缓存骗
         return resp
@@ -603,31 +641,52 @@ def _make_src_viewer(subdir, dirpath):
 
 
 for _sub, _dir in SRC_DIRS.items():
-    app.add_url_rule(f"/content/{_sub}/<path:name>", f"src_{_sub.lower()}", _make_src_viewer(_sub, _dir))
+    # 端点名不能带空格（目录名里有），把分隔符换成下划线
+    app.add_url_rule(f"/content/{_sub}/<path:name>",
+                     "src_" + _sub.lower().replace(" ", "_"),
+                     _make_src_viewer(_sub, _dir))
 
 
-# 算子模块自动合并：content/Functions/*.js 按名序拼成单个文件。
-# 新算子落盘 + 刷新页面即注册，不再需要往 dsp-lab.html 的 <script> 清单里加条目。
+# 算子模块自动合并：把**两个**算子目录（出厂 content/Functions/ + 用户 content/My Functions/）
+# 下的 .js 按名序拼成单个文件 —— 自己写的算子落盘 + 刷新页面即注册，
+# 不需要往 dsp-lab.html 的 <script> 清单里加条目。
+# 载入顺序：Functions 在前、My Functions 在后 —— 用户算子**后注册**，所以同名 id 会覆盖出厂那份。
+# 这是有意的（"改出厂行为"就该在自己目录里覆盖），但要知道它会静默生效，别当 bug 查。
 # 排除：_ 开头（_smoke/_equiv 等载入即跑断言的内部件）、Processor/Compile（运行时核心，
 # 顺序敏感，由页面显式先载）。
+RUNTIME_CORE = ("Processor.js", "Compile.js")
+
+
+def _bundle_operator_files():
+    """按载入顺序产出 (目录名, [文件名…])：出厂算子目录 + 用户算子目录。目录不存在就跳过。"""
+    for dirpath in FUNC_DIRS:
+        try:
+            names = sorted(n for n in os.listdir(dirpath)
+                           if n.endswith(".js") and not n.startswith("_")
+                           and n not in RUNTIME_CORE)
+        except OSError:
+            names = []
+        if names:
+            yield os.path.basename(dirpath), names
+
+
 @app.route("/content/Functions/all.js")
 def func_bundle():
-    try:
-        names = sorted(n for n in os.listdir(FUNC_DIR)
-                       if n.endswith(".js") and not n.startswith("_")
-                       and n not in ("Processor.js", "Compile.js"))
-    except FileNotFoundError:
-        names = []
-    parts = ["// 自动合并生成（server.py func_bundle）：" + ", ".join(names),
-             "globalThis.DSP_SRC_FILE='';"]
-    for n in names:
-        try:
-            with open(os.path.join(FUNC_DIR, n), "r", encoding="utf-8") as f:
-                # 每个文件前设一次 DSP_SRC_FILE：registerFunction 把它记进模块元数据，
-                # 前端的元数据视图/虚拟树靠它把"算子 → 它住在哪个 .js"对上号
-                parts.append(f"// ==== {n} ====\nglobalThis.DSP_SRC_FILE='{n}';\n" + f.read().strip())
-        except OSError:
-            continue
+    groups = list(_bundle_operator_files())
+    header = "、".join(f"{d}: {', '.join(ns)}" for d, ns in groups) or "（两个目录都没有算子）"
+    parts = ["// 自动合并生成（server.py func_bundle）：" + header, "globalThis.DSP_SRC_FILE='';"]
+    for _dir, names in groups:
+        dirpath = os.path.join(HERE, "content", _dir)
+        for n in names:
+            try:
+                with open(os.path.join(dirpath, n), "r", encoding="utf-8") as f:
+                    # 每个文件前设一次 DSP_SRC_FILE：registerFunction 把它记进模块元数据，
+                    # 前端的元数据视图/虚拟树靠它把"算子 → 它住在哪个 .js"对上号。
+                    # **只给文件名、不含目录**：Resources.childrenOf 是按 provider 声明的 srcDir
+                    # 切前缀后再比对的，两个目录里同名文件因此不会互相串。
+                    parts.append(f"// ==== {_dir}/{n} ====\nglobalThis.DSP_SRC_FILE='{n}';\n" + f.read().strip())
+            except OSError:
+                continue
     resp = Response("\n\n".join(parts), mimetype="text/javascript")
     resp.headers["Cache-Control"] = "no-cache"      # 合并结果不缓存：改算子/增删文件刷新即生效
     return resp
@@ -726,6 +785,74 @@ def api_sources():
     return jsonify(_sources_meta())
 
 
+# ---- 设备：系统里有哪些音频输入，采集会话当前绑的是哪一个 ----
+# 这一层以前只有一个命令行开关 `--device`（手敲索引），前端完全看不见 —— 设备对用户是个魔法数字。
+# 现在它是一等角色：可枚举（Devices 目录视图）、可寻址（index）、可热切换（/api/capture）。
+# 刻意**不把设备落成文件**：硬件会插拔，落一份就是留一份会过期的快照。
+def _devices():
+    """列出所有能采音的输入设备（sounddevice）。驱动拿不到就返回 ok:false + 原因，不抛。"""
+    try:
+        import sounddevice as sd
+        apis = sd.query_hostapis()
+        raw = sd.query_devices()
+        default_in = sd.default.device[1]
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}", "devices": []}
+    out = []
+    for i, d in enumerate(raw):
+        if int(d.get("max_input_channels") or 0) <= 0:
+            continue                       # 只列能采音的；输出设备不在这个视图里
+        hi = int(d.get("hostapi") or 0)
+        api = apis[hi] if 0 <= hi < len(apis) else None
+        out.append({
+            "index": i,
+            "name": str(d.get("name") or f"设备 {i}"),
+            "hostapi": str(api.get("name")) if api else "",
+            "maxIn": int(d.get("max_input_channels") or 0),
+            "defaultRate": float(d.get("default_samplerate") or 0),
+            "default": i == default_in,
+        })
+    cap = globals().get("CAP")
+    return {
+        "ok": True, "devices": out,
+        "current": getattr(cap, "device", None),
+        "tone": getattr(cap, "tone", None),
+        "err": getattr(cap, "err", ""),
+        "fs": getattr(cap, "fs", None),
+    }
+
+
+@app.route("/api/devices")
+def api_devices():
+    """系统音频输入设备清单 + 当前采集绑定（目录 content/Devices/ 的 devicelistview 消费它）。"""
+    return jsonify(_devices())
+
+
+@app.route("/api/capture", methods=["POST"])
+def api_capture():
+    """把采集会话换到另一个设备：body { device: <索引> | null }（null = 系统默认）。
+
+    服务端就地换掉 Capture 底下的流、CAP 对象不变 → /stream 上已经在跑的 SSE 下一帧就跟着换源，
+    页面上所有图继续滚，不用刷新。
+    """
+    cap = globals().get("CAP")
+    if cap is None:
+        return jsonify({"error": "采集会话还没起来"}), 503
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or "device" not in body:
+        return jsonify({"error": '请求体必须是 {"device": <索引> | null}'}), 400
+    dev = body.get("device")
+    if dev is not None and (isinstance(dev, bool) or not isinstance(dev, int) or dev < 0):
+        return jsonify({"error": "device 必须是设备索引整数，null 表示系统默认"}), 400
+    try:
+        ok, err = cap.switch(dev)
+    except Exception as e:
+        return jsonify({"error": f"切换失败：{e}"}), 500
+    if not ok:
+        return jsonify({"error": err or "切换失败"}), 400
+    return jsonify({"ok": True, "device": cap.device, "fs": cap.fs})
+
+
 @app.route("/api/doc", methods=["GET"])
 def api_doc_get():
     """读视图状态存档。不存在返回 exists:false（前端退回出厂配置），损坏则返回 500 而不是空文档。
@@ -787,7 +914,72 @@ SHOT_DIR = os.path.join(CONTENT_DIR, "Snapshots")
 SHOT_PREFIX = "content/Snapshots/"
 CMPV_DIR = os.path.join(CONTENT_DIR, "Compares")
 CMPV_PREFIX = "content/Compares/"
-ITEM_EXTS = (".json", ".cmpv")       # 树 / 列表里认的内容文件：DSP 链 + 对比视图
+# ---- 扩展名注册表：一张表说清"什么文件进树 / 是什么类型 / 点开用什么视图 / 服务端怎么读它" ----
+# 这是 content/ 文件语义的**唯一真相**：树扫描、条目读取、访问闸门、视图派发全查这张表。
+# 加一种新资源 = 加一行，不用再去别处补 if / endswith（过去散落在 ITEM_EXTS / _dir_item /
+# _content_tree / VIEW_NAMES / Resources.viewFor / viewerOf 等七八处）。
+#
+# 两层职责必须分清（这里最容易混）：
+#   · 本表管**文件**的默认语义，按扩展名认，无状态；
+#   · 目录级描述符 $treeNode.json 管**目录** —— 目录没有扩展名，只能显式声明。
+# 同一个 .json 在 content/Modules/ 是"出厂预设"、在 content/My Modules/ 是"我的链"，
+# 纯扩展名表达不了这个差别，所以表里的 kind 只是**默认值**，目录可以覆盖它。
+#
+#   kind    语义类型：条目分支（targets/stages）、文件索引、前端图标与 isDspFile 判定都按它
+#   view    打开单个文件用哪个面板；留空或前端没注册 → 退化成 srcview 文本渲染（打得开，看得见）
+#   parse   服务端怎么读：json = 解析成条目进 /api/tree；text = 原样读（.js 与纯文本资源）
+#   inTree  是否作为节点出现在 /api/tree（快照 PNG 这类产物不进树，只走 /api/shots）
+#   srcDir  是否属于"代码目录"成员（走 SRC_DIRS 静态下发，而不是 /api/item）
+#           —— srcDir 与 inTree 是两道**独立**闸门：inTree 管"树里显不显示"，
+#              srcDir 管"允许从哪个目录当代码下发"。别合成一个，否则等于对 content/ 开全量下发。
+EXT_TYPES = {
+    ".json": {"kind": "dsp", "view": "dspview", "parse": "json", "inTree": True, "srcDir": False},
+    ".cmpv": {"kind": "cmpv", "view": "dsplistview", "parse": "json", "inTree": True, "srcDir": False},
+    ".js": {"kind": "src", "view": "srcview", "parse": "text", "inTree": True, "srcDir": True},
+    # ↓ Devices / Samplers / Decoders 的位置先占好：链路机制（查表进树 / /api/raw 取字节 /
+    #   kind 透给前端）已通，文件与专属视图还没落地。落地时通常只需把 view 填成
+    #   content/Views/ 里已注册的 view 名；留空则自动退化成文本渲染，不会点不开。
+    ".sad": {"kind": "device", "view": "", "parse": "text", "inTree": True, "srcDir": False},
+    ".smp": {"kind": "sampler", "view": "", "parse": "json", "inTree": True, "srcDir": False},
+    ".dec": {"kind": "decoder", "view": "", "parse": "json", "inTree": True, "srcDir": False},
+    ".png": {"kind": "shot", "view": "", "parse": "text", "inTree": False, "srcDir": False},
+}
+
+
+def ext_type(name):
+    """文件名 → 它的扩展名类型描述（查表，扩展名小写）；不认识 / 无扩展名 → None（= 不认这个文件）。"""
+    if not isinstance(name, str):
+        return None
+    dot = name.rfind(".")
+    if dot <= 0:                      # 无扩展名，或点开头（.hidden / .dirlist 这类）→ 不认
+        return None
+    return EXT_TYPES.get(name[dot:].lower())
+
+
+def _exts_where(**cond):
+    """按字段筛扩展名（升序）。布尔字段比真假，其余字段比字面相等。
+
+    别图省事写成 bool(t.get(k)) == bool(v)：那样 parse="text" 和 parse="json" 会比成
+    True == True，.js / .sad 全被当成可解析条目混进 ITEM_EXTS。
+    """
+    def match(t):
+        for k, v in cond.items():
+            got = t.get(k)
+            if isinstance(got, bool) or isinstance(v, bool):
+                if bool(got) is not bool(v):
+                    return False
+            elif got != v:
+                return False
+        return True
+    return tuple(sorted(e for e, t in EXT_TYPES.items() if match(t)))
+
+
+# 树 / 列表里认的内容文件：能解析成条目的那批（.json DSP 链、.cmpv 对比视图，预留 .smp/.dec）
+ITEM_EXTS = _exts_where(parse="json", inTree=True)
+# 代码目录成员：只从 SRC_DIRS 那几条静态路由下发，不混进 /api/item
+SRC_EXTS = _exts_where(srcDir=True)
+# 进树的全部扩展名（条目 + 源码 + 纯文本资源）
+TREE_EXTS = _exts_where(inTree=True)
 # 我的模块的文件名 = 图的 id（untitled、untitled-2…，与对比视图同一套命名）：身份稳定，改标题不必改名，也不会撞中文名/空格
 DSP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 # 历史内置 id（input / lab / c1–c8）：旧文档里出现过，不该被当成"我的模块"迁移成文件。
@@ -795,9 +987,15 @@ DSP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 BUILTIN_IDS = {"input", "lab"} | {f"c{i}" for i in range(1, 9)}
 
 
-def _dir_item(dirpath, prefix, name):
-    """读一个内容文件（.json / .cmpv）→ 前端用的条目；越界名 / 坏文件一律当不存在。"""
-    if not name or not name.endswith(ITEM_EXTS):
+def _dir_item(dirpath, prefix, name, kind=None):
+    """读一个内容文件（扩展名在 EXT_TYPES 里、parse=json）→ 前端用的条目；越界名 / 坏文件一律当不存在。
+
+    kind 默认取扩展名注册表里的值（.json→dsp、.cmpv→cmpv…）；调用方可以传别的值来**覆盖**它 ——
+    这就是上面说的"目录覆盖层"：同一个 .json 落在 content/Modules/ 还是 content/My Modules/，
+    语义不同，靠调用方按目录给不同的 kind，而不是靠扩展名猜。
+    """
+    t = ext_type(name)
+    if not t or t.get("parse") != "json" or not t.get("inTree", True):
         return None
     if "/" in name or "\\" in name or ".." in name or name.startswith("."):
         return None
@@ -815,15 +1013,23 @@ def _dir_item(dirpath, prefix, name):
     item = {
         "file": prefix + name,
         "name": stem,
-        "kind": "cmpv" if name.endswith(".cmpv") else "dsp",
+        "kind": kind or t["kind"],
+        "ext": name[name.rfind("."):].lower(),
+        "view": t.get("view", ""),
         "title": d.get("title") if isinstance(d.get("title"), str) else stem,
         "desc": d.get("desc") if isinstance(d.get("desc"), str) else "",
     }
     if item["kind"] == "cmpv":
         # 对比视图：只存目标文件路径（其它字段忽略）
-        item["targets"] = [t for t in (d.get("targets") or []) if isinstance(t, str)]
-    else:
+        item["targets"] = [t2 for t2 in (d.get("targets") or []) if isinstance(t2, str)]
+    elif item["kind"] == "dsp":
         item["stages"] = d.get("stages") if isinstance(d.get("stages"), list) else []
+    else:
+        # 新 kind：按内容实际形状认（targets / stages 谁有算谁），加新类型不用改这里
+        if isinstance(d.get("targets"), list):
+            item["targets"] = [t2 for t2 in d["targets"] if isinstance(t2, str)]
+        if isinstance(d.get("stages"), list):
+            item["stages"] = d["stages"]
     return item
 
 
@@ -913,11 +1119,25 @@ def _dsp_migrate_once():
             pass
 
 
-# ---- content/ 目录树：前端左栏的树据此渲染（目录结构 = 磁盘结构，文件只列 .json） ----
+# ---- content/ 目录树：前端左栏的树据此渲染（目录结构 = 磁盘结构，认什么文件看 EXT_TYPES） ----
 TREE_NODE_NAME = "$treeNode.json"
 HIDDEN_MARK = ".hidden"   # 目录里的忽略清单（gitignore 语法），命中的条目不进客户端
 DIRLIST_MARK = ".dirlist"  # 目录里的排序表：列在前的子目录排前面，没提到的按原序往后
-VIEW_NAMES = ("dsplistview", "dspview", "bufview")   # 与前端 VIEWS 白名单一致
+
+# $treeNode.json 里允许写的 viewtype —— **从 EXT_TYPES 派生**，不再手抄一份白名单。
+# 过去这里是 ("dsplistview","dspview","bufview") 三个，而前端 VIEW_IMPL 早就实现了六个，
+# 两边对不上，于是 content/Functions/（写 fnview）与 content/UIControls/（写 uicontrollistview）
+# 的目录描述符被**静默丢弃**：不是报错，是当这个文件不存在，那两个目录因此点不开。
+# 现在拆成两半，各自说得清：
+#   · 文件视图：EXT_TYPES 里所有非空 view 天然合法。文件本来就按扩展名认视图了，
+#     目录没必要再声明一遍，所以这一半是**派生**的，加扩展名自动跟着涨。
+#   · 目录列表视图：没有对应扩展名的，只有目录能声明（dsplistview 同时也是 .cmpv 的文件视图）。
+# 至于 fnview / dspeditview：它们的 key 分别是 '路径#算子id' 和条目 id，**不是目录**，
+# 所以不放进目录列表视图 —— content/Functions/$treeNode.json 那条声明本身就是写错了口径。
+DIR_LIST_VIEWS = ("dsplistview", "bufview", "devicelistview")
+VIEW_NAMES = tuple(sorted({t["view"] for t in EXT_TYPES.values() if t.get("view")} | set(DIR_LIST_VIEWS)))
+# 已提醒过的"目录描述符 viewtype 不认识"，避免每次 /api/tree 都刷一遍同样的警告
+_WARNED_TREENODE = set()
 
 
 # ---- .hidden：目录级忽略清单（gitignore 语法），落盘改规则，不用改代码 ----
@@ -1046,6 +1266,15 @@ def _dir_treenode(dirpath):
         return None
     vt = raw.get("viewtype")
     if not isinstance(vt, str) or vt not in VIEW_NAMES:
+        # 静默丢弃是最难查的一种坏：不报错、不进树，用户只看到"这个目录点不开"。
+        # 同一个目录每次 /api/tree 都会走到这里，所以只提醒一次（按 目录+viewtype 去重）。
+        key = (os.path.relpath(dirpath, HERE).replace("\\", "/"), vt)
+        if key not in _WARNED_TREENODE:
+            _WARNED_TREENODE.add(key)
+            print(f"[!] {key[0]}/{TREE_NODE_NAME}: viewtype={vt!r} 不认识（可用：{', '.join(VIEW_NAMES)}）"
+                  f" → 该目录只能展开，不能打开。视图若已在 content/Views/ 注册，"
+                  f"请把它加进 server.py 的 VIEW_NAMES 派生来源（EXT_TYPES 的 view 或 DIR_LIST_VIEWS）",
+                  flush=True)
         return None
     text = raw.get("text")
     return {"text": text.strip() if isinstance(text, str) else "", "viewtype": vt}
@@ -1071,6 +1300,7 @@ def _content_tree(dirpath, prefix, rules=()):
         isdir = os.path.isdir(p)
         if _hidden_by(rules, p, isdir):
             continue                        # .hidden 命中 → 不进客户端（子目录整棵递归都跳过）
+        t = ext_type(n)                      # 扩展名注册表：认不认这个文件、算什么东西，全看这一行
         if isdir:
             child = prefix + n + "/"
             nd = {"kind": "dir", "name": n, "path": child,
@@ -1079,20 +1309,25 @@ def _content_tree(dirpath, prefix, rules=()):
             if tn:
                 nd["treeNode"] = tn
             dirs.append(nd)
-        elif n.endswith(".js"):
-            # content/ 下任何 .js 都是实体源码文件 → 进树（kind=src），不看目录名：新增代码目录不必改服务端。
-            # 元数据视图挂在它下面展开（前端 mergedTree 按注册表里的 srcFile 归属把模块当虚拟子节点）。
-            # 不想让客户端看见的（各目录注册表本体、_ 开头的自测件、$ 开头的元数据）写在 .hidden 里。
-            files.append({"kind": "src", "name": n, "path": prefix + n})
-        elif n.endswith(ITEM_EXTS):
+        elif not t or not t.get("inTree", True):
+            continue                        # 没注册 / 明确不进树的扩展名（快照 PNG 等）→ 不是内容
+        elif t["parse"] == "text":
+            # 纯文本资源（.js 代码 / .sad 这类设备描述）：进树（kind=src），不看目录名 ——
+            # 新代码目录不必改服务端。元数据视图挂在 .js 下面展开（前端 mergedTree 按注册表里的
+            # srcFile 归属把模块当虚拟子节点）。不想让客户端看见的（各目录注册表本体、_ 开头的
+            # 自测件、$ 开头的元数据）写在 .hidden 里。ext 一并带上，前端按它挑 view。
+            files.append({"kind": "src", "name": n, "path": prefix + n,
+                          "ext": n[n.rfind("."):].lower(), "view": t.get("view", "")})
+        else:
             item = _dir_item(dirpath, prefix, n)
             if not item:
                 continue
             node = {"kind": "file", "name": n, "path": item["file"],
-                    "title": item["title"], "desc": item["desc"]}
-            if item["kind"] == "cmpv":
+                    "title": item["title"], "desc": item["desc"],
+                    "ext": item["ext"], "view": item["view"]}
+            if "targets" in item:
                 node["targets"] = item["targets"]
-            else:
+            if "stages" in item:
                 node["stages"] = item["stages"]
             files.append(node)
     # 子目录按 .dirlist 重排（没提到的保持字母序、排在后面）；文件维持字母序。
@@ -1108,10 +1343,13 @@ def _flatten_files(nodes, out):
     for nd in nodes:
         if nd["kind"] == "file":
             entry = {"file": nd["path"], "name": nd["name"].rsplit(".", 1)[0],
-                     "title": nd["title"], "desc": nd["desc"]}
+                     "title": nd["title"], "desc": nd["desc"],
+                     "ext": nd.get("ext", ""), "view": nd.get("view", "")}
+            # targets / stages 按"文件里实际有哪一块"带过去，不假设二者必有其一：
+            # 新 kind（.smp/.dec/…）可能两块都没有，硬取 nd["stages"] 会直接 KeyError。
             if "targets" in nd:
                 entry["targets"] = nd["targets"]
-            else:
+            if "stages" in nd:
                 entry["stages"] = nd["stages"]
             out.append(entry)
         elif "children" in nd:
@@ -1149,6 +1387,49 @@ def api_item():
     if not item:
         return jsonify({"error": "这一条不存在或不是合法 JSON"}), 404
     return jsonify({"item": item})
+
+
+@app.route("/api/exts")
+def api_exts():
+    """扩展名注册表（EXT_TYPES）的镜像：前端启动时拉一次，据此把扩展名翻成 kind / viewtype。
+
+    服务端是这张表的唯一真相，前端不另抄一份 —— 这样"加一种新资源"只在 server.py 落一行，
+    前端不用改代码就能把新扩展名认成该有的视图（/api/tree 里每个节点也已带上 ext / view）。
+    """
+    return jsonify({
+        "exts": EXT_TYPES,
+        "itemExts": list(ITEM_EXTS),
+        "srcExts": list(SRC_EXTS),
+        "treeExts": list(TREE_EXTS),
+        "fileViews": sorted(t["view"] for t in EXT_TYPES.values() if t.get("view")),
+        "dirViews": list(VIEW_NAMES),
+    })
+
+
+@app.route("/api/raw")
+def api_raw():
+    """取 content/ 下某个文件**原样字节**（纯文本类资源：.sad 设备描述等）。
+
+    与 /api/item 的分工：item 返回**解析后**的条目（要 JSON），raw 返回**原样文本**（不解析）。
+    两道闸门，和 /api/item 同口径：
+      ① 扩展名必须在 EXT_TYPES 里 —— 只认注册过的类型，不做通配下发；
+      ② 绝对路径必须落在 CONTENT_DIR 之内 —— 防 ../ 穿越。
+    """
+    rel = (request.args.get("path") or "").replace("\\", "/")
+    if not rel.startswith(CONTENT_PREFIX) or ".." in rel:
+        return jsonify({"error": "路径不合法"}), 400
+    t = ext_type(rel.rsplit("/", 1)[-1])
+    if not t:
+        return jsonify({"error": "这个扩展名不在注册表里，取不到"}), 400
+    base = os.path.abspath(CONTENT_DIR)
+    full = os.path.abspath(os.path.join(HERE, *[s for s in rel.split("/") if s]))
+    if not full.startswith(base + os.sep) or not os.path.isfile(full):
+        return jsonify({"error": "文件不存在或路径越界"}), 404
+    try:
+        with open(full, "r", encoding="utf-8") as f:
+            return Response(f.read(), mimetype="text/plain; charset=utf-8")
+    except OSError as e:
+        return jsonify({"error": f"读取失败：{e}"}), 500
 
 
 # ---- 对比视图（.cmpv）：content/Compares/<name>.cmpv = { title, desc, targets:[DSP 文件路径] } ----

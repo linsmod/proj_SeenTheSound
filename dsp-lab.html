@@ -369,6 +369,7 @@
 <script src="/content/Views/dspeditview.js"></script>
 <script src="/content/Views/bufview.js"></script>
 <script src="/content/Views/textview.js"></script>
+<script src="/content/Views/devicelist.js"></script>
 <!-- 资源注册表：把上面五个注册表收成一份声明式寻址层（file:/fn:/ctl:/buf:/view:/rdr:）。
      必须最后载 —— 它要在五张表都就位后再声明各自的 scheme 与来源目录。 -->
 <script src="/content/Resources.js"></script>
@@ -1404,7 +1405,7 @@ get: () => spec.dst[spec.key],
     // 每条标签 = 一个 pane：自己一块 DOM、自己一批画布、自己一个"在途渲染"代号（token）。
     // 非活跃的 pane 留在 DOM 里但 hidden —— 内容与滚动位置都不丢，画布也一起挂 hidden（主循环跳过，不空算）。
     const HOME_DIR = DIR_TPL;                // 默认落地：出厂预设目录（content/Modules/）
-    const VIEWS = ['dsplistview', 'dspview', 'fnview', 'bufview', 'srcview', 'dspeditview']; // 白名单：view 名不认识就按 file 形态重推
+    const VIEWS = ['dsplistview', 'dspview', 'fnview', 'bufview', 'srcview', 'dspeditview', 'devicelistview']; // 白名单：view 名不认识就按 file 形态重推
     // 画布高（列表卡片预览 / 单文件大图）已随视图搬去 content/Views/_chartpane.js —— 布局尺寸归视图自己。
     const treeSel = new Set();               // 树里选中的路径集合（Shift/Ctrl 多选，纯 UI 状态、不进存档）
     let treeAnchor = '';                     // 范围选择的锚点（最近一次普通 / Ctrl 点击的那一行）
@@ -1478,15 +1479,20 @@ get: () => spec.dst[spec.key],
     SLOT.right.groups.push(newGroup([]));   // 右栏起手是空的（没有存档就没人可编辑；有存档时 restorePanels 填）
     // 空 file = 回默认落地目录（Modules 列表）；以 / 结尾 = 目录列表；.cmpv = 对比视图（同样用卡片列表）；否则 = 单文件链路视图
     function viewerOf(file) {
-        // 虚拟叶子 / 源码文件本体：viewFor 认得 fnview、srcview（认不出就是空串，落到下面的 file: 策略）
+        // 三层，逐层让路：**provider 自己认领的 → 目录描述符 → 扩展名注册表**。
+        // 顺序有讲究：provider（算子/缓冲等虚拟叶子、源码文件本体）是代码事实，压过一切；
+        // 目录没有扩展名，只能靠 $treeNode.json；剩下的内容文件才轮到扩展名说话。
         const v = Resources.viewFor(file);
         if (v) return v;
         if (file && file.endsWith('/')) {
             // 目录的视图由 $treeNode.json 的 viewtype 决定（content/Buffers/ = bufview）；没声明 → 列表
             return dirViewOf(file) || 'dsplistview';
         }
-        if (isCmpvFile(file)) return 'dsplistview';
-        return 'dspview';
+        // 内容文件：查扩展名（服务端 /api/exts 的镜像）。
+        // view 为空或前端没这个视图 → **退化成文本渲染**（打得开、看得见），
+        // 别掉进 dspview 去读一个根本不存在的 stages —— 那是"点了没反应"最难查的一种坏。
+        const extView = Resources.viewForExt(file);
+        return (extView && VIEWS.indexOf(extView) >= 0) ? extView : 'srcview';
     }
     // 这一类资源能不能作为标签打开（快照 noPane：它被画到画布上，不是给人翻的）。
     // 挡住它才谈得上"不同资源用不同策略" —— 否则 shot: 会一路掉进 dspview 去当内容文件取。
@@ -1917,6 +1923,14 @@ get: () => spec.dst[spec.key],
         srcview: {
             // 默认文本视图：content/Views/textview.js 注册（没有绑视图的源码文件的兜底）
             mount: (p) => mountView(p, 'srcview'),
+            destroy: (p) => unmountView(p),
+            isDirty: () => false,
+            confirmClose: () => true,
+        },
+        devicelistview: {
+            // 音频输入设备清单：content/Views/devicelist.js 注册（目录 content/Devices/ 的 $treeNode.json 指到这里）。
+            // 切换设备走 POST /api/capture，服务端就地换采集流 —— 面板不用刷新，/stream 也跟着换源。
+            mount: (p) => mountView(p, 'devicelistview'),
             destroy: (p) => unmountView(p),
             isDirty: () => false,
             confirmClose: () => true,
@@ -2443,6 +2457,11 @@ get: () => spec.dst[spec.key],
     // 树从后端一次拉回（磁盘为准）；失败就留空，树里显示空态
     async function loadTree() {
         try {
+            // 扩展名注册表（服务端 /api/exts 的镜像）：内容文件按 ext 认视图的唯一依据。
+            // **必须先于树灌进去** —— 树节点的 ext/view 字段和 viewerOf 的派发都要用它。
+            // 拉失败就沿用 Resources 里的默认表，至少 .json/.cmpv/.js 还认得。
+            const ex = await fetch('/api/exts', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+            Resources.adoptExts(ex);
             const res = await fetch('/api/tree', { cache: 'no-store' });
             const b = await res.json().catch(() => null);
             const tree = (b && Array.isArray(b.tree)) ? b.tree : [];

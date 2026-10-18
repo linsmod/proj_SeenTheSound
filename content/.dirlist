@@ -1,10 +1,15 @@
 # 用于确定文件夹在前端tree中的排序
 # 这里没提到的都往后排
+#
+# 顺序按**信号真实流向**排，不是按字母：用户照着树从上往下读，就是"一级一级往上做模块"的顺序。
+#   设备 → 采样/解码 → 缓冲(样本域↔帧域的接缝) → 算子 → 模块链 → 对比
+# 每对里"My"在前：那是用户自己动手的地方，出厂那份排在后面当参照。
 Devices
 Samplers
 Decoders
-My Modules
+Buffers
+Functions
 My Functions
 Modules
-Functions
-
+My Modules
+Compares
