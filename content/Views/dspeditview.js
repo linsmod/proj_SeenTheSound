@@ -310,6 +310,12 @@
                 }
             }
 
+            // 首挂就把目标灌进来：标题 / 说明 / 序号在 sync 里回填，级联卡由 rebuildCards 建。
+            // 打开路径（editorOpen → open → centerActivate → paneMount）上没有人调 syncEditors，
+            // 不在这儿自灌的话，新开的编辑器要等下一次保存 / 改名 / 合并才有内容。
+            // 注：此刻 p._vi 还没被宿主赋值（mountView 是 p._vi = V.mount(p)），sync 里的
+            // E().dirty() 找不到本实例 → 状态位文案由随后 centerActivate 的 refreshDirty 补上。
+            inst.sync(true);
             LIVE.push(inst);
             return inst;
         },

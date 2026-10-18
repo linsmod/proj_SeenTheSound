@@ -2,14 +2,7 @@
   "v": 1,
   "view": {
     "paused": [
-      "content/My Modules/untitled-6.json",
-      "content/My Modules/untitled-7.json",
-      "content/My Modules/untitled-8.json",
-      "content/My Modules/untitled.json",
-      "content/My Modules/untitled-5.json",
       "content/Snapshots/content_My_dsps_untitled-3.json.json",
-      "content/My Modules/untitled-4.json",
-      "content/My Modules/untitled-9.json",
       "content/Modules/input.json",
       "content/Modules/inv+log+rescale.json",
       "content/Modules/inv+pow+rescale.json",
@@ -20,10 +13,24 @@
       "content/Modules/inv+rescale.json",
       "content/Modules/inv+zscore.json",
       "content/Modules/inv.json",
-      "content/My Modules/InputSwitch.json"
+      "content/My Modules/untitled-10.json",
+      "content/My Modules/untitled-2.json",
+      "content/My Modules/untitled-11.json",
+      "content/My Modules/untitled-4.json",
+      "content/My Modules/untitled-3.json",
+      "content/My Modules/untitled-5.json",
+      "content/My Modules/untitled-6.json",
+      "content/My Modules/untitled-9.json"
     ],
     "shots": {
-      "content/My Modules/InputSwitch.json": "/api/shots/content_My_dsps_InputSwitch.png"
+      "content/My Modules/untitled-10.json": "/api/shots/content_My_Modules_untitled-10.png",
+      "content/My Modules/untitled-11.json": "/api/shots/content_My_Modules_untitled-11.png",
+      "content/My Modules/untitled-2.json": "/api/shots/content_My_Modules_untitled-2.png",
+      "content/My Modules/untitled-3.json": "/api/shots/content_My_Modules_untitled-3.png",
+      "content/My Modules/untitled-4.json": "/api/shots/content_My_Modules_untitled-4.png",
+      "content/My Modules/untitled-5.json": "/api/shots/content_My_Modules_untitled-5.png",
+      "content/My Modules/untitled-6.json": "/api/shots/content_My_Modules_untitled-6.png",
+      "content/My Modules/untitled-9.json": "/api/shots/content_My_Modules_untitled-9.png"
     },
     "expanded": [
       "content/Favorates/",
@@ -41,7 +48,6 @@
       "content/Views/dspeditview.js",
       "content/UIControls/",
       "content/Devices/",
-      "content/Captures/",
       "content/My Modules/"
     ],
     "panels": {
@@ -49,8 +55,6 @@
         "groups": [
           {
             "tabs": [
-              "content/Captures/",
-              "content/Decoders/",
               "content/Buffers/",
               "content/Buffers/gate.grid.js",
               "content/Buffers/sfm.matrix.js",
@@ -61,9 +65,22 @@
               "content/Functions/DbLevel.js",
               "content/Modules/input.json",
               "content/My Modules/db-level.json",
-              "content/Devices/"
+              "content/Devices/",
+              "content/My Modules/InputSwitch.json",
+              "content/My Modules/untitled-10.json",
+              "content/My Modules/untitled-2.json",
+              "content/My Modules/untitled-11.json",
+              "content/My Modules/untitled-4.json",
+              "content/My Modules/untitled-3.json",
+              "content/My Modules/untitled-5.json",
+              "content/My Modules/untitled-7.json",
+              "content/My Modules/untitled-8.json",
+              "content/My Modules/untitled-9.json",
+              "content/My Modules/untitled.json",
+              "content/My Modules/untitled-6.json",
+              "content/Captures/"
             ],
-            "active": "content/Devices/",
+            "active": "content/My Modules/untitled-10.json",
             "size": 1
           }
         ],

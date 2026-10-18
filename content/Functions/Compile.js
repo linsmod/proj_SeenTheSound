@@ -553,7 +553,22 @@ function compileProcessor(insts, path, opts) {
     });
     if (it.inst && it.inst.key) inst.key = it.inst.key;     // 允许调用方显式指定（移动位置不丢状态）
     try {
-      list.push(bindFn(it.mod, inst));
+      const bound = bindFn(it.mod, inst);
+      // 逐级计时：Proxy apply 包一层 EMA（α=0.1），耗时记在 bound.perfMs / bound.perfN 上。
+      // 属性读取原样转发到 bound —— 上层的 taps / last / errors 等读法不受影响；
+      // 延迟明细表按级报"哪一级、哪个算子、住在哪个 .js"就靠 bound.id / bound.mod.srcFile。
+      const timed = new Proxy(bound, {
+        apply(target, thisArg, args) {
+          const t0 = performance.now();
+          try { return Reflect.apply(target, thisArg, args); }
+          finally {
+            const dt = performance.now() - t0;
+            target.perfMs = target.perfMs == null ? dt : target.perfMs + 0.1 * (dt - target.perfMs);
+            target.perfN = (target.perfN || 0) + 1;
+          }
+        },
+      });
+      list.push(timed);
     } catch (e) {
       warnings.push(`第 ${i} 级绑定失败：${(e && e.message) || e}`);
     }
