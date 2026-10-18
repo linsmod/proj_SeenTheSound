@@ -14,11 +14,71 @@
  * 所以 /stream 上已经在跑的 SSE 下一帧就跟着换设备，不必刷新页面。
  * （换来这一点的前提是别在切换时新建 Capture：已经握在手里的 SSE 引用会一直吃旧设备的音频。）
  *
- * 契约：mount(p) → 往 p.el 摆 DOM。p = { key, el, token }。
+ * 实时电平列：服务端为**每台**输入设备开一条轻量旁路流（LevelsMonitor，线性 PCM 上现算
+ * RMS/峰值 dB），/api/levels/stream 10Hz 广播全量快照。主采集一次只绑一个源，所以这是
+ * "每行都有真电平"的唯一通路。SSE 挂视图生命周期：mount 订阅（服务端首个订阅者才开流）、
+ * destroy 退订（最后一个订阅者走后服务端延迟收摊）。
+ *
+ * 契约：mount(p) → 往 p.el 摆 DOM，返回 inst（存进 p._vi）。p = { key, el, token }。
  * ============================================================ */
 
 (function () {
     const ok2 = (b) => { try { return b.ok !== false; } catch (e) { return false; } };
+
+    /* ---- 实时电平：一个页面一条 SSE，多个视图实例共享（引用计数，最后一个实例走才断） ---- */
+    let levelES = null;
+    const INSTANCES = new Set();       // mount 中的视图实例（各带 refs: index → {wrap,bar,txt}）
+
+    // 表格单元格里的一格电平条：宽度按 [-60, 0] dBFS 线性映射，颜色分三档
+    function paintCell(ref, d) {
+        if (!d || d.db == null) {
+            ref.txt.textContent = '—';
+            ref.bar.style.width = '0%';
+            ref.bar.className = 'lvl-bar';
+            ref.wrap.title = (d && d.err) ? '打不开这条设备的监视流：' + d.err : '还没有数据（服务端 10Hz 广播）';
+            return;
+        }
+        const db = d.db, pk = d.peakDb;
+        const frac = Math.max(0, Math.min(1, (db + 60) / 60));
+        ref.bar.style.width = (frac * 100).toFixed(1) + '%';
+        ref.bar.className = 'lvl-bar' + (db > -6 ? ' hot' : (db > -18 ? ' warm' : ''));
+        ref.txt.textContent = db.toFixed(1) + ' dB';
+        ref.wrap.title = 'RMS ' + db.toFixed(1) + ' dBFS，峰值 ' + (pk == null ? '—' : pk.toFixed(1) + ' dBFS')
+            + '\n来自 /api/levels/stream（旁路监视流，线性域现算）';
+    }
+
+    function ensureLevels() {
+        if (levelES) return;
+        levelES = new EventSource('/api/levels/stream');
+        levelES.onmessage = (ev) => {
+            const snap = JSON.parse(ev.data);
+            if (!snap || !Array.isArray(snap.devices)) return;
+            for (const inst of INSTANCES) {
+                for (const d of snap.devices) {
+                    const ref = inst.refs.get(d.index);
+                    if (ref) paintCell(ref, d);
+                }
+            }
+        };
+    }
+    function releaseLevels() {
+        if (INSTANCES.size > 0 || !levelES) return;
+        levelES.close();
+        levelES = null;
+    }
+
+    // 样式只注一次：这是视图文件，不该反过来要求页面 CSS 记得我
+    (function injectCss() {
+        if (document.getElementById('lvl-css')) return;
+        const st = document.createElement('style');
+        st.id = 'lvl-css';
+        st.textContent = '.lvl{position:relative;min-width:120px;height:16px;background:rgba(255,255,255,.06);'
+            + 'border-radius:3px;overflow:hidden;display:flex;align-items:center}'
+            + '.lvl-bar{position:absolute;left:0;top:0;bottom:0;width:0;background:#3f8f5f;transition:width .12s linear}'
+            + '.lvl-bar.warm{background:#b0893f}.lvl-bar.hot{background:#b04f3f}'
+            + '.lvl-txt{position:relative;z-index:1;font:10px/16px monospace;padding:0 6px;color:#cfe0f5;white-space:nowrap}';
+        document.head.appendChild(st);
+    })();
 
     async function load() {
         try {
@@ -54,6 +114,7 @@
         id: 'devicelistview',
         async mount(p) {
             const host = p.el, tok = p.token;
+            const inst = { refs: new Map() };    // index → 电平格引用；draw() 重建表格时重填
             host.textContent = '';
             const tip = document.createElement('div');
             tip.className = 'tpl-empty';
@@ -62,15 +123,20 @@
 
             let data = await load();
             if (p.token !== tok) return;      // 期间标签被重挂 / 关掉 → 这次渲染作废
+            INSTANCES.add(inst);
+            ensureLevels();                   // 订阅电平流：服务端首个订阅者到来才开设备流
 
             // 画一屏。data 是最近一次 load()/switchTo() 的结果，切换成功后重新拉一遍再画。
             const draw = () => {
                 host.textContent = '';
+                inst.refs.clear();            // 行重建 = 引用全换：清了重填，SSE 照旧按 index 找到新格子
 
                 const head = document.createElement('div');
                 head.className = 'vtools';
                 const refresh = btn('重新枚举', '再问一次系统当前的设备清单（插拔过硬件后用）');
-                refresh.onclick = async () => { data = await load(); draw(); };
+                // 顺带广播 devices-changed：左栏树里的设备虚拟叶子（dsp-lab.html refreshDevices）
+                // 听到后重拉一遍 —— 两个入口看同一份运行时状态，这里动了树要跟着变。
+                refresh.onclick = async () => { data = await load(); window.dispatchEvent(new Event('devices-changed')); draw(); };
                 head.appendChild(refresh);
 
                 // 当前采集会话绑的是谁 —— 这是"设备"和"采集"分开的那个接缝，得说清楚。
@@ -118,7 +184,7 @@
                 const tbl = document.createElement('table');
                 tbl.className = 'src-tbl';
                 const hr = tbl.insertRow();
-                for (const h of ['', '索引', '设备名', '接口', '输入声道', '默认采样率', '']) {
+                for (const h of ['', '索引', '设备名', '接口', '输入声道', '默认采样率', '实时电平', '']) {
                     const th = document.createElement('th'); th.textContent = h; hr.appendChild(th);
                 }
                 for (const d of data.devices) {
@@ -137,6 +203,17 @@
                     put(d.hostapi || '—', 'mono');
                     put(d.maxIn, 'mono');
                     put(d.defaultRate ? (d.defaultRate + ' Hz') : '—', 'mono');
+                    // 实时电平格：SSE 帧按 index 找到这里；先画一个"还没数据"的初值
+                    const lv = document.createElement('div');
+                    lv.className = 'lvl';
+                    const bar = document.createElement('div'); bar.className = 'lvl-bar';
+                    const txt = document.createElement('span'); txt.className = 'lvl-txt';
+                    lv.append(bar, txt);
+                    const lvtd = tr.insertCell();
+                    lvtd.appendChild(lv);
+                    const ref = { wrap: lv, bar, txt };
+                    inst.refs.set(d.index, ref);
+                    paintCell(ref, null);
                     const td = tr.insertCell();
                     const b = btn(on ? '当前' : '切到它', on ? '已经绑在这个设备上' : '把采集会话换到这个设备');
                     b.disabled = !!on;
@@ -144,7 +221,9 @@
                         b.disabled = true; b.textContent = '切换中 …';
                         const r = await switchTo(d.index);
                         // 切换完重新问一遍：current 由后端说了算，不在页面里自己猜。
+                        // 广播 devices-changed：树里的 ● 当前设备标记由 dsp-lab.html 重建树来刷新。
                         data = await load();
+                        window.dispatchEvent(new Event('devices-changed'));
                         const note = document.createElement('div');
                         note.className = 'tpl-empty';
                         note.textContent = (r && r.ok)
@@ -161,12 +240,21 @@
                 foot.className = 'tpl-empty';
                 foot.textContent = '设备清单来自 /api/devices（sounddevice 实时枚举），切换走 POST /api/capture —— '
                     + '采集对象不变，已打开的 /stream 会直接跟着换源，不用刷新页面。'
+                    + '实时电平来自 /api/levels/stream：每台设备一条旁路监视流（线性域 RMS/峰值，10Hz），'
+                    + '与主采集互不相干；打不开的设备（独占/蓝牙）在格子里显示 —。'
                     + '要把某个设备的参数命名下来反复用，在 content/Captures/ 里建一份采集配置；'
                     + '要从音频文件取样，去 content/Decoders/ 建一份解码配置。三者都是同一个「换源」动作。';
                 host.appendChild(foot);
             };
 
             draw();
+            return inst;
+        },
+
+        // pane 摘除 / 换 view：退订电平流。最后一个实例走才真正断开（服务端还有延迟收摊兜底）
+        destroy(p, inst) {
+            if (inst) INSTANCES.delete(inst);
+            releaseLevels();
         },
     });
 })();

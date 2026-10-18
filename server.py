@@ -44,6 +44,7 @@ import binascii
 import fnmatch
 import json
 import os
+import queue
 import re
 import threading
 import time
@@ -954,6 +955,153 @@ def _source_label(st):
     return "设备 #%d" % st["current"]
 
 
+# ---- 多流：电平监视（LevelsMonitor）----
+# 主采集 CAP 一次只绑一个源（见 Capture.apply 的"就地换源"设计）；设备表要"每行一个实时
+# 分贝"，就得**并行**开多条输入流。这里的定位是轻量旁路：每台输入设备一条 InputStream，
+# 回调里只算 RMS/峰值，不进环形缓冲、不进 FFT —— 不与主链路抢 DSP 的活，一个设备几十
+# 次/秒的 dot 也便宜。
+#
+# 生命周期挂在订阅者上：第一个 SSE 订阅者到来才开流（WASAPI 共享模式下多流并开通常
+# 没问题；个别独占/蓝牙设备打不开就记 err，页面上那格显示 —，不影响别的设备）；
+# 最后一个订阅者走后再过 IDLE_CLOSE_S 秒自动全收摊 —— 页面刷新别把流打了又开。
+# 设备集合在**开流那一刻**枚举定死，运行中插拔要等收摊再订阅才会重新枚举
+# （页面「重新枚举」刷新的是设备清单，电平流按现有集合继续跑，这是刻意的保守）。
+class LevelsMonitor:
+    PUBLISH_HZ = 10          # 广播频率：表格数字 10Hz 刷新足够，再高只是烧 CPU
+    IDLE_CLOSE_S = 8.0       # 最后一个订阅者走后，再过这么多秒才收摊
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.subs = []            # queue.Queue 列表（每个 SSE 订阅者一条）
+        self.streams = {}         # index → InputStream
+        self.acc = {}             # index → [sumsq, frames, peak]（发布后清零）
+        self.errs = {}            # index → 打开失败原因（有 err 的设备不出电平）
+        self.thread = None
+        self.last_sub_t = 0.0
+        self.last_snap = {"ok": True, "devices": []}
+
+    def _open_all(self):
+        try:
+            import sounddevice as sd
+            devs = _devices().get("devices", [])
+        except Exception as e:
+            self.errs[-1] = f"{type(e).__name__}: {e}"   # 连枚举都失败：全局错误记在 -1 号上
+            return
+        for d in devs:
+            idx = d["index"]
+            self.errs.pop(idx, None)
+            try:
+                s = sd.InputStream(
+                    samplerate=int(d.get("defaultRate") or 48000), channels=1,
+                    dtype="float32", blocksize=1024, device=idx, callback=self._mk_cb(idx))
+                s.start()
+                self.streams[idx] = s
+                self.acc[idx] = [0.0, 0, 0.0]
+            except Exception as e:
+                self.errs[idx] = f"{type(e).__name__}: {e}"
+
+    def _mk_cb(self, idx):
+        def cb(indata, frames, time_info, status):
+            x = indata[:, 0]
+            try:
+                s = float(np.dot(x, x))
+                pk = float(np.max(np.abs(x))) if frames else 0.0
+            except Exception:
+                return                      # 回调里抛错会拖垮整条 PortAudio 线程，宁可丢一帧
+            with self.lock:
+                a = self.acc.get(idx)
+                if a is not None:
+                    a[0] += s
+                    a[1] += frames
+                    if pk > a[2]:
+                        a[2] = pk
+        return cb
+
+    def _close_all(self):
+        with self.lock:
+            streams, self.streams = self.streams, {}
+            self.acc = {}
+        for s in streams.values():
+            try:
+                s.stop()
+                s.close()
+            except Exception:
+                pass
+
+    def subscribe(self):
+        q = queue.Queue(maxsize=4)
+        with self.lock:
+            self.subs.append(q)
+            self.last_sub_t = time.time()
+            need_start = (self.thread is None)
+        if need_start:
+            self._open_all()
+            th = threading.Thread(target=self._run, daemon=True, name="levels-monitor")
+            with self.lock:
+                self.thread = th
+            th.start()
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            if q in self.subs:
+                self.subs.remove(q)
+            self.last_sub_t = time.time()
+
+    def _run(self):
+        interval = 1.0 / self.PUBLISH_HZ
+        while True:
+            time.sleep(interval)
+            with self.lock:
+                alive = bool(self.subs)
+                idle = (time.time() - self.last_sub_t) > self.IDLE_CLOSE_S
+            if not alive:
+                if idle:
+                    self._close_all()
+                    with self.lock:
+                        self.thread = None
+                    return
+                continue
+            snap = {"ok": True, "devices": []}
+            with self.lock:
+                for idx, a in self.acc.items():
+                    if a[1] > 0:
+                        db = float(20.0 * np.log10(np.sqrt(a[0] / a[1]) + 1e-12))
+                        pdb = float(20.0 * np.log10(a[2] + 1e-12))
+                    else:
+                        db = pdb = None
+                    snap["devices"].append({
+                        "index": idx,
+                        "db": None if db is None else round(db, 1),
+                        "peakDb": None if pdb is None else round(pdb, 1),
+                        "err": self.errs.get(idx, ""),
+                    })
+                    a[0] = 0.0
+                    a[1] = 0
+                    a[2] = 0.0
+                self.last_snap = snap
+                subs = list(self.subs)
+            for q in subs:
+                try:
+                    q.put_nowait(snap)
+                except queue.Full:
+                    pass            # 订阅端卡住就丢帧：电平是实时量，堆积没有意义
+
+
+LEVELS = LevelsMonitor()
+
+
+def _keepalive_sse(queue_get):
+    """SSE 生成器骨架：取不到帧就发一行注释当心跳，让代理/浏览器别把空闲连接掐了。"""
+    while True:
+        try:
+            snap = queue_get()
+        except queue.Empty:
+            yield ": keepalive\n\n"
+            continue
+        yield f"data: {json.dumps(snap)}\n\n"
+
+
 # ---- 采集配置（content/Captures/*.cap）：一份可命名、可版本管理的「这样采」 ----
 # 里面只放**采信配置**，不放运行时状态：当前绑着哪个设备是进程内唯一对象 CAP 的事，
 # 落成文件就等于留一份会过期的快照（插拔一下就骗人了）。所以 config 描述意图，CAP 描述现状。
@@ -1090,6 +1238,31 @@ def api_source_load():
 def api_devices():
     """系统音频输入设备清单 + 当前采集绑定（目录 content/Devices/ 的 devicelistview 消费它）。"""
     return jsonify(_devices())
+
+
+@app.route("/api/levels/stream")
+def api_levels_stream():
+    """多设备实时电平（SSE）：每台输入设备一条监视流，10Hz 广播 {index, db, peakDb, err}。
+
+    第一个订阅者到来才开流，最后一个走后延迟收摊（见 LevelsMonitor）——
+    没人看的电平不值得占着 N 条设备流。
+    """
+    q = LEVELS.subscribe()
+
+    def gen():
+        try:
+            yield from _keepalive_sse(lambda: q.get(timeout=1.5))
+        finally:
+            LEVELS.unsubscribe(q)
+
+    return Response(gen(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.route("/api/levels")
+def api_levels():
+    """电平快照（一次性）：最近一次广播的那份。监视器没在跑就只回空表 —— 想要实时请订阅 stream。"""
+    return jsonify(LEVELS.last_snap)
 
 
 @app.route("/api/capture", methods=["POST"])

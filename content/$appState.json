@@ -37,13 +37,11 @@
       "content/Functions/Log.js",
       "content/Functions/Id.js",
       "content/Functions/TopK.js",
-      "content/Buffers/gate.grid.js",
-      "content/Buffers/sfm.matrix.js",
-      "content/Buffers/spec.fft.js",
-      "content/Buffers/spec.raw.js",
-      "content/Buffers/wave.pcm.js",
       "content/Views/bufview.js",
       "content/Views/dspeditview.js",
+      "content/UIControls/",
+      "content/Devices/",
+      "content/Functions/",
       "content/Captures/"
     ],
     "panels": {
@@ -52,10 +50,17 @@
           {
             "tabs": [
               "content/Captures/",
+              "content/Decoders/",
               "content/Buffers/",
-              "content/Compares/",
+              "content/Buffers/gate.grid.js",
+              "content/Buffers/sfm.matrix.js",
+              "content/Buffers/spec.fft.js",
+              "content/Buffers/spec.raw.js",
+              "content/Buffers/wave.pcm.js",
               "content/Devices/",
+              "content/My Modules/",
               "content/Captures/mic.cap",
+              "content/Functions/DbLevel.js",
               "content/Captures/tone440.cap"
             ],
             "active": "content/Devices/",

@@ -501,6 +501,7 @@
     // 两类条目都能暂停/存快照，key 就是各自的路径；清单是异步拉的，清洗那一刻可能还是空的
     // → 只能按形态认：content/ 下的 .json / .cmpv（文件）、content/ 下以 / 结尾的目录（收起状态）。
     const DIR_TPL = 'content/Modules/', DIR_DSP = 'content/My Modules/', CMPV_DIR = 'content/Compares/';
+    const DIR_DEVICES = 'content/Devices/';   // 设备目录：磁盘上恒空，设备是树里的虚拟叶子（见 DEVICES / refreshDevices）
     const CONTENT_ROOT = 'content/';     // 内容根（= ROOT）：显示路径时省略这段前缀，content 本身不写出来
     const FILE_KEY_RE = /^content\/(?:[^/]+\/)*[^/]+\.(?:json|cmpv)$/;
     const DIR_KEY_RE = /^content\/(?:[^/]+\/)*$/;
@@ -1368,6 +1369,52 @@ get: () => spec.dst[spec.key],
         // 活跃那个立刻按新数据重挂，其余等被点开时再重挂（见 centerInvalidate）。
         centerInvalidate();
     }
+    // ---------- 设备：树里的虚拟叶子（挂 content/Devices/ 目录下） ----------
+    // 设备**不落盘**（理由见 content/Views/devicelist.js 头注）：树里这份清单同样现问运行时。
+    // /api/devices 的枚举结果缓存在 DEVICES，mergedTree 把它们注入 Devices/ 目录当 kind='dev'
+    // 的虚拟叶子；清单 / 当前设备变了 → 签名不同 → 重建整棵树，没变就不折腾（buildTree 会把
+    // 活跃标签重挂一遍，没必要每次都来）。
+    // devicelist.js 每次重新枚举 / 切换设备后会 dispatch 'devices-changed'，这里听到就刷新 ——
+    // 两个入口看同一份运行时状态，谁先变都同步。
+    const DEVICES = { list: [], current: null, kind: '', label: '' };
+    let devicesSig = '';                     // 上次入树时的枚举签名（设备表 + 当前采集源）
+    const deviceKeyOf = (index) => 'dev:' + index;   // 树行身份。'dev:' 不是 Resources scheme：
+    // 设备没有自己的视图（打开 = 跳到清单），注册进 Resources 反而会被 viewerOf 认领去开 srcview。
+    function deviceIsCurrent(d) {
+        return DEVICES.kind === 'device' && (d.index === DEVICES.current || (DEVICES.current == null && d.default));
+    }
+    async function refreshDevices() {
+        let d;
+        try {
+            const res = await fetch('/api/devices', { cache: 'no-store' });
+            d = await res.json().catch(() => null);
+        } catch (e) { return; }               // 枚举失败：树里就没有设备叶子，设备清单面板会给出原因
+        if (!d || d.ok === false || !Array.isArray(d.devices)) return;
+        const sig = d.devices.map((x) => x.index + '\u0000' + x.name + '\u0000' + (x.hostapi || '')).join('|')
+            + '#' + (d.kind || '') + '#' + (d.current == null ? '' : d.current) + '#' + (d.label || '');
+        if (sig === devicesSig) return;
+        devicesSig = sig;
+        DEVICES.list = d.devices;
+        DEVICES.current = d.current;
+        DEVICES.kind = d.kind || '';
+        DEVICES.label = d.label || '';
+        buildTree();                          // 设备行是树的一部分：变了就得重建（当前设备 ● 标记跟着换）
+    }
+    // 右键「切到此设备」：与设备清单面板同一个动作（POST /api/capture 就地换流，/stream 不用重连）。
+    // 无论成败都广播一遍 —— 当前设备标记以服务端为准，不在页面里自己猜。
+    async function switchDevice(index) {
+        try {
+            const res = await fetch('/api/capture', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device: index }),
+            });
+            const d = await res.json().catch(() => null);
+            if (!d || d.ok === false) flashTip('切换失败：' + ((d && d.error) || '未知原因'));
+        } catch (e) { flashTip('切换请求失败：' + ((e && e.message) || e)); }
+        window.dispatchEvent(new Event('devices-changed'));
+    }
+    window.addEventListener('devices-changed', refreshDevices);
     // 目录骨架（TREE）× 文件清单（FILES）→ 渲染用的树：目录在前，文件按名排在各目录末尾。
     // content/Functions/*.js（kind=src，服务端树里带来）也是实体节点 —— 它下面挂的算子叶子是
     // **虚拟信息**：从 OPS 注册表按 srcFile 归属现查，磁盘上并不存在那些子节点。
@@ -1388,7 +1435,15 @@ get: () => spec.dst[spec.key],
         const build = (nodes, prefix) => {
             const out = [];
             for (const nd of nodes) {
-                if (nd.kind === 'dir') out.push({ ...nd, children: build(nd.children || [], nd.path) });
+                if (nd.kind === 'dir') {
+                    const kids = build(nd.children || [], nd.path);
+                    // 设备虚拟叶子只挂 content/Devices/：磁盘上那个目录恒空，设备来自运行时枚举
+                    //（不落盘，见 DEVICES / refreshDevices）。kind='dev' 由 buildTreeNode 认。
+                    if (nd.path === DIR_DEVICES) {
+                        for (const d of DEVICES.list) kids.push({ kind: 'dev', path: deviceKeyOf(d.index), dev: d });
+                    }
+                    out.push({ ...nd, children: kids });
+                }
                 else if (nd.kind === 'src') out.push({ kind: 'src', name: nd.name, path: nd.path, ops: Resources.childrenOf(nd.path) });
             }
             const files = (byDir.get(prefix) || []).sort((a, b) => a.path.localeCompare(b.path));
@@ -2801,6 +2856,7 @@ get: () => spec.dst[spec.key],
         row.className = 'tnode ' + cls;
         const isDir = cls === 'dir';
         const isSrc = cls === 'src';                       // 算子源码文件：实体节点，可展开虚拟算子叶子
+        const isDev = cls === 'dev';                       // 设备虚拟叶子：单击 = 打开设备清单，右键 = 切到此设备
         const canExpand = (isDir || isSrc) && expandable !== false;   // 空目录 / 没注册算子的文件 → 不给三角
         // 目录能不能被"打开"取决于 .dirlist 里有没有给它声明 dir: 视图；没有就只是个文件夹（只能展开 / 收起）。
         // src 文件单击 = 默认文本视图（读源码），双击 = 展开它的算子/控件/缓冲/视图清单。
@@ -2828,21 +2884,29 @@ get: () => spec.dst[spec.key],
                 row.appendChild(pad);
             }
         }
+        // 行 tooltip：每类节点一段、早退返回 —— 嵌套三元里塞五层字符串对不齐括号，谁改谁炸。
+        function treeRowTitle() {
+            if (isSrc) return file + '\n源码文件：单击 = 只读源码；双击（或点三角）= 展开它注册的模块';
+            if (cls === 'op') {
+                const r = Resources.resolve(file);
+                return (r ? `${r.label}（${r.id}）\n${(r.raw.description) || ''}\n` : '') + '单击：打开元数据视图';
+            }
+            if (isDev) return label + '\n输入设备（实时枚举，不落盘）\n单击：打开设备清单；右键：切到此设备';
+            if (isDir) {
+                if (!canOpen) return file + '\n文件夹（.dirlist 未声明视图）：双击（或点三角）= 展开 / 收起，不进内容面板';
+                return file + (canExpand
+                    ? '\n单击：打开这个目录的列表视图；双击（每两下切一次，或点三角）：展开 / 收起\nShift 单击 = 范围选择，Ctrl 单击 = 加选'
+                    : '\n打开这个目录的列表视图（空目录）');
+            }
+            return file + '\n单击：打开这一条的链路视图；Shift 单击 = 范围选择，Ctrl 单击 = 加选';
+        }
         const to = document.createElement('span');
         to.className = 'to';
-        to.textContent = isDir ? '📁' : (isSrc ? '📜' : (cls === 'op' ? 'ƒ' : (isCmpvFile(file) ? '⇄' : '📄')));   // ⇄ = 对比视图
+        to.textContent = isDir ? '📁' : (isSrc ? '📜' : (cls === 'op' ? 'ƒ' : (isDev ? '🎙' : (isCmpvFile(file) ? '⇄' : '📄'))));   // ⇄ = 对比视图，🎙 = 输入设备
         const tn = document.createElement('span'); tn.className = 'tn'; tn.textContent = label;
         row.append(to, tn);
         row.tabIndex = 0;
-        row.title = isSrc
-            ? file + '\n源码文件：单击 = 只读源码；双击（或点三角）= 展开它注册的模块'
-            : (cls === 'op'
-                ? (() => { const r = Resources.resolve(file); return (r ? `${r.label}（${r.id}）\n${(r.raw.description) || ''}\n` : '') + '单击：打开元数据视图'; })()
-                : (isDir
-                    ? (canOpen
-                        ? file + (canExpand ? '\n单击：打开这个目录的列表视图；双击（每两下切一次，或点三角）：展开 / 收起\nShift 单击 = 范围选择，Ctrl 单击 = 加选' : '\n打开这个目录的列表视图（空目录）')
-                        : file + '\n文件夹（.dirlist 未声明视图）：双击（或点三角）= 展开 / 收起，不进内容面板')
-                    : file + '\n单击：打开这一条的链路视图；Shift 单击 = 范围选择，Ctrl 单击 = 加选'));
+        row.title = treeRowTitle();
         // 单击 = 选中 + 打开（能打开才开）；双击 = 展开 / 收起；三角 = 展开 / 收起。
         // 两者共存靠的是**分工**，不是定时器：单击永不改展开状态，双击永不改内容面板。
         // 于是双击的两次 click 里第二击被 detail 挡掉、第一击只做"打开"，不会和 dblclick 的"切换"互相抵消。
@@ -2854,6 +2918,13 @@ get: () => spec.dst[spec.key],
             console.log(`[tree] ${where} detail=${ev.detail} phase=${ev.eventPhase}`
                 + ` sender=${edesc(ev.currentTarget)} target=${edesc(ev.target)}`
                 + ` file=${file} canOpen=${canOpen} canExpand=${canExpand} → ${act}`);
+        };
+        // dev 行没有自己的视图：打开 = 跳到设备清单（content/Devices/），选中留在设备行上 ——
+        // open() 会把选中改成它打开的那条标签，所以开完把选中贴回来。
+        const openRow = () => {
+            if (!isDev) { open({ file }); return; }
+            open({ file: DIR_DEVICES });
+            setTreeSel([file]);
         };
         // 按 click 序号拆手势：奇数次（1、3、5…）= 单击 → 选中 + 打开；
         // 偶数次（2、4、6…）= 这对凑成了一次双击 → 展开 / 收起。
@@ -2874,14 +2945,14 @@ get: () => spec.dst[spec.key],
             if (isSrc) {                                   // 源码文件：打开默认文本视图（元数据在展开里）
                 tlog('row.click', ev, '选中 + 打开源码文本视图');
             }
-            tlog('row.click', ev, isDir ? (canOpen ? '选中 + 打开目录' : '选中（目录不可打开，open 会跳过）') : '选中 + 打开文件');
-            open({ file });                             // 目录若没在 .dirlist 里声明视图，open() 自己忽略 → 等于只选中
+            tlog('row.click', ev, isDev ? '选中 + 打开设备清单' : (isDir ? (canOpen ? '选中 + 打开目录' : '选中（目录不可打开，open 会跳过）') : '选中 + 打开文件'));
+            openRow();                                  // 目录若没在 .dirlist 里声明视图，open() 自己忽略 → 等于只选中
         });
         row.addEventListener('keydown', (ev) => {
             if (ev.key !== 'Enter' && ev.key !== ' ') return;
             ev.preventDefault();
             if (!canOpen) { if (canExpand) toggleDirExpanded(file); return; }
-            open({ file });
+            openRow();
         });
         row.addEventListener('contextmenu', (ev) => {
             // 源码文件不是内容条目（没有管理动作），但「复制路径」照样有用 —— 给它一个单项菜单；
@@ -2890,6 +2961,19 @@ get: () => spec.dst[spec.key],
             ev.preventDefault();
             const at = { x: ev.clientX, y: ev.clientY };     // 菜单贴着光标弹，别甩到行的右缘去
             if (isSrc) openMenuAt(row, [['复制路径', file, () => copyText(file), '']], at);
+            else if (isDev) {
+                // 设备行：唯一有意义的动作是「切到此设备」（与设备清单面板同一个 POST /api/capture）。
+                const idx = parseInt((/^dev:(\d+)$/.exec(file) || [])[1], 10);
+                const d = DEVICES.list.find((x) => x.index === idx);
+                if (!d) return;
+                const cur = deviceIsCurrent(d);
+                openMenuAt(row, [
+                    [cur ? '正在采集此设备' : '切到此设备',
+                        cur ? '已经绑在这个设备上了' : d.name,
+                        () => switchDevice(idx), cur ? 'off' : ''],
+                    ['复制设备名', d.name, () => copyText(d.name), ''],
+                ], at);
+            }
             else openFileMenu(row, file, at);
         });
         treeFileNodes.set(file, { row, tn });
@@ -2920,6 +3004,15 @@ get: () => spec.dst[spec.key],
         if (nd.kind === 'op') {
             // 虚拟算子叶子：单击 = 打开元数据视图（不进磁盘，没有右键菜单）
             return treeFileRow(nd.path, nd.label, 'op');
+        }
+        if (nd.kind === 'dev') {
+            // 设备虚拟叶子：label 由设备字段现拼（当前设备打 ● 标记）。不进磁盘 ——
+            // 没有改名 / 删除 / 从模板新建那一套，右键只有「切到此设备」。
+            const d = nd.dev;
+            const cur = deviceIsCurrent(d);
+            return treeFileRow(nd.path,
+                (cur ? '● ' : '') + d.name + '（' + (d.hostapi || '—') + ' #' + d.index + '）',
+                'dev');
         }
         const box = document.createElement('div');
         box.className = 'grp';
@@ -3909,6 +4002,7 @@ get: () => spec.dst[spec.key],
         }
         if (legacyCharts.length) await adoptLegacyCharts(legacyCharts);   // 老链 → content/My Modules/*.json
         await loadTree();          // content/ 的目录树 + .json 清单（树 / 模板 / 我的模块一次拉回）
+        refreshDevices();          // 树里的设备虚拟叶子（content/Devices/ 下）：异步补上，到了再重建一次树
         mergeDspsIntoDoc();        // 文件为准 → 装进工作副本（内容真相只有 content/My Modules/*.json）
         renderCenter();            // 挂上内容面板当前活跃的那条标签（没存档时就是 Modules 目录列表）
         refreshDirty();
