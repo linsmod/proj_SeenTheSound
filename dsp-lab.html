@@ -487,15 +487,10 @@
     const BUILTIN_IDS = new Set(['input', 'lab', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']);
     const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
     function ordLabel(n) { return n >= 1 && n <= 20 ? CIRCLED[n - 1] : '(' + n + ')'; }
-    const cloneStage = (s) => ({ id: s.id, on: s.on, p: { ...s.p }, collapsed: s.collapsed });
-    // 存档比对用的规范形式：p 的键排序，避免同一份数据仅因键序不同被误判成"改过"
-    function sortObj(o) { const r = {}; for (const k of Object.keys(o).sort()) r[k] = o[k]; return r; }
-    function entryJson(e) {
-        return JSON.stringify({
-            id: e.id, title: e.title, desc: e.desc,
-            stages: e.stages.map((s) => ({ id: s.id, on: s.on, p: sortObj(s.p), collapsed: !!s.collapsed })),
-        });
-    }
+    // 内存条目的 stage：**内容形状一律由投影区决定**（projectStage，字段表来自 $schema.json），
+    // 这里只额外挂 collapsed —— 它是界面状态：不进 chartPayload、不进脏比对，只活在本会话里。
+    // （projectStage 在下面的「内容投影」区，function 声明、无定义顺序约束。）
+    const cloneStage = (s) => ({ ...projectStage(s), p: { ...((s && s.p) || {}) }, collapsed: s && s.collapsed });
     /* ---- 文档模型：页面这一侧的**工作副本**，不是存档 ----
      *
      * 一条 DSP 有两副面孔：
@@ -511,8 +506,10 @@
     function defaultDoc() {
         return { v: DOC_V, charts: [], view: emptyView() };
     }
-    // 工作副本的序列化：只用来算"内容有没有落盘"（对比 lastSavedContent），与存档格式无关
-    function contentJson(d) { return JSON.stringify(d.charts.map(entryJson)); }
+    // 工作副本的序列化：只用来算"内容有没有落盘"（对比 lastSavedContent），与存档格式无关。
+    // 内容一律走投影区那**一个**入口（chartContent = chartPayload 的规范化序列化），这里不再自拼形状；
+    // 只额外拼上 id —— id 是文件名、不是 schema 里的内容字段，带上它只为区分"内容相同但身份不同"。
+    function contentJson(d) { return d.charts.map((c) => c.id + '\u0001' + chartContent(c)).join('\u0002'); }
     // 视图状态独立于内容：暂停名单 + 每块画布的画面快照（PNG 落盘在 content/Snapshots/，这里只记地址）+ 右栏开着哪些标签。
     // 放在根上而不是每格里 —— 只读的原始输入格与模板条目也归它管，而且它跟标题/级联这种"内容"不是一回事。
     // 暂停/快照的 key 有两种：格子 id（input / c1… / untitled…）与文件路径（content/Modules/x.json 等），
@@ -684,7 +681,11 @@
     // 这张存档只装**视图状态**；DSP 内容走 content/My Modules/*.json（每条一个文件）。
     // 这里是异步的，所以页面先用出厂配置把 UI 立起来，拿到存档再整块重建。
     let DOC = defaultDoc();
-    let lastSavedContent = contentJson(DOC);  // 内容（DOC.charts）的已落盘基线 —— 对的是 content/My Modules/*.json
+    // 内容（DOC.charts）的已落盘基线 —— 对的是 content/My Modules/*.json。
+    // 这里**不**调 contentJson：投影区的字段表（SCHEMA_*/projectStage）在下文才初始化，
+    // 此刻求值会撞 TDZ —— 现在能跑只是因为"这时 charts 恰好为空"，太脆。空文档的签名就是空串，
+    // 真实基线由 mergeDspsIntoDoc 装完文件后置上。
+    let lastSavedContent = '';
     let storeState = 'load';              // load → ok | offline | error，用于状态位与提示
     let storeMsg = '';
     // 内容有没有落盘 = 工作副本与「上次写进文件的那份」不一致。
@@ -815,14 +816,15 @@
         if (!r) {
             const e = entryOf(id);          // 走 entryOf 而不是 DOC.charts：只读的原始输入格也在其中
             if (!e) return null;
-            r = { d: cloneEntry(e), base: entryJson(e) };   // 基线也走 entryJson：cloneEntry 带了 readonly 标记，
-                                                           // 直接 JSON.stringify 两边键集不同 → 每格恒判为脏
+            // 基线就是"投影后的内容"（与写文件同一口径，见 chartContent）：cloneEntry 带的
+            // readonly / from / collapsed 天然不参与，不必再拼一套"只用于比对"的形状。
+            r = { d: cloneEntry(e), base: chartContent(e) };
             drafts.set(id, r);
         }
         return r;
     }
     function bindDraft() { const r = draftOf(selected()); DRAFT = r ? r.d : null; }
-    function draftDirty(key) { const r = drafts.get(editIdOf(key || selected())); return !!r && entryJson(r.d) !== r.base; }
+    function draftDirty(key) { const r = drafts.get(editIdOf(key || selected())); return !!r && chartContent(r.d) !== r.base; }
     function pendingIds() { const out = []; for (const id of drafts.keys()) if (draftDirty(id)) out.push(id); return out; }
 
     const chartCount = CHART_N;   // 固定满窗（滚动示波器式，与主面板一致）
@@ -2767,21 +2769,69 @@ get: () => spec.dst[spec.key],
     // 用来省掉"内容没变还重复写"的请求；内存镜像，不重新读盘。
     const unsaved = new Map();
     let lastSig = '';
-    // 内容序列化：只算**内容**（标题 / 说明 / 各级 id·on·p），不算 collapsed 这类界面状态 ——
-    // 收起一张卡不该被当成"改了链"去写一份 Unsaved 副本。
-    function chartContent(c) {
-        return JSON.stringify({
-            title: c.title || '',
-            desc: c.desc || '',
-            stages: (c.stages || []).map((s) => ({ id: s.id, on: s.on !== false, p: s.p || {} })),
-        });
+    const dirtySeen = new Map();     // id → 上次的脏值：只在**翻转**时打诊断，黄点常亮不刷屏
+    // ---- 内容投影：字段表来自 content/Modules/$schema.json（唯一真相）----
+    // "一条链的内容是什么"不靠这里手写字段名，而是问 schema：顶层留 properties 里声明的键，
+    // 每个 stage 只留 $defs.stage.properties 里的键。于是
+    //   · 脏判定天然不收 collapsed 这类界面状态（收起一张卡不该被当成"改了链"）
+    //   · 写文件（Unsaved 副本 / 正式文件 / 克隆）天然不把界面状态塞进去 ——
+    //     schema 的 stage 是 additionalProperties:false，多写一个键这份文件就是不合法的
+    // 取不到 schema（文件没了 / 不是合法 JSON）时用兜底表，与 schema 当前内容一致。
+    const SCHEMA_PATH = 'content/Modules/$schema.json';
+    let SCHEMA_TOP = ['title', 'desc', 'stages'];
+    let SCHEMA_STAGE = ['id', 'on', 'p'];
+    async function loadSchema() {
+        try {
+            const res = await fetch('/api/raw?path=' + encodeURIComponent(SCHEMA_PATH), { cache: 'no-store' });
+            if (!res.ok) { console.warn('[schema] 取 $schema.json 失败 HTTP', res.status, '→ 用兜底投影表', SCHEMA_TOP.join('/'), '/', SCHEMA_STAGE.join('/')); return; }
+            const d = await res.json().catch(() => null);
+            const top = d && d.properties && Object.keys(d.properties);
+            const st = d && d.$defs && d.$defs.stage && d.$defs.stage.properties && Object.keys(d.$defs.stage.properties);
+            if (top && top.length) SCHEMA_TOP = top;
+            if (st && st.length) SCHEMA_STAGE = st;
+            console.info('[schema] 投影字段表：顶层', SCHEMA_TOP.join('/'), '· stage', SCHEMA_STAGE.join('/'),
+                (top && top.length && st && st.length) ? '（来自 $schema.json）' : '（schema 里没读到，部分是兜底）');
+        } catch (e) {
+            // 取不到就用兜底表：投影口径不变，只是以后 schema 加字段要同步这里
+            console.warn('[schema] $schema.json 读不出来 → 用兜底投影表', SCHEMA_TOP.join('/'), '/', SCHEMA_STAGE.join('/'), e);
+        }
     }
+    // p 的键序会随来源变（存档里的顺序 / 控件回写的顺序），排序后同一份数据才不会被误判成"改过"。
+    // 只在**比对**时规范化（sortP）：落盘不排序，文件里保持控件声明序，git diff 才好看。
+    function sortKeys(o) { const r = {}; for (const k of Object.keys(o || {}).sort()) r[k] = o[k]; return r; }
+    // 按 schema 投影出一个 stage（只留声明过的键，顺序也按 schema 声明序）
+    // 用 function 声明（不走 const 箭头）：投影函数可能在任何位置被调到，别让"定义顺序"成为约束
+    function projectStage(s, sortP) {
+        const o = {};
+        for (const k of SCHEMA_STAGE) if (s && k in s) o[k] = (sortP && k === 'p') ? sortKeys(s[k]) : s[k];
+        return o;
+    }
+    // 按 schema 投影出一条链的**内容**：脏判定 / 落盘 / 克隆共用这一个形状。
+    // 这是全页**唯一**的内容字段清单 —— 加字段只改 $schema.json（或兜底表），下面各处都不用动。
+    function chartPayload(c, sortP) {
+        const o = {};
+        for (const k of SCHEMA_TOP) if (c && k in c) o[k] = c[k];
+        o.stages = ((c && c.stages) || []).map((s) => projectStage(s, sortP));
+        return o;
+    }
+    // 比对专用：规范化（p 键排序）后的 JSON 字符串。落盘要对象 → chartPayload(c)（不带 sortP，原样）
+    function chartContent(c) { return JSON.stringify(chartPayload(c, true)); }
+    // 往级联里**插一级**时造 stage 的唯一入口：形状由投影表定（视图不许自己拼 id/on/p）。
+    // 内容默认值只在这里给（on:true / 空 p，键由卡片渲染时按 OPS 参数补），
+    // collapsed 是界面状态 → 单独挂，与 cloneStage 同一口径。
+    function newStage(id, collapsed) { return { ...projectStage({ id, on: true, p: {} }), collapsed: !!collapsed }; }
     // 正式文件（My Modules/）里那份的内容：从 FILES 导出 —— loadTree / upsertItem / putDsp
     // 都会刷新它，所以它始终等于"上次写进文件的内容"。形状与 chartContent 一致才有的比。
-    function resContentOf(id) {
+    // 先出**对象**（resPayloadOf）、序列化只是它的一个用法：下面诊断要按对象逐层比。
+    function resPayloadOf(id) {
         const it = FILES.find((x) => isDspFile(x.file) && stemOf(x.file) === id);
         if (!it) return null;
-        return chartContent({ title: it.title, desc: it.desc, stages: sanitizeStages(it.stages) || [] });
+        // 整条 it 丢进去：file 之类的杂物让投影去过滤，这里不必再点一遍 title/desc/stages
+        return chartPayload({ ...it, stages: sanitizeStages(it.stages) || [] }, true);
+    }
+    function resContentOf(id) {
+        const o = resPayloadOf(id);
+        return o ? JSON.stringify(o) : null;      // 与 chartContent 同一个形状（都出自 chartPayload）
     }
     function chartDirty(id) {
         const e = entryOf(id);
@@ -2789,6 +2839,46 @@ get: () => spec.dst[spec.key],
         const res = resContentOf(id);
         return res == null || chartContent(e) !== res;      // 文件不在（刚建还没落盘）也算脏
     }
+    // ---- 脏判定诊断（只在控制台用，页面上不显示）----
+    // 判"一样不一样"靠的是投影后的 JSON 字符串，只答"不等"，不答"差在哪"。
+    // 这组把两侧当对象逐层比下去，报出**第一个不同的键路径 + 两侧取值** ——
+    // 于是标签黄点能直接对上"内存这份比文件多/少的那一个字节"。
+    const jval = (v) => { const s = JSON.stringify(v); return s === undefined ? String(v) : s; };
+    function diffContent(a, b, path = '') {
+        if (a === b) return null;
+        const aa = Array.isArray(a), ba = Array.isArray(b);
+        if (aa && ba) {
+            if (a.length !== b.length) return `${path} 长度 内存=${a.length} 文件=${b.length}`;
+            for (let i = 0; i < a.length; i++) {
+                const d = diffContent(a[i], b[i], `${path}[${i}]`);
+                if (d) return d;
+            }
+            return `${path} 长度相同却不等`;
+        }
+        if (aa || ba) return `${path} 类型不同：内存=${aa ? '数组' : '对象'} 文件=${ba ? '数组' : '对象'}`;
+        if (a && b && typeof a === 'object' && typeof b === 'object') {
+            for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+                if (!(k in a)) return `${path}.${k} 只在文件里：${jval(b[k])}`;
+                if (!(k in b)) return `${path}.${k} 只在内存里：${jval(a[k])}`;
+                const d = diffContent(a[k], b[k], `${path}.${k}`);
+                if (d) return d;
+            }
+            return `${path} 键值全同却不等（只差键序）`;
+        }
+        return `${path} 内存=${jval(a)} 文件=${jval(b)}`;
+    }
+    // 一条为什么脏：{id, dirty, why, mem, res}。"正式文件不存在"（新建没保存）也算脏，why 直接说明。
+    function whyDirty(id) {
+        const e = entryOf(id);
+        if (!e) return { id, dirty: false, why: '不是我的模块条目（右栏输出图 / 输入格不参与）' };
+        const res = resPayloadOf(id);                 // 已是投影 + 规范化版
+        const mem = chartPayload(e, true);            // 内存侧取同一口径；两侧逐层比才有效
+        if (res == null) return { id, dirty: true, why: '正式文件不存在（新建还没保存）', mem, res: null };
+        const dirty = chartContent(e) !== JSON.stringify(res);
+        return { id, dirty, why: diffContent(mem, res) || '一致', mem, res };
+    }
+    window.dspWhyDirty = whyDirty;                                     // 单条：dspWhyDirty('db-level')
+    window.dspDirtyReport = () => DOC.charts.map((e) => whyDirty(e.id)).filter((r) => r.dirty);
     // 这两个不走 postDsp：那个失败会调 refreshDirty → 又排一次 flush，失败时自己转圈。
     // 副本写失败只 warn（标签黄点还亮着，下一次变化会重试），不打扰用户。
     async function putUnsaved(id, body) {
@@ -2825,7 +2915,7 @@ get: () => spec.dst[spec.key],
                     continue;
                 }
                 if (st && st.json === cur) continue;                 // 已经落过同一份，别再写
-                const b = await putUnsaved(c.id, { title: c.title, desc: c.desc, stages: c.stages });
+                const b = await putUnsaved(c.id, chartPayload(c));   // 请求体按 schema 投影：不写 collapsed 这类界面状态
                 if (b && b.item) { unsaved.set(c.id, { file: unsavedPathOf(c.id), json: cur }); changed = true; }
                 else console.warn('[unsaved] 副本写入失败：', c.id);
             }
@@ -2925,7 +3015,8 @@ get: () => spec.dst[spec.key],
     // 存档 $appState.json 只收视图状态（saveDocToServer），两条路各写各的，不存在双写。
     async function saveAllDspFiles() {
         for (const c of DOC.charts) {
-            if (!(await putDsp(c.id, { title: c.title, desc: c.desc, stages: c.stages }))) return false;
+            // 请求体按 schema 投影（见 chartPayload）：collapsede 这类界面状态不进文件
+            if (!(await putDsp(c.id, chartPayload(c)))) return false;
         }
         return true;
     }
@@ -3660,6 +3751,8 @@ get: () => spec.dst[spec.key],
         () => { sfmWinK = Math.max(1, Math.round(gState.win * CHART_HZ)); });
 
     // ---------- 级联存档的清洗（供文档模型 sanitizeDoc / defaultScratchEntry 调用） ----------
+    // 与「内容投影」（projectStage / chartPayload）成对：那边是**写/比**（严格只留 schema 声明的键），
+    // 这边是**读**（宽容：丢掉非法 stage、按 OPS 参数把 p 补全），所以不能合并成同一个函数。
     // 存的是纯数据（id/on/p），非法 id 与越界参数在这里就地纠正。
     // 判存在必须用 hasOwnProperty：OPS 是普通对象，OPS['__proto__'] 会沿原型链拿到 Object.prototype（truthy），
     // 用真值判断会让脏存档里的 '__proto__'/'constructor' 混进来，随后取 .params 抛错、白屏。
@@ -3799,6 +3892,23 @@ get: () => spec.dst[spec.key],
         // flush 自己会走 viewAutoSave → refreshDirty，没有这道闸它就是每 500ms 自己转圈。
         const sig = contentJson(DOC);
         if (sig !== lastSig) { lastSig = sig; scheduleFlush(); }
+        // 黄点翻转时把差异打一次（同一状态不重复打）：出了黄点，控制台里紧跟着就是"差在哪一个键"。
+        // 想随时看全部：dspDirtyReport()；单条：dspWhyDirty('<id>')。
+        // 两个黄点来源都打：① 成品侧（内存 vs 正式文件）② 右栏草稿侧（见 SLOT.right.strip.dirty）。
+        for (const c of DOC.charts) {
+            const d = chartDirty(c.id);
+            if (dirtySeen.get(c.id) === d) continue;
+            dirtySeen.set(c.id, d);
+            if (d) console.warn('[dirty] ' + c.id + ' 成品侧变黄：', whyDirty(c.id));
+        }
+        for (const [id, r] of drafts) {
+            const now = chartPayload(r.d, true), was = JSON.parse(r.base);   // 两侧同口径，逐层比才有效
+            const d = chartContent(r.d) !== r.base;
+            const key = 'draft:' + id;
+            if (dirtySeen.get(key) === d) continue;
+            dirtySeen.set(key, d);
+            if (d) console.warn('[dirty] ' + id + ' 草稿侧变黄：', diffContent(now, was) || '一致', { 草稿: now, 基线: was });
+        }
     }
     // 打开 / 切到某一条来编辑 —— 见 editorOpen（编辑器是个普通视图，右栏只是它的默认落点）。
     // 视图状态落盘：panels/paused/shots/expanded/input/render → content/$appState.json。
@@ -3980,11 +4090,11 @@ get: () => spec.dst[spec.key],
         if (at === 'unsaved') {
             // 立刻落一份 Unsaved（不等防抖）：列表、标签、登记表都以此为准，
             // 否则"新建完顺手关掉标签"会留下一条哪儿都不存在的链。
-            const b = await putUnsaved(id, { title: e.title, desc: e.desc, stages: e.stages });
+            const b = await putUnsaved(id, chartPayload(e));
             if (b && b.item) unsaved.set(id, { file: unsavedPathOf(id), json: chartContent(e) });
             else console.warn('[unsaved] 新建内容写入失败：', id);
         } else {
-            const b = await postDsp('/api/dsps', 'POST', { name: id, title: e.title, desc: e.desc, stages: e.stages });
+            const b = await postDsp('/api/dsps', 'POST', Object.assign({ name: id }, chartPayload(e)));
             if (b && b.item) {
                 upsertItem(b.item);
                 open({ file: b.item.file });    // 正式文件就位了再跳过去看（新建完总得看见它）
@@ -4270,6 +4380,8 @@ get: () => spec.dst[spec.key],
         newWindowBuf, fitCanvas, addChart: addPaneChart, dropChart: dropPaneChart, refitAll, paneVisible,
         // 某一级的参数控件求值上下文（前 k 级的命名轴 / 当前帧取值）
         stageCtx: (stages, idx) => stageCtxFn({ stages }, idx),
+        // 插一级时造 stage 的唯一入口（形状由 schema 投影表定，视图别自己拼 id/on/p）
+        newStage,
 
         // ---- 参数条 / 播放 / 暂停快照 ----
         buildParams, chartParamSpecs, pipeSummary, fmtParams, ordLabel,
@@ -4418,6 +4530,8 @@ get: () => spec.dst[spec.key],
     // 文档从服务端拉（异步）：先用出厂配置把 UI 立起来，拿到再整块换掉。
     // 服务端还没有文档时，把浏览器里的旧 localStorage 存档顶上去（迁移只发生一次）。
     (async () => {
+        // 投影字段表先就位：下面每一步（迁移落文件 / 脏判定 / 落盘）都要按 schema 投影内容
+        await loadSchema();
         const { doc, migrate, legacyCharts } = await loadDocFromServer();
         if (JSON.stringify(doc) !== JSON.stringify(DOC)) adoptDoc(doc);
         if (migrate) {

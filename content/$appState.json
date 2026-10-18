@@ -43,9 +43,7 @@
       "content/Functions/TopK.js",
       "content/Views/bufview.js",
       "content/Views/dspeditview.js",
-      "content/UIControls/",
-      "content/Devices/",
-      "content/My Modules/"
+      "content/Devices/"
     ],
     "panels": {
       "center": {
@@ -77,7 +75,7 @@
               "content/Captures/",
               "content/My Modules/untitled-12.json"
             ],
-            "active": "content/My Modules/untitled-10.json",
+            "active": "content/My Modules/",
             "size": 1
           }
         ],

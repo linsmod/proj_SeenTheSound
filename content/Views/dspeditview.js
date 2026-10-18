@@ -192,7 +192,7 @@
                     caret.addEventListener('click', () => {
                         st.collapsed = !st.collapsed;
                         applyCollapse(ch);
-                        E().dirty();                                        // 折叠态也是存档内容，跟着草稿走
+                        E().dirty();                                        // 收起态是界面状态：记在草稿上，但不算内容（chartContent 按 schema 只收 id/on/p）
                         if (!ch.hidden) ch.w = h.fitCanvas(pcv, CARD_C_H);   // 收起时 display:none 无布局宽度，展开必须重量
                         label();                                           // 收起后头部仍要显示 title + 参数 hint
                     });
@@ -274,7 +274,8 @@
                 const pos = Math.max(0, Math.min(at, S.length));
                 // 新增的一级默认收起：它在链中间/末尾但不是"末级默认展开"那条，除非整条链只有它
                 // （对象字面量先求值后 splice，所以这里 S.length 还是插入前的级数）
-                S.splice(pos, 0, { id, on: true, p: {}, collapsed: S.length !== 0 });
+                // stage 形状由宿主按投影表造（视图不拼 id/on/p）
+                S.splice(pos, 0, h.newStage(id, S.length !== 0));
                 sync(true);
             }
 
