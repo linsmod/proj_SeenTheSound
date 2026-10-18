@@ -211,40 +211,22 @@
       "content/Buffers/wave.pcm.js",
       "content/ViewState/",
       "content/Views/",
-      "content/Views/textview.js",
-      "content/Views/bufview.js"
+      "content/Views/textview.js"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/Compares/untitled.cmpv",
-              "content/Compares/",
-              "content/Buffers/wave.pcm.js#wave.pcm",
-              "content/Buffers/spec.raw.js",
-              "content/Buffers/spec.fft.js#spec.fft",
-              "content/ViewState/dsp-lab.json",
-              "content/Buffers/sfm.matrix.js#sfm.matrix",
-              "content/Buffers/sfm.matrix.js",
-              "content/Buffers/gate.grid.js",
-              "content/Buffers/",
-              "content/Buffers/spec.fft.js",
-              "content/Buffers/gate.grid.js#gate.grid",
-              "content/Buffers/spec.raw.js#spec.raw",
-              "content/Templates/input.json",
-              "content/Templates/inv.json",
-              "content/My dsps/untitled-10.json",
-              "content/My dsps/InputSwitch.json",
-              "content/My dsps/untitled-2.json",
-              "content/My dsps/untitled-3.json",
-              "content/Templates/",
+              "content/Views/bufview.js#bufview",
               "content/Views/bufview.js",
               "content/Views/textview.js",
-              "content/Views/textview.js#srcview",
-              "content/Views/bufview.js#bufview"
+              "content/ViewState/dsp-lab.json",
+              "content/Templates/",
+              "content/Snapshots/content_My_dsps_untitled-4.json.json",
+              "content/Snapshots/content_My_dsps_untitled-7.json.json"
             ],
-            "active": "content/Buffers/wave.pcm.js#wave.pcm",
+            "active": "content/Snapshots/content_My_dsps_untitled-4.json.json",
             "size": 1
           }
         ],

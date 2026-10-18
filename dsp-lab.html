@@ -239,9 +239,13 @@
     /* 格子右上角 ⋯ 弹出的格级菜单：编辑 / 另存为 / 删除。挂在 body 上（格内浮层会被 grid 行布局挤变形），
        position:fixed + getBoundingClientRect 用视口坐标，不用管滚动量 */
     .cmenu { position: fixed; z-index: 30; min-width: 132px; padding: 4px; background: #0e1630; border: 1px solid rgba(255,255,255,0.22); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.55); }
-    .cmenu button { display: block; width: 100%; padding: 4px 8px; background: none; border: 0; border-radius: 4px; color: #bcc8e8; font-size: 12px; text-align: left; cursor: pointer; }
+    .cmenu button { display: block; width: 100%; padding: 5px 10px; background: none; border: 0; border-radius: 4px; color: #bcc8e8; font-size: 13px; text-align: left; cursor: pointer; }
     .cmenu button:hover { background: #263a60; color: #fff; }
     .cmenu button.danger:hover { background: #6b2440; }
+.cmenu button.off { color: #4d5a80; cursor: default; }
+.cmenu button.off:hover { background: none; color: #4d5a80; }
+    /* 小回执浮层（复制路径等小动作）：只显示一会儿，不吃点击 */
+.tip { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 40; padding: 5px 12px; background: #0e1630; border: 1px solid rgba(255,255,255,0.22); border-radius: 6px; color: #e8eefc; font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,0.55); pointer-events: none; }
     /* 中心面板：标签条 + 面包屑 + 各标签一块 pane（.dsplist 目录列表 / .dspview 单文件链路），装什么由 open() 决定 */
     /* 播放按钮行与参数条：模板条目（.tcard / .dspview）用这一套 —— 标题 → 管道 → 画布 → 参数条+播放按钮 */
     .prow { display: flex; justify-content: flex-end; gap: 4px; margin-top: 3px; }
@@ -1500,6 +1504,9 @@ get: () => spec.dst[spec.key],
                 // 双击标签头 = 在左树里定位这个文件（Reveal in Explorer）；单击仍只激活，两种手势不打架
                 if (opts.reveal) b.addEventListener('dblclick', (ev) => { if (ev.target !== x) opts.reveal(id); });
                 b.addEventListener('auxclick', (ev) => { if (ev.button === 1) { ev.preventDefault(); opts.close(id); } });   // 中键关闭，同 VSCode
+                // 右键标签头 = 上下文菜单（面板自己声明菜单项：内容面板给「关闭/其他/右侧/全部」）。
+                // 不顺带激活：VSCode 的右键也不切标签，点了哪条菜单就作用于哪条。
+                if (opts.menu) b.addEventListener('contextmenu', (ev) => { ev.preventDefault(); opts.menu(id, b, ev); });
                 x.addEventListener('click', (ev) => { ev.stopPropagation(); opts.close(id); });
                 host.appendChild(b);
             }
@@ -1546,6 +1553,8 @@ get: () => spec.dst[spec.key],
                 hint: (k) => k,
                 activate: (k) => centerActivate(k),
                 close: (k) => centerRequestClose(k),
+                // 右键标签头：菜单贴鼠标弹出（at 传事件 → openMenuAt 取 clientX/Y）
+                menu: (k, el, ev) => openMenuAt(el, centerTabMenuItems(k), { x: ev.clientX, y: ev.clientY }),
                 reveal: (k) => { setTreeSel([k]); treeAnchor = k; revealInTree(k); },
                 drag: true,
                 extra: () => (center.groups.length < 2 && g.tabs.length ? splitBtn(g) : null),
@@ -2030,6 +2039,68 @@ get: () => spec.dst[spec.key],
             if (!ok) return;
         }
         centerClose(key);
+    }
+    // 一次关一批（标签头右键的「其他 / 右侧 / 全部」）。不走 centerRequestClose：
+    //   ① 那是 async 的（脏视图要问人），批量里 N 次 await 会把结构改 N 次 → 中途画布闪烁；
+    //   ② 内容面板的视图全是只读预览（confirmClose 恒 true），没有要问的。
+    // 摘完统一 layoutGroups 一次 —— 与 centerClose 逐条走同样的收尾，只是不做 N 遍。
+    function centerCloseMany(keys) {
+        const kill = new Set((keys || []).filter((k) => groupOf(k)));
+        if (!kill.size) return;
+        const clean = !archiveDirty();
+        const focusWas = center.groups[center.focus];
+        const mount = [];
+        for (const g of center.groups.slice()) {
+            if (!g.tabs.some((k) => kill.has(k))) continue;
+            const ai = g.tabs.indexOf(g.active);
+            const deadActive = ai >= 0 && kill.has(g.active);
+            const before = g.tabs.slice(0, ai).filter((k) => !kill.has(k)).length;   // 活跃标签左边还剩几个
+            for (const k of g.tabs) {
+                if (!kill.has(k)) continue;
+                const p = center.panes.get(k);
+                paneDetach(p);
+                if (p && p.el && p.el.parentNode) p.el.parentNode.removeChild(p.el);
+                center.panes.delete(k);
+            }
+            const rest = g.tabs.filter((k) => !kill.has(k));
+            g.tabs = rest;
+            if (!rest.length) { dropGroup(g); continue; }
+            if (deadActive) {
+                // 接右边第一个活下来的，再没有就接最后一个（左邻）—— 与 centerClose 逐条关的口径一致
+                g.active = rest[before] || rest[rest.length - 1] || '';
+                if (g === focusWas) center.focus = center.groups.indexOf(g);
+                mount.push(g.active);
+            }
+        }
+        if (center.focus >= center.groups.length || !center.groups[center.focus].tabs.length) {
+            center.focus = Math.max(0, center.groups.findIndex((g) => g.tabs.length));
+        }
+        for (const k of mount) { const np = paneOf(k); if (!np.mounted || np.stale) paneMount(np); }
+        layoutGroups();
+        syncPaneVisibility();
+        savePanels();
+        syncGlobalPlay();       // 关标签会注销它那批画布 → 全局播放按钮文案要重算
+        refreshDirty();
+        refitAll();             // 组宽度可能变了（撤了一组），位图按实测宽重建
+        viewAutoSave(clean);
+    }
+    // 标签头右键菜单：关闭 / 关闭其他 / 关闭右侧 / 全部关闭（同 VSCode）。
+    // 「其他」「右侧」只算**本组**的标签（两条标签条各自独立，分屏时各关各的），
+    // 「全部」跨所有组 —— 与 VSCode 的 Close All 一致。
+    // 没有可关对象的项给 'off'：灰着不可点，title 里说明为什么。
+    function centerTabMenuItems(key) {
+        const g = groupOf(key);
+        if (!g) return [];
+        const i = g.tabs.indexOf(key);
+        const others = g.tabs.filter((k) => k !== key);
+        const right = g.tabs.slice(i + 1);
+        const all = center.tabs.slice();
+        return [
+            ['关闭', `关闭「${docTitle(key)}」`, () => centerRequestClose(key), ''],
+            ['关闭其他', others.length ? `关闭本组另外 ${others.length} 条` : '本组只剩这一条', () => centerCloseMany(others), others.length ? '' : 'off'],
+            ['关闭右侧标签页', right.length ? `关闭右边这 ${right.length} 条` : '右边没有标签', () => centerCloseMany(right), right.length ? '' : 'off'],
+            ['全部关闭', all.length > 1 ? `关掉所有分组的 ${all.length} 条标签` : '只剩这一条', () => centerCloseMany(all), all.length > 1 ? 'danger' : 'off'],
+        ];
     }
     // 数据变了（磁盘清单 / 条目内容）：所有 pane 标脏，活跃那个立刻按新数据重挂，其余等被激活时再重挂
     let centerBusy = false;
@@ -2786,8 +2857,13 @@ get: () => spec.dst[spec.key],
             open({ file });
         });
         row.addEventListener('contextmenu', (ev) => {
-            if (isSrc || cls === 'op') return;     // 源码文件 / 虚拟算子叶子：不是内容条目，没有菜单
-            ev.preventDefault(); openFileMenu(row, file);
+            // 源码文件不是内容条目（没有管理动作），但「复制路径」照样有用 —— 给它一个单项菜单；
+            // 虚拟算子叶子（…/X.js#id）连路径都不是真的文件，仍旧不出菜单。
+            if (cls === 'op') return;
+            ev.preventDefault();
+            const at = { x: ev.clientX, y: ev.clientY };     // 菜单贴着光标弹，别甩到行的右缘去
+            if (isSrc) openMenuAt(row, [['复制路径', file, () => copyText(file), '']], at);
+            else openFileMenu(row, file, at);
         });
         treeFileNodes.set(file, { row, tn });
         return row;
@@ -2850,6 +2926,39 @@ get: () => spec.dst[spec.key],
     menuEl.hidden = true;
     document.body.appendChild(menuEl);
     function closeMenu() { menuEl.hidden = true; }
+    // ---------- 剪贴板：复制路径这类小动作的落地 + 回执 ----------
+    // 回执用一个 1.4s 自毁的小浮层（.tip）：不写进 statusEl —— 那儿是 SSE 连接状态，
+    // 60fps 的流会立刻把它冲掉，用户根本看不见"已复制"。
+    function flashTip(text) {
+        const el = document.createElement('div');
+        el.className = 'tip';
+        el.textContent = text;
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), 1400);
+    }
+    // execCommand 老路：非安全上下文 / 剪贴板 API 被拒时兜底（隐藏 textarea + select）
+    function copyExec(text) {
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand('copy');
+            ta.remove();
+            return ok;
+        } catch (e) { return false; }
+    }
+    function copyText(text) {
+        const first = String(text).split('\n')[0];
+        const tip = first.length > 48 ? first.slice(0, 48) + '…' : first;
+        const done = (ok) => flashTip(ok ? `已复制路径：${tip}` : '复制失败：浏览器拒绝了剪贴板');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => done(true), () => done(copyExec(text)));
+            return;
+        }
+        done(copyExec(text));
+    }
     // ---------- 菜单项注册表：加一项不必再改 fileMenuItems ----------
     // 按「节点类型 × 路径」注册，值是槽位函数 —— 收到被右键那行的 item，返回这一项的描述：
     //   FOLDER.contextMenu.newFile = (item) => ({ title: '新建 DSP', hint: '…', onClick: () => … });   // 所有目录行
@@ -2915,6 +3024,8 @@ get: () => spec.dst[spec.key],
             const cmpvs = paths.filter(isCmpvFile);
             const dspPaths = paths.filter((f) => f.endsWith('.json'));
             const batch = [];
+            batch.push([`复制 ${paths.length} 条路径`, '把这批选中的路径逐行复制（按字典序排好，方便直接贴到终端/编辑器）',
+                () => copyText(paths.slice().sort().join('\n')), '']);
             if (dspPaths.length >= 2) batch.push([`创建对比视图（${dspPaths.length} 项）`, '把这些 DSP 写进 content/Compares/ 下的一份 .cmpv，用来并排对比', () => createCompare(dspPaths), '']);
             if (ids.length || cmpvs.length) {   // 「我的图」与对比视图都在这一项里删，各自的删法不同
                 const what = [];
@@ -2930,6 +3041,9 @@ get: () => spec.dst[spec.key],
         const items = isDir ? [] : [[cmpv ? '打开对比' : '预览DSP',
             cmpv ? `打开 ${file}（卡片列表对比）` : `打开 ${file} 的链路视图（dspview）`,
             () => open({ file }), '']];
+        // 复制路径紧跟在「打开」后面：目录与文件都有，复制的是 content/ 起的完整相对路径
+        // （与 /api/item?path= 的入参、Templates/My dsps 里的引用同一个写法）
+        items.push(['复制路径', `${file} —— 相对项目根的完整路径`, () => copyText(file), '']);
         const extra = contributedItems(isDir ? 'folder' : 'file', file);   // 注册进来的项夹在「打开」与内置管理动作之间
         const own = [];
         if (cmpv) {
@@ -2956,24 +3070,48 @@ get: () => spec.dst[spec.key],
         hint: `在 ${item.dir} 下建一份空链，随后在右栏改标题与级联`,
         onClick: () => addUserChart({ title: 'untitled', desc: '', stages: [] }),
     });
-    function openFileMenu(anchor, file) { openMenuAt(anchor, fileMenuItems(file)); }
-    function openMenuAt(anchor, items) {
+    function openFileMenu(anchor, file, at) { openMenuAt(anchor, fileMenuItems(file), at); }
+    function openMenuAt(anchor, items, at) {
         if (!items || !items.length) return;
         menuEl.textContent = '';
         for (const [txt, tip, fn, cls] of items) {
             const b = document.createElement('button');
             b.type = 'button'; b.textContent = txt; b.title = tip;
             if (cls) b.className = cls;
-            b.addEventListener('click', () => { closeMenu(); fn(); });
+            // 'off' = 这一项这次没得做（没有可关的对象）：灰着、不可点，但把原因写进 title
+            if (cls === 'off') b.disabled = true;
+            else b.addEventListener('click', () => { closeMenu(); fn(); });
             menuEl.appendChild(b);
         }
         menuEl.hidden = false;
         const r = anchor.getBoundingClientRect();
         const vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
-        menuEl.style.left = Math.max(4, Math.min(vw - menuEl.offsetWidth - 4, r.right - menuEl.offsetWidth)) + 'px';
-        menuEl.style.top = (r.bottom + 4 + menuEl.offsetHeight > vh ? Math.max(4, r.top - menuEl.offsetHeight - 4) : r.bottom + 4) + 'px';
+        // at = 右键那一下的鼠标位置：菜单贴光标弹（标签头、文件树行、源码行都走这条，同 VSCode）。
+        // 不给 at 的老画法（按 anchor 右下角对齐）留作兜底，现在没有调用方用它。
+        let left, top;
+        if (at) {
+            left = Math.max(4, Math.min(vw - menuEl.offsetWidth - 4, at.x));
+            top = at.y + menuEl.offsetHeight > vh ? Math.max(4, at.y - menuEl.offsetHeight - 4) : at.y;
+        } else {
+            left = Math.max(4, Math.min(vw - menuEl.offsetWidth - 4, r.right - menuEl.offsetWidth));
+            top = r.bottom + 4 + menuEl.offsetHeight > vh ? Math.max(4, r.top - menuEl.offsetHeight - 4) : r.bottom + 4;
+        }
+        menuEl.style.left = left + 'px';
+        menuEl.style.top = top + 'px';
     }
     window.addEventListener('click', (ev) => { if (!menuEl.hidden && !menuEl.contains(ev.target)) closeMenu(); });
+    // 捕获阶段统一处理两件事：
+    //  ① 菜单开着时在别处右键 = 收起它（菜单自己被右键也收起：点了新地方就该让位）。
+    //  ② 全局屏蔽浏览器原生右键菜单 —— 整个页面是 app shell，右键一律走我们自己的菜单
+    //     （树行 / 标签头 / 卡片）。**唯一例外是可编辑元素**：就地重命名框、右栏标题与说明、
+    //     各类数字输入框 —— 那里原生菜单的「粘贴 / 撤销 / 全选」还有用，屏蔽了就只能手打。
+    //     要连输入框也屏蔽，把 ② 里的那个 return 删掉即可。
+    window.addEventListener('contextmenu', (ev) => {
+        if (!menuEl.hidden && !menuEl.contains(ev.target)) closeMenu();
+        const t = ev.target;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable === true)) return;
+        ev.preventDefault();
+    }, true);
     window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeMenu(); });
     window.addEventListener('resize', closeMenu);
     // 结构变化（增删条目 / 载入新文档 / 刷新磁盘清单）后重建左栏树；视图面板由 renderCenter 刷新
