@@ -244,7 +244,7 @@
               "content/Views/textview.js#srcview",
               "content/Views/bufview.js#bufview"
             ],
-            "active": "content/Views/textview.js#srcview",
+            "active": "content/Buffers/wave.pcm.js#wave.pcm",
             "size": 1
           }
         ],
