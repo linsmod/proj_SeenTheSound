@@ -61,6 +61,7 @@
             exists: typeof def.exists === 'function' ? def.exists : null,   // 只问"实体路径"（无片段）
             entityView: def.entityView || '',  // .js 本体开什么视图
             memberView: def.memberView || '',  // 带 # 片段的虚拟叶子开什么视图
+            suffix: def.suffix || '',          // 虚拟叶子的显示后缀（'（控件）'）；算子不用分所以留空
         });
         return def.scheme;
     };
@@ -69,9 +70,21 @@
     R.providers = () => Array.from(PROVIDERS.values());
     R.provider = (scheme) => PROVIDERS.get(scheme) || null;
 
+    // 谁拥有这条磁盘路径：落在某个 provider 的 srcDir 下就是它的（注册表模块都是平铺的一个 .js）
+    function ownerOf(path) {
+        for (const p of PROVIDERS.values()) {
+            if (!p.srcDir || !path.startsWith(p.srcDir)) continue;
+            const name = path.slice(p.srcDir.length);
+            if (name && name.indexOf('/') < 0) return p;
+        }
+        return null;
+    }
+
     /* ---------- uri 寻址 ----------
-     * parse 走"第一个冒号"，且要求冒号前是已注册 scheme —— 否则整串当 file 路径。
-     * 这样 content/ 开头的裸路径（存档里的老写法）解析结果与显式写法完全一致。 */
+     * parse 走"第一个冒号"，且要求冒号前是已注册 scheme —— 否则整串当路径，再按 srcDir
+     * 认它的归属 provider：'content/Functions/Lowpass.js#lowpass' 这种没写前缀的老 key
+     * 照样解析成 fn 的成员。也就是说**前缀是可省的**：写了就以它为准（要跨 provider 寻址时用），
+     * 不写就按磁盘位置反推 —— 存档里的既有 key 因此原样可用。 */
 
     R.parse = function (key) {
         if (typeof key !== 'string' || !key) return null;
@@ -83,9 +96,11 @@
             return { scheme: m[1], path: h > 0 ? rest.slice(0, h) : rest, fragment: frag };
         }
         const h = key.indexOf('#');
+        const path = h > 0 ? key.slice(0, h) : key;
+        const owner = ownerOf(path);
         return {
-            scheme: DEFAULT_SCHEME,
-            path: h > 0 ? key.slice(0, h) : key,
+            scheme: owner ? owner.scheme : DEFAULT_SCHEME,
+            path,
             fragment: h > 0 ? key.slice(h + 1) : '',
         };
     };
@@ -141,7 +156,11 @@
         if (!res) return '';
         const prov = R.provider(res.scheme);
         if (!prov) return '';
-        return res.fragment ? prov.memberView : prov.entityView;
+        if (res.fragment) return prov.memberView;
+        // entityView 指的是"这个 provider 下的**源码文件本体**"，不是它那个目录：
+        // 'content/Functions/'（目录键）要落到页面的目录描述符逻辑里去，不能被这里认领。
+        if (!res.path.endsWith('.js')) return '';
+        return prov.entityView;
     };
 
     /* ---------- 归属：把虚拟叶子挂到它的 .js 文件下 ----------
@@ -156,57 +175,61 @@
 
     R.childrenOf = function (srcPath) {
         if (typeof srcPath !== 'string') return [];
+        const prov = ownerOf(srcPath);
+        if (!prov) return [];
+        const name = srcPath.slice(prov.srcDir.length);
         const out = [];
-        for (const prov of R.providers()) {
-            if (!prov.srcDir || !srcPath.startsWith(prov.srcDir)) continue;
-            const name = srcPath.slice(prov.srcDir.length);
-            if (!name || name.indexOf('/') >= 0) continue;   // 注册表模块都是平铺的一个文件
-            for (const m of prov.list()) {
-                if (!m || !m.id || m.srcFile !== name) continue;
-                out.push({
-                    kind: 'op', id: m.id, scheme: prov.scheme,
-                    path: srcPath + '#' + m.id,
-                    label: m.label || m.id,
-                });
-            }
+        for (const m of prov.list()) {
+            if (!m || !m.id || m.srcFile !== name) continue;
+            out.push({
+                kind: 'op', id: m.id, scheme: prov.scheme,
+                path: srcPath + '#' + m.id,
+                label: (m.label || m.id) + (prov.suffix ? '（' + prov.suffix + '）' : ''),
+            });
         }
         return out.sort((a, b) => a.id.localeCompare(b.id));
     };
 
     /* ---------- 五个注册表：原样塞进来（不碰它们的内部结构） ---------- */
+    /* suffix = 树上虚拟叶子的显示后缀。算子不加（树里本来就分得出），控件/缓冲/视图加了才看得出
+     * 那一行是"挂在源码文件下的模块"而不是可打开的内容文件 —— 与迁移前 mergedTree.srcChildren 的文案一致。 */
 
     R.register({
         scheme: 'fn', label: '算子', srcDir: 'content/Functions/',
         list: () => Object.keys(OPS).map((id) => ({ id, label: OPS[id].label, srcFile: OPS[id].srcFile })),
         get: (id) => OPS[id] || null,
+        entityView: 'srcview', memberView: 'fnview', suffix: '',
+    });
+
+    /* 四类模块的 memberView 都是 fnview —— 那是"注册表条目的铭牌"视图，renderFnView 按 scheme
+     * 换版式（算子参数表 / 缓冲铭牌 / 面板视图卡 / 控件卡）。渲染器没有 srcFile，压根挂不上叶子，
+     * 但仍然声明成 fnview：万一以后给它记上 srcFile，这条声明就是它该去的地方。 */
+
+    R.register({
+        scheme: 'ctl', label: '控件', srcDir: 'content/UIControls/', suffix: '控件',
+        list: () => Object.keys(UIControls.WIDGETS).map((id) => ({ id, label: id, srcFile: UIControls.WIDGETS[id].srcFile })),
+        get: (id) => UIControls.WIDGETS[id] || null,
         entityView: 'srcview', memberView: 'fnview',
     });
 
     R.register({
-        scheme: 'ctl', label: '控件', srcDir: 'content/UIControls/',
-        list: () => Object.keys(UIControls.WIDGETS).map((id) => ({ id, label: id, srcFile: UIControls.WIDGETS[id].srcFile })),
-        get: (id) => UIControls.WIDGETS[id] || null,
-        entityView: 'srcview',
-    });
-
-    R.register({
-        scheme: 'buf', label: '缓冲', srcDir: 'content/Buffers/',
+        scheme: 'buf', label: '缓冲', srcDir: 'content/Buffers/', suffix: '缓冲',
         list: () => Buffers.all().map((b) => ({ id: b.id, label: b.label, srcFile: b.srcFile })),
         get: (id) => Buffers.get(id) || null,
-        entityView: 'srcview',
+        entityView: 'srcview', memberView: 'fnview',
     });
 
     R.register({
-        scheme: 'view', label: '视图', srcDir: 'content/Views/',
+        scheme: 'view', label: '视图', srcDir: 'content/Views/', suffix: '视图',
         list: () => Views.all().map((v) => ({ id: v.id, label: v.label, srcFile: v.srcFile })),
         get: (id) => Views.get(id) || null,
-        entityView: 'srcview',
+        entityView: 'srcview', memberView: 'fnview',
     });
 
     R.register({
         scheme: 'rdr', label: '渲染器', srcDir: 'content/Renderers/',
         list: () => Object.keys(ChartRenderers.map).map((id) => ({ id, label: ChartRenderers.map[id].label })),
         get: (id) => ChartRenderers.map[id] || null,
-        entityView: 'srcview',
+        entityView: 'srcview', memberView: 'fnview',
     });
 })();

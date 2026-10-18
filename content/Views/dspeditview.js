@@ -265,19 +265,27 @@
 
             // 追加一级：算子下拉按 category 分组（注册表里有什么就能选什么，旧逻辑只复制上一级算子）
             async function addStage(pp, in_) {
-                const d = E().draft(pp.key);
-                if (!d) return;
-                const S = d.stages;
-                if (S.length >= E().maxStages()) return;              // 12 音级 × 250 点，8 级已远超需要
+                // draftOf() 的结果只保证"取得到"，stages 一律按数组兜底 —— 草稿是内存镜像，
+                // 存档/磁盘那条链缺字段时不该让编辑器整块炸掉（真要加级时才崩，最难查）。
+                const first = E().draft(pp.key);
+                if (!first) return;
+                const n0 = (first.stages || []).length;
+                if (n0 >= E().maxStages()) return;                      // 12 音级 × 250 点，8 级已远超需要
                 const ops = H().ops();
-                const sel = opSelect(ops, S.length ? S[S.length - 1].id : 'pow', '');
+                const sel = opSelect(ops, n0 ? first.stages[n0 - 1].id : 'pow', '');
                 sel.style.cssText = 'width:100%;padding:4px;background:#0e1630;color:#cbeeff;border:1px solid rgba(255,255,255,0.2);border-radius:5px;font-size:12px;';
                 const ok = await E().ask({
-                    title: `追加第 ${S.length + 1} 级`,
+                    title: `追加第 ${n0 + 1} 级`,
                     bodyNode: sel,
                     buttons: [{ text: '追加', cls: 'primary', value: true }, { text: '取消', value: false }],
                 });
                 if (!ok || !ops[sel.value]) return;
+                // **await 之后重新取草稿**：模态开着这段时间里宿主的草稿表可能被重建
+                // （saveDoc 写回后 drafts.clear()、磁盘刷新 mergeDspsIntoDoc()），
+                // 手里那份对象已经不是当前这条了 —— push 进去等于写进没人认领的孤儿。
+                const d2 = E().draft(pp.key);
+                if (!d2) return;
+                const S = d2.stages || (d2.stages = []);
                 // 新增的一级默认收起：它在链中间/末尾但不是"末级默认展开"那条，除非整条链只有它
                 S.push({ id: sel.value, on: true, p: {}, collapsed: S.length !== 0 });
                 in_.sync(true);

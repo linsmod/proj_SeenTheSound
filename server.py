@@ -564,24 +564,45 @@ def dsp_lab():
     return resp
 
 
-# ---- 前端函数库：content/Functions/*.js 直接静态下发 ----
-# DSP 处理核心的模块脚本（Processor / Compile / 各算子）由页面用 <script src> 引入。
-# 只放行 .js：这是"代码目录"，别顺手把 content/ 下的用户数据一起带出去；
+# ---- 代码目录的静态下发：content/<子目录>/*.js ----
+# DSP 处理核心的模块脚本（Processor / Compile / 各算子）、参数控件、数据面缓冲、面板视图、
+# 图表渲染器都是"一个文件一个模块"，页面用 <script src> 逐个引入。
+# 只放行 .js：这些是"代码目录"，别顺手把 content/ 下的用户数据一起带出去；
 # send_from_directory 自带路径穿越防护（../ 一律 404）。
-FUNC_DIR = os.path.join(HERE, "content", "Functions")
-UIC_DIR = os.path.join(HERE, "content", "UIControls")
-BUF_DIR = os.path.join(HERE, "content", "Buffers")
-VIEW_SRC_DIR = os.path.join(HERE, "content", "Views")
-UIC_DIR = os.path.join(HERE, "content", "UIControls")
+#
+# 这些目录构成一张表（= 前端 Resources.js 里各 provider 声明的 srcDir 的服务端镜像）：
+# 加一个代码目录，往这张表里加一行即可，路由由下面的工厂统一生成。
+# 前端那侧的同一个表是 content/Resources.js 的 provider 注册表，两边靠目录名对齐。
+SRC_DIRS = {
+    "Functions": os.path.join(HERE, "content", "Functions"),
+    "UIControls": os.path.join(HERE, "content", "UIControls"),
+    "Buffers": os.path.join(HERE, "content", "Buffers"),
+    "Views": os.path.join(HERE, "content", "Views"),
+    "Renderers": os.path.join(HERE, "content", "Renderers"),
+}
+FUNC_DIR = SRC_DIRS["Functions"]
+UIC_DIR = SRC_DIRS["UIControls"]
+BUF_DIR = SRC_DIRS["Buffers"]
+VIEW_SRC_DIR = SRC_DIRS["Views"]
+RDR_DIR = SRC_DIRS["Renderers"]
 
 
-@app.route("/content/Functions/<path:name>")
-def func_module(name):
-    if not name.lower().endswith(".js"):
-        return jsonify({"ok": False, "error": "only .js is served here"}), 404
-    resp = send_from_directory(FUNC_DIR, name, mimetype="text/javascript")
-    resp.headers["Cache-Control"] = "no-cache"      # 改完刷新生效，别被浏览器缓存骗
-    return resp
+def _make_src_viewer(subdir, dirpath):
+    """一条代码目录路由的闭包：/content/<子目录>/<name>.js → 只读那份 .js。"""
+
+    def serve(name):
+        if not name.lower().endswith(".js"):
+            return jsonify({"ok": False, "error": "only .js is served here"}), 404
+        resp = send_from_directory(dirpath, name, mimetype="text/javascript")
+        resp.headers["Cache-Control"] = "no-cache"      # 改完刷新生效，别被浏览器缓存骗
+        return resp
+
+    serve.__name__ = f"src_{subdir.lower()}"
+    return serve
+
+
+for _sub, _dir in SRC_DIRS.items():
+    app.add_url_rule(f"/content/{_sub}/<path:name>", f"src_{_sub.lower()}", _make_src_viewer(_sub, _dir))
 
 
 # 算子模块自动合并：content/Functions/*.js 按名序拼成单个文件。
@@ -611,52 +632,9 @@ def func_bundle():
     return resp
 
 
-# 参数控件组件库（NumberBox 等）：与 Functions 同一套"一个文件一个模块"的静态下发
-@app.route("/content/UIControls/<path:name>")
-def uic_module(name):
-    if not name.lower().endswith(".js"):
-        return jsonify({"ok": False, "error": "only .js is served here"}), 404
-    resp = send_from_directory(UIC_DIR, name, mimetype="text/javascript")
-    resp.headers["Cache-Control"] = "no-cache"
-    return resp
-
-
-# 图表渲染器（走势 / 柱状…）：同上，一个渲染器一个文件
-RDR_DIR = os.path.join(HERE, "content", "Renderers")
-
-
-@app.route("/content/Renderers/<path:name>")
-def rdr_module(name):
-    if not name.lower().endswith(".js"):
-        return jsonify({"ok": False, "error": "only .js is served here"}), 404
-    resp = send_from_directory(RDR_DIR, name, mimetype="text/javascript")
-    resp.headers["Cache-Control"] = "no-cache"
-    return resp
-
-
-# 数据面缓冲（Buffers 注册表 + 各缓冲模块）：同上，一个文件一个模块
-@app.route("/content/Buffers/<path:name>")
-def buf_module(name):
-    if not name.lower().endswith(".js"):
-        return jsonify({"ok": False, "error": "only .js is served here"}), 404
-    resp = send_from_directory(BUF_DIR, name, mimetype="text/javascript")
-    resp.headers["Cache-Control"] = "no-cache"
-    return resp
-
-
-# 面板视图（bufview 等机制视图）：同上，一个视图一个文件
-@app.route("/content/Views/<path:name>")
-def view_module(name):
-    if not name.lower().endswith(".js"):
-        return jsonify({"ok": False, "error": "only .js is served here"}), 404
-    resp = send_from_directory(VIEW_SRC_DIR, name, mimetype="text/javascript")
-    resp.headers["Cache-Control"] = "no-cache"
-    return resp
-
-
 # content/ 根下的独立模块（不进任何代码子目录）：资源注册表本身。
 # 走白名单而不是"content/*.js 全放行" —— content/ 下还有 .hidden、用户的 .json，
-# 这里只开列出来的这几份代码。其余代码目录各自一条路由（见上），同样是只放行 .js。
+# 这里只开列出来的这几份代码。
 ROOT_MODULES = {"Resources.js"}
 
 

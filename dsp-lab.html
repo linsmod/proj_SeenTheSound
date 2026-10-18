@@ -492,20 +492,17 @@
     const FILE_KEY_RE = /^content\/(?:[^/]+\/)*[^/]+\.(?:json|cmpv)$/;
     const DIR_KEY_RE = /^content\/(?:[^/]+\/)*$/;
     // 注册表源码文件（实体）与其下的虚拟叶子：key 形如 content/Functions/Lowpass.js#lowpass。
-    // 五个目录同一套玩法：Functions（算子，OPS）/ UIControls（参数控件，WIDGETS）/ Buffers（数据面）
-    // / Views（面板视图）/ Renderers（图表渲染器，前四个挂虚拟叶子，渲染器只有实体 .js 行）
-    const FN_DIR = 'content/Functions/';
-    const UIC_DIR = 'content/UIControls/';
-    const BUF_DIR = 'content/Buffers/';
-    const VIEW_DIR = 'content/Views/';
-    const RDR_DIR = 'content/Renderers/';
-    // **五个目录都要在**：少了谁，谁的 src 节点与 '#'-key 就过不了下面两个判定，
-    // viewerOf 会把虚拟叶子当普通内容文件 → dspview 拿 "…/x.js#id" 去 /api/item 取（服务端 400）。
-    const SRC_DIRS = [FN_DIR, UIC_DIR, BUF_DIR, VIEW_DIR, RDR_DIR];
-    const isFnKey = (k) => typeof k === 'string' && SRC_DIRS.some((d) => k.startsWith(d)) && k.indexOf('#') > 0;
-    const fnIdOf = (k) => k.slice(k.indexOf('#') + 1);
-    // 源码文件本体（无 '#'）：没有绑视图的文件 → 默认文本视图
-    const isSrcFileKey = (k) => typeof k === 'string' && SRC_DIRS.some((d) => k.startsWith(d)) && k.endsWith('.js');
+    // 这五个目录不再手抄 —— 谁住在哪、那些 .js 算不算源码，全在 content/Resources.js 的 provider 里声明；
+    // 这里只取回路径常量（元数据视图的 "source:" 铭牌要用）。
+    const srcDirOf = (scheme) => (Resources.provider(scheme) || {}).srcDir || '';
+    const FN_DIR = srcDirOf('fn'), UIC_DIR = srcDirOf('ctl'), BUF_DIR = srcDirOf('buf');
+    const VIEW_DIR = srcDirOf('view'), RDR_DIR = srcDirOf('rdr');
+    // 虚拟叶子 = 带片段的 key（content/Functions/X.js#op / fn:X.js#op 两种写法都认）。
+    // 判据交给 Resources：它认得哪些 scheme、能解析成什么，全在一处。
+    const isFnKey = (k) => { const r = Resources.parse(k); return !!r && r.fragment !== ''; };
+    const fnIdOf = (k) => Resources.parse(k).fragment;
+    // 源码文件本体（无片段）：没有绑视图的文件 → 默认文本视图
+    const isSrcFileKey = (k) => Resources.viewFor(k) === 'srcview';
     function isFileKey(k) { return typeof k === 'string' && FILE_KEY_RE.test(k); }
     function dirOf(file) { const i = file.lastIndexOf('/'); return i < 0 ? '' : file.slice(0, i + 1); }
     function stemOf(file) { const i = file.lastIndexOf('/'); const n = i < 0 ? file : file.slice(i + 1); return n.replace(/\.[^./]+$/, ''); }
@@ -536,7 +533,7 @@
             // 目录 + 算子源码文件的展开态（实体 .js 节点下面挂的是虚拟算子叶子）
             v.expanded = raw.expanded.filter((d) => typeof d === 'string'
                 && ((DIR_KEY_RE.test(d) && d !== 'content/')
-                    || (SRC_DIRS.some((x) => d.startsWith(x)) && d.endsWith('.js'))));
+                    || isSrcFileKey(d)));
         }
         // 链输入源：只认注册表里有的（Buffers 注册表在页面脚本区已就绪）
         if (typeof raw.input === 'string' && window.Buffers && Buffers.get(raw.input)) v.input = raw.input;
@@ -551,7 +548,10 @@
             }
             return out.slice(-24);
         };
-        const pathOk = (k) => typeof k === 'string' && (isFileKey(k) || isFnKey(k) || isSrcFileKey(k) || (DIR_KEY_RE.test(k) && k !== CONTENT_ROOT));
+        // 标签白名单 = 「资源管理器认得的 uri」：内容文件、源码文件、虚拟叶子、目录。
+        // isFileKey 留着（纯形态判定，不查清单）：存档里指向已被删掉的文件的标签宁可留着，
+        // 视图里显示读不到也比刷新就把用户的标签清光强。
+        const pathOk = (k) => typeof k === 'string' && (isFileKey(k) || Resources.has(k) || (DIR_KEY_RE.test(k) && k !== CONTENT_ROOT));
         const idOk = (k) => typeof k === 'string' && set.has(k);
         const pIn = (raw.panels && typeof raw.panels === 'object') ? raw.panels : null;
         const cIn = (pIn && pIn.center && typeof pIn.center === 'object') ? pIn.center : null;
@@ -734,7 +734,10 @@
     // 声明放在这里（编辑器初始化之前）：刷新编辑器状态要用 draftDirty() 判断草稿是否脏
     const drafts = new Map();
     let DRAFT = null;             // 当前选中格那一份草稿的引用，省得逐级卡/输入框到处按 id 取
-    function cloneEntry(e) { return { id: e.id, title: e.title, desc: e.desc, from: e.from, stages: e.stages.map(cloneStage), readonly: !!e.readonly }; }
+    // 草稿是"格子的深拷贝"，也是**编辑器唯一的数据入口**：stages 在这里补齐成数组，
+    // 之后所有编辑代码（dspeditview 的加级/清空/逐级卡、cloneAsNew、saveDoc 写回）
+    // 都可以直接当它是数组用，不必各处写 && 兜底 —— 少一个"某处忘了兜"的机会。
+    function cloneEntry(e) { return { id: e.id, title: e.title, desc: e.desc, from: e.from, stages: (e.stages || []).map(cloneStage), readonly: !!e.readonly }; }
     function draftOf(id) {
         let r = drafts.get(id);
         if (!r) {
@@ -1337,42 +1340,14 @@ get: () => spec.dst[spec.key],
                 ...(Array.isArray(it.targets) ? { targets: it.targets } : { stages: it.stages }),
             });
         }
-        // base 必须用 nd.path（content/Functions/X.js）—— nd.name 只是文件名，
-        // 拼出来的 '#'-key 过不了 isFnKey（要以 content/ 开头），会掉进 dspview 拿去当内容文件取。
-        // 一个 src 文件下挂四类虚拟叶子：算子（OPS）/ 控件（WIDGETS）/ 缓冲（Buffers）/ 视图（Views）
-        // content/Renderers/ 的 .js 不查归属：渲染器注册表（ChartRenderers）不记 srcFile，
-        // 按文件名去撞上面四张表只会挂错叶子 —— 它就是一行只读源码。
-        const srcChildren = (name, base) => {
-            const out = [];
-            if (base.startsWith(RDR_DIR)) return out;
-            for (const id of Object.keys(OPS)) {
-                if (OPS[id].srcFile !== name) continue;
-                out.push({ kind: 'op', id, path: base + '#' + id, label: OPS[id].label || id });
-            }
-            const W = (window.UIControls && UIControls.WIDGETS) || {};
-            for (const nm of Object.keys(W)) {
-                if (W[nm].srcFile !== name) continue;
-                out.push({ kind: 'op', id: nm, path: base + '#' + nm, label: nm + '（控件）' });
-            }
-            if (window.Buffers) {
-                for (const b of Buffers.all()) {
-                    if (b.srcFile !== name) continue;
-                    out.push({ kind: 'op', id: b.id, path: base + '#' + b.id, label: b.label + '（缓冲）' });
-                }
-            }
-            if (window.Views) {
-                for (const v of Views.all()) {
-                    if (v.srcFile !== name) continue;
-                    out.push({ kind: 'op', id: v.id, path: base + '#' + v.id, label: v.id + '（视图）' });
-                }
-            }
-            return out.sort((a, b) => a.id.localeCompare(b.id));
-        };
+        // src 文件下面挂的虚拟叶子（算子 / 控件 / 缓冲 / 视图 / …）交给 Resources.childrenOf：
+        // 它按 provider 声明的 srcDir 反查归属、把 '#'-key 与显示后缀一起拼好，
+        // 页面只管把返回的叶子建 DOM。加一种资源不用再在这里抄一段遍历。
         const build = (nodes, prefix) => {
             const out = [];
             for (const nd of nodes) {
                 if (nd.kind === 'dir') out.push({ ...nd, children: build(nd.children || [], nd.path) });
-                else if (nd.kind === 'src') out.push({ kind: 'src', name: nd.name, path: nd.path, ops: srcChildren(nd.name, nd.path) });
+                else if (nd.kind === 'src') out.push({ kind: 'src', name: nd.name, path: nd.path, ops: Resources.childrenOf(nd.path) });
             }
             const files = (byDir.get(prefix) || []).sort((a, b) => a.path.localeCompare(b.path));
             return out.concat(files);
@@ -1463,8 +1438,9 @@ get: () => spec.dst[spec.key],
     SLOT.right.groups.push(newGroup([]));   // 右栏起手是空的（没有存档就没人可编辑；有存档时 restorePanels 填）
     // 空 file = 回默认落地目录（Templates 列表）；以 / 结尾 = 目录列表；.cmpv = 对比视图（同样用卡片列表）；否则 = 单文件链路视图
     function viewerOf(file) {
-        if (isFnKey(file)) return 'fnview';      // 算子元数据视图（虚拟叶子，挂在实体 .js 文件下）
-        if (isSrcFileKey(file)) return 'srcview';// 源码文件本体：默认文本视图（只读源码）
+        // 虚拟叶子 / 源码文件本体：viewFor 认得 fnview、srcview（认不出就是空串，落到下面的 file: 策略）
+        const v = Resources.viewFor(file);
+        if (v) return v;
         if (file && file.endsWith('/')) {
             // 目录的视图由 $treeNode.json 的 viewtype 决定（content/Buffers/ = bufview）；没声明 → 列表
             return dirViewOf(file) || 'dsplistview';
@@ -1478,10 +1454,12 @@ get: () => spec.dst[spec.key],
     function itemOf(file) { return FILES.find((t) => t.file === file) || null; }
     // 标签标题：目录取末段，文件优先用磁盘条目里的标题，取不到退回文件名（stem）
     function docTitle(key) {
+        // 虚拟叶子：'（算子）' / '（控件）' 这类后缀由 provider 的 label 拼出来，不用在这里认是哪一类；
+        // 注册表里已经没有了（模块被删/改名）就退回裸 id —— 标签别变成一串路径。
         if (isFnKey(key)) {
-            const id = fnIdOf(key);
-            const op = OPS[id];
-            return op ? `${op.label || id}（算子）` : (fnIdOf(key));
+            const r = Resources.resolve(key);
+            if (r) return `${r.label}（${Resources.provider(r.scheme).label}）`;
+            return fnIdOf(key);
         }
         if (key.endsWith('/')) {
             const m = DIR_META.get(key);              // 目录标题与树上一致：描述符给了 text 就听它的
@@ -1981,26 +1959,23 @@ get: () => spec.dst[spec.key],
     }
     // ---------- 算子元数据视图（fnview）----------
     // 回答"这一级是什么、吃什么吐什么、占什么"：参数 schema、私有工作区（state 声明）、
-    // 多输出端口、兼容性（needsFs）。数据全部来自 OPS 注册表 —— 算子自己声明，这里只负责摆出来。
+    // 多输出端口、兼容性（needsFs）。数据全部来自各注册表 —— 模块自己声明，这里只负责摆出来。
+    // 认哪张注册表不用在这里挨个试：Resources.resolve 直接给出 scheme 与那一行的本体。
     function renderFnView(p) {
         const id = fnIdOf(p.key);
-        const op = OPS[id];
-        const buf = !op && window.Buffers ? Buffers.get(id) : null;
-        const view = !op && !buf && window.Views ? Views.get(id) : null;
-        const ctl = !op && !buf && !view && window.UIControls ? UIControls.WIDGETS[id] : null;
+        const r = Resources.resolve(p.key);
+        const op = r && r.scheme === 'fn' ? r.raw : null;
         const host = p.el;
         host.textContent = '';
         const head = document.createElement('div');
         head.className = 'st';
-        head.textContent = op ? `${op.label || id} · ${id}`
-            : (buf ? `${buf.label} · ${id}`
-                : (view ? `${id} · 面板视图`
-                    : (ctl ? `${id} · 参数控件`
-                        : `${id}（未注册：模块没载入或已改名）`)));
+        head.textContent = r ? `${r.label} · ${id} · ${Resources.provider(r.scheme).label}`
+            : `${id}（未注册：模块没载入或已改名）`;
         host.appendChild(head);
-        if (buf) return renderBufView(host, buf);       // 数据面缓冲：Buffers 注册表的元数据
-        if (view) return renderViewCard(host, view);    // 面板视图：Views 注册表的元数据
-        if (ctl) return renderCtlView(host, id, ctl);   // 参数控件：UIControls 注册表的元数据
+        // 缓冲 / 面板视图 / 参数控件各有自己的铭牌版式，算子那张是参数表 —— 按 scheme 分派，不认 id。
+        if (r && r.scheme === 'buf') return renderBufView(host, r.raw);
+        if (r && r.scheme === 'view') return renderViewCard(host, r.raw);
+        if (r && r.scheme === 'ctl') return renderCtlView(host, id, r.raw);
         if (!op) return;
         const tags = document.createElement('div');
         tags.className = 'vtools';
@@ -2282,12 +2257,9 @@ get: () => spec.dst[spec.key],
     function pruneCenter() {
         if (!FILES.length) return;
         // 目录标签也要看它还有没有 $treeNode.json：描述符被删掉 = 它退回纯文件夹，标签一并摘掉
-        const keep = (k) => (k.endsWith('/') ? dirOpenable(k)
-            : (isFnKey(k) ? (!!OPS[fnIdOf(k)]
-                || !!(window.UIControls && UIControls.WIDGETS[fnIdOf(k)])
-                || !!(window.Buffers && Buffers.get(fnIdOf(k)))
-                || !!(window.Views && Views.get(fnIdOf(k))))
-                : (isSrcFileKey(k) || !!itemOf(k))));   // 源码文件标签保留（文件删了视图里也只是读不到，不炸）
+        // 其余一律问 Resources.has：它按 key 的形态分派 —— 虚拟叶子查注册表、内容文件查磁盘清单、
+        // 源码文件（无片段、没删）恒真（文件删了视图里也只是读不到，不炸）。三种判据合成一句。
+        const keep = (k) => (k.endsWith('/') ? dirOpenable(k) : Resources.has(k));
         let changed = false;
         for (const g of center.groups) {
             const left = g.tabs.filter(keep);
@@ -2771,9 +2743,9 @@ get: () => spec.dst[spec.key],
         row.append(to, tn);
         row.tabIndex = 0;
         row.title = isSrc
-            ? file + '\n源码文件：单击 = 只读源码；双击（或点三角）= 展开它注册的算子/控件/缓冲/视图'
+            ? file + '\n源码文件：单击 = 只读源码；双击（或点三角）= 展开它注册的模块'
             : (cls === 'op'
-                ? (() => { const o = OPS[fnIdOf(file)]; return (o ? `${o.label}（${fnIdOf(file)}）\n${o.description || ''}\n` : '') + '单击：打开算子元数据视图'; })()
+                ? (() => { const r = Resources.resolve(file); return (r ? `${r.label}（${r.id}）\n${(r.raw.description) || ''}\n` : '') + '单击：打开元数据视图'; })()
                 : (isDir
                     ? (canOpen
                         ? file + (canExpand ? '\n单击：打开这个目录的列表视图；双击（每两下切一次，或点三角）：展开 / 收起\nShift 单击 = 范围选择，Ctrl 单击 = 加选' : '\n打开这个目录的列表视图（空目录）')
