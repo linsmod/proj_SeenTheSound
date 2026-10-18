@@ -44,41 +44,31 @@
       "content/Buffers/spec.raw.js",
       "content/Buffers/wave.pcm.js",
       "content/Snapshots/",
-      "content/ViewState/",
-      "content/Views/",
       "content/Views/bufview.js",
-      "content/Views/dspeditview.js"
+      "content/Views/dspeditview.js",
+      "content/My dsps/"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/My Modules/InputSwitch.json",
-              "content/My Modules/untitled-11.json",
-              "content/My Modules/untitled-2.json",
-              "content/My Modules/untitled-10.json",
               "content/Compares/untitled.cmpv",
               "content/Buffers/",
               "content/Buffers/gate.grid.js#gate.grid",
               "content/Buffers/gate.grid.js",
-              "content/My Modules/untitled-4.json",
-              "content/My Modules/untitled-5.json",
-              "content/My Modules/untitled-3.json",
-              "content/My Modules/untitled-6.json",
-              "content/My Modules/untitled.json",
-              "content/My Modules/untitled-9.json",
               "content/Compares/",
               "content/Views/bufview.js",
-              "content/Modules/",
               "content/ViewState/dsp-lab.json",
               "content/UIControls/DropdownList.js",
               "content/UIControls/RadioList.js",
               "content/Views/textview.js#srcview",
               "content/Views/dspeditview.js",
-              "content/Views/bufview.js#bufview"
+              "content/Views/bufview.js#bufview",
+              "content/My Moduels/",
+              "content/My Moduels/InputSwitch.json"
             ],
-            "active": "content/Buffers/",
+            "active": "content/My Moduels/",
             "size": 1
           }
         ],
@@ -96,13 +86,13 @@
       }
     },
     "render": {
+      "content/Modules/inv+log+rescale.json": "line",
+      "content/Modules/inv+pow+rescale.json": "line",
       "content/My Modules/InputSwitch.json": "table",
       "content/My Modules/untitled-10.json": "bandwidth",
       "content/My Modules/untitled-2.json": "wave",
       "content/My Modules/untitled.json": "line",
-      "content/Modules/inv+log+rescale.json": "line",
-      "content/Modules/inv+pow+rescale.json": "line",
-      "content/ViewState/$dsp-lab.json": "bars"
+      "content/$app.json": "bars"
     },
     "input": "sfm.matrix"
   }

@@ -644,7 +644,7 @@
         return { v: DOC_V, charts: [], view: sanitizeView(view) };
     }
     function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-    // ---------- 存档：走后端 /api/doc，落点是 content/ViewState/$dsp-lab.json ----------
+    // ---------- 存档：走后端 /api/doc，落点是 content/$app.json ----------
     // 这张存档只装**视图状态**；DSP 内容走 content/My Modules/*.json（每条一个文件）。
     // 这里是异步的，所以页面先用出厂配置把 UI 立起来，拿到存档再整块重建。
     let DOC = defaultDoc();

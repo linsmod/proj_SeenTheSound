@@ -870,7 +870,7 @@ def _dsp_write(name, body):
 
 
 def _dsp_migrate_once():
-    """升级路径：把老存档 content/ViewState/$dsp-lab.json 里的用户图搬成 content/My Modules/*.json。
+    """升级路径：把老存档 content/$app.json 里的用户图搬成 content/My Modules/*.json。
 
     只在「我的模块」目录里一个 .json 都没有时跑一次 —— 那说明用户是从"存档里有链"的老版本升上来的，
     链还只存在于存档里，得先搬到文件上。搬完（或目录本来就有文件）就什么都不做：

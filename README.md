@@ -62,7 +62,7 @@ python server.py
 | `GET /api/tree` | 扫 `content/` 返回目录树 + 全部 `.json` 条目 —— DSP 页左栏文件树与其索引的唯一来源 |
 | `GET /api/item?path=content/…json` | 按完整相对路径取单个 DSP 文件条目 |
 | `GET/POST/DELETE /api/shots/<name>.png` | 画布快照：GET 取图 / POST 存图（体内 `data:image/png;base64,…`）/ DELETE 删除，落在 `content/Snapshots/` |
-| `GET /api/doc` · `POST /api/doc` | 读取 / 整份写回 `content/ViewState/$dsp-lab.json`（图表 + 视图状态） |
+| `GET /api/doc` · `POST /api/doc` | 读取 / 整份写回 `content/$app.json`（图表 + 视图状态） |
 | `GET /api/templates` · `GET /api/templates/<name>` | 列出 / 读取 `content/Modules/` 下的只读预设 |
 | `GET /api/dsps` · `POST /api/dsps[/<name>]` · `DELETE /api/dsps/<name>` | 列出 / 新建 / 写回 / 删除 `content/My Modules/` 下的「我的模块」 |
 | `POST /api/cmpv` · `DELETE /api/cmpv/<name>` | 新建 / 删除对比视图 `content/Compares/<name>.cmpv`（内容为所选 DSP 的路径列表） |

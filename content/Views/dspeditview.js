@@ -99,7 +99,7 @@
                 tools.appendChild(b);
                 return b;
             };
-            mkBtn('💾 保存', '把所有格子待写回的草稿一次性写回中间卡片，并存到服务端 content/ViewState/$dsp-lab.json', () => E().save(), 'primary');
+            mkBtn('💾 保存', '把所有格子待写回的草稿一次性写回中间卡片，并存到服务端 content/$app.json', () => E().save(), 'primary');
             const addBtn = mkBtn('+ 加一级', '在链尾追加一级（上限 8 级，12 音级 × 250 点远超够用）', () => addStage(p, inst), 'edit-only');
             mkBtn('清空', '清空级联 = 不做任何变换（保存后该格将与 0 号输入同图）', () => {
                 const d = E().draft(p.key); if (!d) return;
