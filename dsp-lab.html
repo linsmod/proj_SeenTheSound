@@ -118,16 +118,16 @@
     .lcharts:empty::after { content: '（暂无级联，点上方"+ 加一级"开始）'; font-size: 12px; color: #5a6c94; }
     .lcard { background: #0a1022; border-radius: 6px; padding: 4px 6px 6px; border: 1px solid rgba(255,255,255,0.22); }
     .lcard-hd { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8fa2c8; }
-    .lcard-hd .caret { flex: none; width: 16px; height: 18px; padding: 0; background: none; border: 0; color: #8fa2c8; font-size: 11px; line-height: 1; cursor: pointer; transition: transform 0.12s; }
+    .lcard-hd .caret { flex: none; width: 16px; height: 18px; padding: 0; background: none; border: 0; color: #8fa2c8; font-size: 11px; line-height: 1; transition: transform 0.12s; }
     .lcard.collapsed .lcard-hd .caret { transform: rotate(-90deg); }
     .lcard-hd .en { flex: none; margin: 0; width: 13px; height: 13px; accent-color: #4ae0ff; cursor: pointer; }
-    .lcard-hd .sel { flex: 0 1 auto; min-width: 0; max-width: 128px; background: #070c1a; color: #bcc8e8; border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; font-size: 11px; padding: 1px 2px; cursor: pointer; }
+    .lcard-hd .sel { flex: 0 1 auto; min-width: 0; max-width: 128px; background: #070c1a; color: #bcc8e8; border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; font-size: 11px; padding: 1px 2px; }
     .lcard-hd .ord { flex: none; font-weight: 700; color: #e8eefc; }
     .lcard-hd .op { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; color: #5a6c94; }
     .lcard.skip .lcard-hd .op { text-decoration: line-through; }
     .lcard.skip { opacity: 0.5; }                          /* 该级已停用：出图与上一级相同 */
     .lcard-hd .sops { flex: none; display: flex; gap: 3px; }
-    .lcard-hd .sops button { width: 22px; height: 20px; padding: 0; background: #141d34; color: #8fa2c8; border: 1px solid rgba(255,255,255,0.10); border-radius: 4px; font-size: 11px; line-height: 1; cursor: pointer; }
+    .lcard-hd .sops button { width: 22px; height: 20px; padding: 0; background: #141d34; color: #8fa2c8; border: 1px solid rgba(255,255,255,0.10); border-radius: 4px; font-size: 11px; line-height: 1; }
     .lcard-hd .sops button:hover:not(:disabled) { background: #263a60; color: #fff; }
     .lcard-hd .sops button:disabled { opacity: 0.3; cursor: default; }
     .lcard-hd .sops button.del:hover { background: #6b2440; }
@@ -245,6 +245,23 @@
     .cmenu button.danger:hover { background: #6b2440; }
 .cmenu button.off { color: #4d5a80; cursor: default; }
 .cmenu button.off:hover { background: none; color: #4d5a80; }
+    /* 分组弹出菜单（GroupedMenu 的浮层 / OpPicker 的特例）：与 .cmenu 同族，多一层分组标题。
+       同样挂 body 上 —— 卡片与右栏都是滚动容器，浮层当子元素会被 overflow 裁掉。
+       **不滚动**：一列放不下就按分组切多列（.gmenu-cols），分组不拆散。 */
+    .gmenu { position: fixed; z-index: 35; min-width: 152px; padding: 4px; background: #0e1630; border: 1px solid rgba(255,255,255,0.22); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.55); }
+    .gmenu[hidden] { display: none; }
+    .gmenu-cols { display: flex; align-items: flex-start; }
+    .gmenu-col { flex: none; min-width: 152px; max-width: 240px; }
+    .gmenu-col + .gmenu-col { border-left: 1px solid rgba(255,255,255,0.10); padding-left: 4px; }
+    .gmenu-blk { flex: none; }
+    .gmenu-grp { padding: 5px 10px 3px; font-size: 11px; color: #5a6c94; }
+    .gmenu-item { display: block; width: 100%; padding: 5px 10px; background: none; border: 0; border-radius: 4px; color: #bcc8e8; font-size: 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gmenu-item:hover { background: #263a60; color: #fff; }
+    .gmenu-item.cur { background: rgba(74,224,255,0.10); color: #cbeeff; }     /* 当前值那一行 */
+    .gmenu-item:disabled { color: #4d5a80; cursor: default; }
+    .gmenu-item:disabled:hover { background: none; color: #4d5a80; }
+    .gmenu-empty { padding: 6px 10px; font-size: 12px; color: #5a6c94; }
+    .gmenu-trigger { font-family: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* 按钮不继承字体也不继承左对齐，套 .sel 壳时要跟上 */
     /* 小回执浮层（复制路径等小动作）：只显示一会儿，不吃点击 */
 .tip { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 40; padding: 5px 12px; background: #0e1630; border: 1px solid rgba(255,255,255,0.22); border-radius: 6px; color: #e8eefc; font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,0.55); pointer-events: none; }
     /* 中心面板：标签条 + 面包屑 + 各标签一块 pane（.dsplist 目录列表 / .dspview 单文件链路），装什么由 open() 决定 */
@@ -346,6 +363,9 @@
 <script src="/content/UIControls/RadioList.js"></script>
 <script src="/content/UIControls/InputSourcePicker.js"></script>
 <script src="/content/UIControls/LevelBar.js"></script>
+<!-- 分组弹出菜单：普通层 GroupedMenu + 算子特例 OpPicker（选项走 window.dspOps hook） -->
+<script src="/content/UIControls/GroupedMenu.js"></script>
+<script src="/content/UIControls/OpPicker.js"></script>
 <!-- 数据面缓冲：注册表 → 各缓冲模块（一个文件一个缓冲；页面的列节拍/随流分发见 connectSSE/updateBuffers） -->
 <script src="/content/Buffers/Buffers.js"></script>
 <script src="/content/Buffers/sfm.matrix.js"></script>
@@ -3876,6 +3896,18 @@ get: () => spec.dst[spec.key],
         t: b.label + (b.inputShape === 'vec12' ? '' : '（变长）'),
         disabled: !!(b.avail && !b.avail()),
     }));
+    // OpPicker 的选项 hook：把 OPS 注册表摊成"按 category 分组"的选项（◇ = plain/sink，⧉ = vector）。
+    // 与 dspInputSources 同一个套路 —— 控件不认识算子，只认这个 hook；编辑器卡头"换算子"与
+    // 「+」插入一级弹的是同一份清单（同一个 GroupedMenu 浮层），两边永远一致。
+    window.dspOps = () => Object.keys(OPS).map((id) => {
+        const op = OPS[id];
+        return {
+            v: id,
+            t: (op.plain ? '◇ ' : (op.kind === 'vector' ? '⧉ ' : '')) + op.label,
+            group: op.category || '其他',
+            title: op.description || '',
+        };
+    });
     async function initInputSel() {
         const sel = document.getElementById('inputSel');
         let meta = null;

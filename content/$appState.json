@@ -80,7 +80,7 @@
               "content/My Modules/untitled-6.json",
               "content/Captures/"
             ],
-            "active": "content/My Modules/untitled-10.json",
+            "active": "content/My Modules/InputSwitch.json",
             "size": 1
           }
         ],
@@ -89,8 +89,10 @@
       "right": {
         "groups": [
           {
-            "tabs": [],
-            "active": "",
+            "tabs": [
+              "content/My Modules/InputSwitch.json"
+            ],
+            "active": "content/My Modules/InputSwitch.json",
             "size": 1
           }
         ],

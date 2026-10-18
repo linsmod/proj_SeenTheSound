@@ -13,7 +13,8 @@
  *   草稿的**长什么样**（空态、标题说明、逐级卡、画布、工具条）是本视图的事。
  *
  * 逐级出图：一张卡 = 一级 = 一张图，第 k 张跑前 k 级。卡头（收起也在）管编排：启用 / 换算子 /
- * 参数 hint / 上移下移删除；卡身管作用：参数控件 + 该级画布。收起时头部足以判断这一级是什么。
+ * 参数 hint / 上移下移插入删除；卡身管作用：参数控件 + 该级画布。收起时头部足以判断这一级是什么。
+ * 换算子（OpPicker 触发器）与插入一级（同一个浮层、open(anchor) 就地弹）看到的是同一份算子清单。
  *
  * 输出图 = 上半身那块大画布：数值上等于末级卡，但不随收起/展开、不随滚动移出视野，
  * 单独留着当"当前这一格的最终结果"。
@@ -26,40 +27,16 @@
     const CARD_C_H = 132;     // 逐级卡里那张画布的高
     const LIVE = [];          // 已挂载的实例（与 bufview 同一套：每帧挨个问要不要画）
 
-    // 算子下拉：按 category 分组的 optgroup（◇ = plain/sink，⧉ = vector）
-    function opSelect(ops, cur, tip) {
-        const sel = document.createElement('select');
-        sel.className = 'sel';
-        sel.title = tip;
-        const cats = new Map();
-        for (const key of Object.keys(ops)) {
-            const op = ops[key];
-            const c = op.category || '其他';
-            if (!cats.has(c)) cats.set(c, []);
-            cats.get(c).push([key, op]);
-        }
-        for (const [cat, arr] of cats) {
-            const g = document.createElement('optgroup');
-            g.label = cat;
-            for (const [key, op] of arr) {
-                const o = document.createElement('option');
-                o.value = key;
-                o.textContent = (op.plain ? '◇ ' : (op.kind === 'vector' ? '⧉ ' : '')) + op.label;
-                o.title = op.description || '';
-                g.appendChild(o);
-            }
-            sel.appendChild(g);
-        }
-        if (cur != null && ops[cur]) sel.value = cur;
-        else if (cur != null) {
-            // 存档里写了个注册表里没有的 id（模块被删/改名）：照样列出来，别让下拉显示成别的算子
-            const o = document.createElement('option');
-            o.value = cur;
-            o.textContent = `${cur}（未注册）`;
-            sel.insertBefore(o, sel.firstChild);
-            sel.value = cur;
-        }
-        return sel;
+    // 算子选择触发器：OpPicker（GroupedMenu 的算子特例）—— 弹出部分是分组菜单而不是
+    // 原生 <select> 的系统层。分组名 / ◇⧉ 前缀 / 行内提示都由页面的 window.dspOps hook 给，
+    // 视图不认注册表形状；「+」插入一级弹的是同一份清单（见 openInsertMenu）。
+    function opPick(cur, onChange, tip) {
+        const U = window.UIControls;
+        const w = U.WIDGETS.OpPicker(
+            { triggerClass: 'sel', title: tip || '', placeholder: '选算子' },
+            { get: () => cur, commit: (v) => onChange(v), ctx: () => ({}) }
+        );
+        return w.el;
     }
 
     Views.registerView({
@@ -100,7 +77,7 @@
                 return b;
             };
             mkBtn('💾 保存', '把所有格子待写回的草稿一次性写回中间卡片，并存到服务端 content/$app.json', () => E().save(), 'primary');
-            const addBtn = mkBtn('+ 加一级', '在链尾追加一级（上限 8 级，12 音级 × 250 点远超够用）', () => addStage(p, inst), 'edit-only');
+            const addBtn = mkBtn('+ 加一级', '在链尾追加一级（上限 8 级，12 音级 × 250 点远超够用）；想插在中间就点某一级卡头的「+」', (ev) => openInsertMenu(ev, -1), 'edit-only');
             mkBtn('清空', '清空级联 = 不做任何变换（保存后该格将与 0 号输入同图）', () => {
                 const d = E().draft(p.key); if (!d) return;
                 d.stages.length = 0; inst.sync(true);
@@ -152,9 +129,9 @@
                     en.addEventListener('change', () => { st.on = en.checked; sync(false); });
                     hd.appendChild(en);
 
-                    const sel = opSelect(ops, st.id, ops[st.id] ? (ops[st.id].plain ? '自管输入输出（plain/sink，老路径不可比）'
-                        : (ops[st.id].kind === 'vector' ? '整条 12 音级一起算（跨音级上下文）' : '逐音级独立映射')) : '');
-                    sel.addEventListener('change', () => { st.id = sel.value; st.p = {}; sync(true); });
+                    const sel = opPick(st.id, (v) => { st.id = v; st.p = {}; sync(true); },
+                        ops[st.id] ? (ops[st.id].plain ? '自管输入输出（plain/sink，老路径不可比）'
+                            : (ops[st.id].kind === 'vector' ? '整条 12 音级一起算（跨音级上下文）' : '逐音级独立映射')) : '');
                     hd.appendChild(sel);
 
                     // 参数 hint：收起后唯一能看到参数的地方
@@ -182,6 +159,9 @@
                         [S[k], S[k - 1]] = [S[k - 1], S[k]];
                         sync(true);
                     }).disabled = k === last;
+                    // 插入：与"上移下移"互补 —— 那两个只换位置，这个才改级数。
+                    // 不弹模态：就地弹出算子菜单（与卡头"换算子"同一个 GroupedMenu 浮层、同一份清单），贴点击位置弹
+                    mkOp('+', '在这一级之前插入一级（弹出算子菜单，点一下就插到这里）', (ev) => openInsertMenu(ev, k - 1));
                     mkOp('✕', '删除这一级', () => { S.splice(k - 1, 1); sync(true); }, 'del');
                     hd.appendChild(opsBox);
 
@@ -264,32 +244,38 @@
                 else label();
             }
 
-            // 追加一级：算子下拉按 category 分组（注册表里有什么就能选什么，旧逻辑只复制上一级算子）
-            async function addStage(pp, in_) {
-                // draftOf() 的结果只保证"取得到"，stages 一律按数组兜底 —— 草稿是内存镜像，
-                // 存档/磁盘那条链缺字段时不该让编辑器整块炸掉（真要加级时才崩，最难查）。
-                const first = E().draft(pp.key);
-                if (!first) return;
-                const n0 = (first.stages || []).length;
-                if (n0 >= E().maxStages()) return;                      // 12 音级 × 250 点，8 级已远超需要
-                const ops = H().ops();
-                const sel = opSelect(ops, n0 ? first.stages[n0 - 1].id : 'pow', '');
-                sel.style.cssText = 'width:100%;padding:4px;background:#0e1630;color:#cbeeff;border:1px solid rgba(255,255,255,0.2);border-radius:5px;font-size:12px;';
-                const ok = await E().ask({
-                    title: `追加第 ${n0 + 1} 级`,
-                    bodyNode: sel,
-                    buttons: [{ text: '追加', cls: 'primary', value: true }, { text: '取消', value: false }],
-                });
-                if (!ok || !ops[sel.value]) return;
-                // **await 之后重新取草稿**：模态开着这段时间里宿主的草稿表可能被重建
-                // （saveDoc 写回后 drafts.clear()、磁盘刷新 mergeDspsIntoDoc()），
-                // 手里那份对象已经不是当前这条了 —— push 进去等于写进没人认领的孤儿。
-                const d2 = E().draft(pp.key);
-                if (!d2) return;
-                const S = d2.stages || (d2.stages = []);
+            /* 插入 / 追加一级：就地弹算子菜单（OpPicker 的浮层），不再走模态。
+             * ev  = 点击事件：at 取光标位置，菜单贴点击处弹（与右键菜单同一个口径）
+             * at  = 插入位（0 起）；-1 = 链尾（工具栏「+ 加一级」）。
+             * get() 给 null：插入时没有"当前值"，菜单里不该有选中项 —— 高亮一行会让人
+             * 以为那就是默认值（其实是上一级的算子），点了反而要改。 */
+            function openInsertMenu(ev, at) {
+                const U = window.UIControls;
+                if (!U || !U.WIDGETS.OpPicker) return;
+                const d = E().draft(p.key);
+                if (!d) return;
+                const S = d.stages || (d.stages = []);
+                if (S.length >= E().maxStages()) return;                  // 12 音级 × 250 点，8 级已远超需要
+                const pos = (typeof at === 'number' && at >= 0) ? Math.max(0, Math.min(at, S.length)) : S.length;
+                // 不挂 el（触发器），只拿 open(anchor, at) 当菜单用 —— 浮层与卡头"换算子"完全同一个
+                U.WIDGETS.OpPicker({}, {
+                    get: () => null,
+                    commit: (v) => insertStage(v, pos),
+                    ctx: () => ({}),
+                }).open(ev.currentTarget, { x: ev.clientX, y: ev.clientY });
+            }
+
+            function insertStage(id, at) {
+                const d = E().draft(p.key);
+                if (!d) return;
+                const S = d.stages || (d.stages = []);
+                if (S.length >= E().maxStages()) return;
+                // 插入位再钳一次：菜单开着的时候链可能被改过（卡头换算子 / 删除都重建卡片）
+                const pos = Math.max(0, Math.min(at, S.length));
                 // 新增的一级默认收起：它在链中间/末尾但不是"末级默认展开"那条，除非整条链只有它
-                S.push({ id: sel.value, on: true, p: {}, collapsed: S.length !== 0 });
-                in_.sync(true);
+                // （对象字面量先求值后 splice，所以这里 S.length 还是插入前的级数）
+                S.splice(pos, 0, { id, on: true, p: {}, collapsed: S.length !== 0 });
+                sync(true);
             }
 
             // 状态位文案由页面算（存档口径在那边），这里只负责显示
