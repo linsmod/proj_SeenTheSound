@@ -135,9 +135,13 @@
                 host.appendChild(head);
             }
             if (!src.items.length) {
+                const dir = h.dirOf(p.key);
                 empty(host, src.targets ? '这份对比里还没有目标'
-                    : (h.dirOf(p.key) + ' 下还没有文件'
-                        + (h.dirOf(p.key) === h.DIR_DSP ? '（右键这一行「新建 DSP」，或在 content/Modules/ 的某一行上右键「从模板新建」）' : '')));
+                    : (dir === h.DIR_DSP
+                        ? dir + ' 下还没有文件（右键这一行「新建 DSP」，或在 content/Modules/ 的某一行上右键「从模板新建」）'
+                        // 目录一律可开 → 源码目录（Functions / Views / Renderers…）也会走到这儿。
+                        // 它们的内容是 .js，不是列表条目：说明清楚"去哪儿看"，别让人以为目录是空的。
+                        : dir + ' 没有可列出的内容条目（.json / .cmpv）；源码与配置文件请从左栏展开这个目录查看'));
                 return;
             }
             // 对比列表全都缺失时只给一句提示，不铺一屏占位卡

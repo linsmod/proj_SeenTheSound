@@ -5,16 +5,21 @@
  *
  * 两种 key：
  *   content/CapSessions/           → 清单：一格一个会话 + 「新建会话」
- *   content/CapSessions/<id>       → 单个会话的编辑卡（设备 / 增益 / 并行派生 / 生成的 buffer id）
+ *   content/CapSessions/<id>       → 单个会话的编辑卡（设备 / 增益 / 并行派生 / 派生的 buffer id + 图）
  *
  * 与 content/Captures/*.cap 的分工：.cap 是"这样采"的**配置模板**（可命名、可版本管理），
  * session 是"正在这么采"的**运行时实例**（自己的派生开关 + 自动生成的缓冲区命名空间）。
  *
  * 数据全在 view.captures（$appState.json 的视图状态），本视图只经 dspHost 读写：
  *   h.caps.*  会话 CRUD / running / 派生表 / buffer id
- *   h.devices() / h.deviceState() / h.switchDevice()
- * 服务端目前只有一路采集，所以只有与当前采集源一致的那个会话真有数据，其余是 standby ——
- * 界面上如实标出来，不做"看起来能配、其实不生效"的假象。
+ *   h.devices() / h.switchDevice()
+ *
+ * 版式**不走新样式**：清单与会话卡都用既有那套——
+ *   · 卡片 = .tcard，pane = .dsplist（与「我的模块」列表同一套：同尺寸、同盒型、同悬停）
+ *   · 说明行 = .cmpv-head；路径行 = .tfile；标题 = .ttitle；副行 = .tdesc；等宽副行 = .pipe
+ *   · 参数行 = .ctl（顶栏参数条同一个类：label 与控件同排）
+ *   · 按钮 = .lbtn；小字 = .cap-note；buffer id = .cap-id（等宽青色）
+ * 所以样式改动只动 CSS，视图不自己发明观感。
  * ============================================================ */
 
 (function () {
@@ -47,11 +52,37 @@
         return el('span', 'badge ' + (on ? 'on' : 'off'), on ? 'running' : 'standby');
     }
 
-    // 一张会话卡的行：左侧标签、右侧控件
-    function row(labelText) {
-        const r = el('div', 'cap-row');
-        r.appendChild(el('label', '', labelText));
-        return r;
+    /* ---- 会话清单：一格一条，与「我的模块」列表同一种卡片 ---- */
+    function mountList(p) {
+        const h = H();
+        const host = p.el;
+        host.textContent = '';
+
+        host.appendChild(el('div', 'cmpv-head',
+            '采集会话：dev → capSession → 并行派生。每块缓冲的 id 是 <会话>/<基缓冲>（如 capSession0/spec.fft），'
+            + '勾选哪项就派生哪块；图形在会话卡里直接画。'));
+
+        const list = h.caps.list();
+        if (!list.length) {
+            // 正常情况下到不了这儿：capsOf() 至少会造出默认会话 capSession0。
+            host.appendChild(el('div', 'tpl-empty', '会话表读不到（宿主门面缺席？）。默认会话 capSession0 应当总是存在。'));
+            return;
+        }
+        for (const c of list) {
+            const card = el('div', 'tcard');
+            card.appendChild(el('div', 'tfile', h.caps.keyOf(c.id)));
+            const title = el('div', 'ttitle', c.label);
+            title.appendChild(badge(h.caps.running(c)));
+            card.appendChild(title);
+            const on = h.caps.derives.filter((d) => c.derives[d.key] !== false).map((d) => d.label);
+            card.appendChild(el('div', 'tdesc', `设备 ${deviceText(c)} · 增益 ${c.gain} · 派生 ${on.length ? on.join(' / ') : '（全关）'}`));
+            // 派生的 buffer id 用等宽副行（.pipe 是既有约定），一行读完
+            const ids = h.caps.derives.filter((d) => c.derives[d.key] !== false).map((d) => h.caps.bufferId(c.id, d.buffer));
+            if (ids.length) card.appendChild(el('div', 'pipe', ids.join(' · ')));
+            card.title = '点击打开这个会话';
+            card.addEventListener('click', () => h.open({ file: h.caps.keyOf(c.id) }));
+            host.appendChild(card);
+        }
     }
 
     /* ---- 单个会话的编辑卡 ---- */
@@ -64,24 +95,28 @@
         if (stale >= 0) LIVE.splice(stale, 1);
         const inst = { p, parts: [] };
         host.textContent = '';
+
         if (!c) {
             host.appendChild(el('div', 'tpl-empty', `会话 ${id} 已经不存在了（可能被删掉了）`));
             return;
         }
 
-        const cardEl = el('div', 'tcard');
-        cardEl.appendChild(el('div', 'tfile', h.caps.keyOf(c.id)));
+        const card = el('div', 'tcard wide');
+        card.appendChild(el('div', 'tfile', h.caps.keyOf(c.id)));
+        const title = el('div', 'ttitle', c.label);
+        title.appendChild(badge(h.caps.running(c)));
+        card.appendChild(title);
 
-        // 标题 + 状态
-        const head = el('div', 'cap-head');
-        const title = document.createElement('input');
-        title.type = 'text'; title.className = 'ttl'; title.maxLength = 40; title.value = c.label;
-        title.addEventListener('input', () => { h.caps.update(c.id, { label: title.value.slice(0, 40) }); });
-        head.append(title, badge(h.caps.running(c)));
-        cardEl.appendChild(head);
+        // 名称：就地改名（与编辑器改标题同一个手感：input 事件即写）
+        const rName = el('label', 'ctl', '名称 ');
+        const nameIn = document.createElement('input');
+        nameIn.type = 'text'; nameIn.maxLength = 40; nameIn.value = c.label;
+        nameIn.addEventListener('input', () => { h.caps.update(c.id, { label: nameIn.value.slice(0, 40) }); });
+        rName.appendChild(nameIn);
+        card.appendChild(rName);
 
         // 设备
-        const rDev = row('设备');
+        const rDev = el('label', 'ctl', '设备 ');
         const sel = document.createElement('select');
         for (const o of deviceOptions(h)) {
             const op = document.createElement('option');
@@ -95,10 +130,10 @@
             rerender();
         });
         rDev.appendChild(sel);
-        cardEl.appendChild(rDev);
+        card.appendChild(rDev);
 
         // 增益
-        const rGain = row('增益');
+        const rGain = el('label', 'ctl', '增益 ');
         const gain = document.createElement('input');
         gain.type = 'number'; gain.step = '0.1'; gain.min = '0.000001'; gain.max = '10000';
         gain.value = String(c.gain);
@@ -110,49 +145,62 @@
             h.caps.update(c.id, { gain: g });
         });
         rGain.appendChild(gain);
-        cardEl.appendChild(rGain);
+        card.appendChild(rGain);
 
-        // 并行派生：勾选即"启用这条派生"，缓冲区 id 由会话 id 自动生成
-        const rDer = row('并行派生');
+        // 并行派生：勾选即"启用这条派生"，缓冲区 id 由会话 id 自动生成。
+        // 勾上/取消都会 rerender，下面的图立刻跟着增删。
+        card.appendChild(el('div', 'cap-note', '并行派生（勾上的会立刻画在下面；buffer id 由会话 id 生成）'));
         const box = el('div', 'cap-derived');
         for (const d of h.caps.derives) {
-            const line = el('div', 'row');
+            const line = el('label', 'ctl');
             const cb = document.createElement('input');
             cb.type = 'checkbox';
             cb.checked = c.derives[d.key] !== false;
-            const idSpan = el('span', 'cap-id', h.caps.bufferId(c.id, d.buffer));
             cb.addEventListener('change', () => {
                 const next = Object.assign({}, c.derives, { [d.key]: cb.checked });
                 h.caps.update(c.id, { derives: next });
-                rerender();                    // 勾上/取消 = 下面那张图立刻增删，不用等刷新
+                rerender();
             });
-            idSpan.style.opacity = cb.checked ? '1' : '0.35';
-            line.append(cb, el('span', '', d.label), idSpan, el('span', 'cap-note', d.note));
+            line.append(cb, el('span', '', d.label), el('span', 'cap-id', h.caps.bufferId(c.id, d.buffer)),
+                el('span', 'cap-note', d.note));
             box.appendChild(line);
         }
-        rDer.appendChild(box);
-        cardEl.appendChild(rDer);
+        card.appendChild(box);
 
         // 派生缓冲的即时图形：勾上的派生各画一张。
-        // 数据与「数据面 Buffers」**是同一块环** —— 服务端目前只有一路采集，会话还没在服务端分叉，
-        // 这里如实照同一块画，不假装各有一份存储。等真分叉了，只要把 b 换成会话自己那块，
-        // 画法与打包一行都不用改（DSPBufPack 只认缓冲的形状，不认它从哪来）。
-        const rBuf = row('派生缓冲');
+        // 数据与数据面**是同一块环** —— 服务端目前只有一路采集，会话还没在服务端分叉，
+        // 这里如实照同一块画。等真分叉了，只要把 b 换成会话自己那块，画法与打包一行都不用改。
         const bufs = el('div', 'cap-bufs');
+        // 时间窗按各缓冲自己的口径算，**别在视图里写 5s/2s 这种常数**：
+        //   帧域（vec12）：一列 = 一个节拍 → 窗 = CHART_SEC（宿主给的常数）
+        //   样本域（wave.pcm 的自管环）：窗 = 环长 / 抽取率 → 换采样设备也跟着变
+        const secNum = (x) => (Number.isFinite(x) && x > 0 ? x.toFixed(1) + 's' : '—');
+        const winOf = (b) => (b.ring ? secNum(b.ring.length / b.hz) : secNum(h.CHART_SEC));
         for (const d of h.caps.derives) {
             if (c.derives[d.key] === false) continue;
             const b = window.Buffers ? Buffers.get(d.buffer) : null;
             if (!b) continue;
             const wrap = el('div', 'cap-buf');
-            wrap.appendChild(el('div', 'tfile', h.caps.bufferId(c.id, d.buffer) + (b.ring ? ' · 自管环' : '')));
+            wrap.appendChild(el('div', 'tfile', h.caps.bufferId(c.id, d.buffer)
+                + (b.ring ? ' · 自管环' : '') + ' · 窗口 ' + winOf(b)));
             const cv = document.createElement('canvas');
             cv.className = 'mx'; cv.style.height = '72px'; cv._h = 72; cv._w = 0;
             wrap.appendChild(cv);
             bufs.appendChild(wrap);
             inst.parts.push({ b, cv, ctx: cv.getContext('2d'), ring: !!b.ring });
         }
-        if (inst.parts.length) { rBuf.appendChild(bufs); cardEl.appendChild(rBuf); }
-        else cardEl.appendChild(el('div', 'cap-note', '并行派生全关：没有图可画（勾上任意一项就会画出来）'));
+        if (inst.parts.length) {
+            // 为什么两张图滚速不一样：它们的时间窗本来就不同（帧域按列、波形按样本）。
+            // 写在这儿，免得把"尺度不同"看成"掉帧 / 重复写"。
+            const waveB = Buffers.get('wave.pcm');
+            const wSec = waveB && waveB.ring ? waveB.ring.length / waveB.hz : NaN;
+            card.appendChild(el('div', 'cap-note',
+                `时间窗：热图 ${secNum(h.CHART_SEC)}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`
+                + ` · 波形 ${secNum(wSec)}（自管环）—— 两种尺度，滚动速度自然不同`));
+            card.appendChild(bufs);
+        } else {
+            card.appendChild(el('div', 'cap-note', '并行派生全关：没有图可画（勾上任意一项就会画出来）'));
+        }
 
         // 启用 / 说明
         const foot = el('div', 'cap-foot');
@@ -163,50 +211,13 @@
         act.addEventListener('click', () => h.caps.activate(c.id));
         foot.appendChild(act);
         foot.appendChild(el('span', 'cap-note', '服务端目前只有一路采集：只有 running 的会话真的有数据，其余是 standby'));
-        cardEl.appendChild(foot);
+        card.appendChild(foot);
 
-        host.appendChild(cardEl);
+        host.appendChild(card);
 
         // 全部挂好后再量尺寸：在树上、有布局宽度时量才准（隐藏时留 0，tick 里补量）
         for (const pt of inst.parts) pt.cv._w = P().fit(pt.cv);
         LIVE.push(inst);
-    }
-
-    /* ---- 会话清单 ---- */
-    function mountList(p, rerender) {
-        const h = H();
-        const host = p.el;
-        host.textContent = '';
-
-        const head = el('div', 'cmpv-head',
-            '采集会话：dev → capSession → 并行派生。每块缓冲的 id 是 <会话>/<基缓冲>（如 capSession0/spec.fft），'
-            + '勾选哪项就派生哪块；图形在会话卡里直接画。');
-        host.appendChild(head);
-
-        const list = h.caps.list();
-        if (!list.length) {
-            // 正常情况下到不了这儿：capsOf() 至少会造出默认会话 capSession0。
-            host.appendChild(el('div', 'tpl-empty', '会话表读不到（宿主门面缺席？）。默认会话 capSession0 应当总是存在。'));
-            return;
-        }
-        for (const c of list) {
-            const cardEl = el('div', 'tcard');
-            cardEl.appendChild(el('div', 'tfile', h.caps.keyOf(c.id)));
-            const headRow = el('div', 'cap-head');
-            headRow.append(el('div', 'ttitle', c.label), badge(h.caps.running(c)));
-            cardEl.appendChild(headRow);
-            const on = h.caps.derives.filter((d) => c.derives[d.key] !== false).map((d) => d.label);
-            cardEl.appendChild(el('div', 'tdesc', `设备 ${deviceText(c)} · 增益 ${c.gain} · 派生 ${on.length ? on.join(' / ') : '（全关）'}`));
-            // 派生的 buffer id 就列在卡里 —— 缓冲有主，这张清单就是"谁在写哪几块"。
-            // Buffers 目录本身退成纯脚本目录（那几块基缓冲的实现），不再另开总览视图。
-            for (const d of h.caps.derives) {
-                if (c.derives[d.key] === false) continue;
-                cardEl.appendChild(el('div', 'cap-id', h.caps.bufferId(c.id, d.buffer)));
-            }
-            cardEl.title = '点击打开这个会话';
-            cardEl.addEventListener('click', () => h.open({ file: h.caps.keyOf(c.id) }));
-            host.appendChild(cardEl);
-        }
     }
 
     Views.registerView({
@@ -218,14 +229,14 @@
             const id = h.caps.idOf(key);
             const rerender = () => {
                 if (id) mountOne(p, id, rerender);
-                else mountList(p, rerender);
+                else mountList(p);
             };
             rerender();
             return {};
         },
 
         // 派生缓冲的图每帧跟一次数据面：打包走 _bufpack、画交 ChartRenderers，
-        // 所以会话卡里看到的和「数据面」里看到的必然一致（同一块环、同一套画法）。
+        // 所以会话卡里看到的与数据面是同一块环、同一套画法。
         tick() {
             const env = window.dspEnv;
             const pk = P();

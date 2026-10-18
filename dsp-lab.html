@@ -310,29 +310,28 @@
     /* fnview / srcview：各自立户的视图（不再蹭 .dspview 的类），盒型一致、芯片样式共用 */
     .fnview { background: #0e1630; border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; padding: 8px 10px 10px; }
     /* bufview 已撤：Buffers 退成纯脚本目录，缓冲的 id 与图都在 CapSessions 的会话卡里（capview） */
-    /* capview：同一套格子；会话卡里是表单行（设备 / 增益 / 并行派生） */
-    .capview { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; align-content: start; }
-    .capview .cmpv-head { grid-column: 1 / -1; }
-    .capview .tcard { box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; background: #0e1630; border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; padding: 6px 8px 8px; }
-    .capview .tcard:hover { border-color: rgba(74,224,255,0.45); }
-    .capview .ttitle { font-size: 13px; font-weight: 700; color: #bcc8e8; }
-    .capview .tdesc { margin-top: 4px; font-size: 11px; line-height: 1.6; color: #8fa2c8; }
-    .capview .cap-head { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; }
-    .capview .cap-head input.ttl { flex: 1 1 auto; min-width: 0; background: #070c1a; color: #e8eefc; border: 1px solid rgba(255,255,255,0.22); border-radius: 4px; padding: 2px 6px; font-size: 12px; }
-    .capview .cap-row { display: flex; align-items: flex-start; gap: 8px; margin: 3px 0; font-size: 11px; color: #8fa2c8; }
-    .capview .cap-row > label { flex: none; width: 52px; padding-top: 2px; }
-    .capview .cap-row select, .capview .cap-row input[type=number] { background: #070c1a; color: #e8eefc; border: 1px solid rgba(255,255,255,0.22); border-radius: 4px; padding: 2px 5px; font-size: 11px; }
-    .capview .cap-derived { display: flex; flex-direction: column; gap: 2px; }
-    .capview .cap-derived .row { display: flex; align-items: center; gap: 6px; }
-    .capview .cap-id { font-family: Consolas, monospace; font-size: 10px; color: #4ae0ff; }
-    .capview .cap-note { font-size: 10px; color: #5a6c94; }
-    .capview .cap-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+    /* capview：会话卡就用列表那套（.dsplist .tcard + .tfile/.ttitle/.tdesc/.pipe + .ctl 参数行），
+       pane class 也直接给 'dsplist' —— 卡片盒型、悬停、字号一个都不另写。
+       下面只补它独有的几样：编辑卡占整行、派生清单、buffer id、派生图。 */
+    /* 排布用 flex（参考「出厂预设链」那排卡的观感）：卡片按内容宽度流、单条会话卡占满一行。
+       卡片盒型仍是 .dsplist .tcard —— 这里只改排列，不改观感。 */
+    .capview { display: flex; flex-wrap: wrap; gap: 10px; align-content: flex-start; }
+    .capview > .cmpv-head { flex: 1 1 100%; }
+    .capview > .tcard { flex: 1 1 280px; min-width: 0; }
+    .capview > .tcard.wide { flex: 1 1 100%; cursor: default; }
+    .capview > .tcard.wide:hover { border-color: rgba(255,255,255,0.22); }   /* 编辑卡本身不可点，别给鼠标反馈 */
+    .dsplist .ctl { margin: 3px 0; }
+    .dsplist .ctl input[type=text], .dsplist .ctl input[type=number] { background: #0a1022; color: #bcc8e8; border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; font-size: 12px; padding: 1px 4px; }
+    .dsplist .cap-derived { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+    .dsplist .cap-id { font-family: Consolas, monospace; font-size: 10px; color: #4ae0ff; }
+    .dsplist .cap-note { font-size: 10px; color: #5a6c94; }
+    .dsplist .cap-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
     /* 派生缓冲的即时图形：勾上哪项就在这儿多一张，宽度跟着卡片走（tick 里按 rect 重量） */
-    .capview .cap-bufs { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; min-width: 0; }
-    .capview .cap-buf { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-    .capview .cap-buf canvas.mx { width: 100%; display: block; border-radius: 4px; background: #070c1a; }
-    .capview .badge { flex: none; padding: 1px 6px; border-radius: 8px; font-size: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #8fa2c8; }
-    .capview .badge.on { background: rgba(74,224,255,0.16); color: #9fe8ff; border-color: rgba(74,224,255,0.4); }
+    .dsplist .cap-bufs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .dsplist .cap-buf { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .dsplist .cap-buf canvas.mx { width: 100%; display: block; border-radius: 4px; background: #070c1a; }
+    .dsplist .badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 400; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #8fa2c8; }
+    .dsplist .badge.on { background: rgba(74,224,255,0.16); color: #9fe8ff; border-color: rgba(74,224,255,0.4); }
     .fnview .st, .srcview .st { padding: 3px 8px; background: #0a1022; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; font-size: 11px; color: #8fa2c8; font-family: Consolas, monospace; }
     .fnview .vtools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     /* srcview：自己就是滚动容器（横竖滚动条都贴 tab 视口边缘，不再内外两层各管一轴） */
@@ -597,7 +596,10 @@
         const p = path.indexOf(CONTENT_ROOT) === 0 ? path.slice(CONTENT_ROOT.length) : path;
         return p.replace(/\/+$/, '');
     }
-    function isDspFile(file) { return dirOf(file) === DIR_DSP; }
+    // 注意**目录**：'content/My Modules/' 的 dirOf 是它自己（结尾斜杠），只判 dirOf === DIR_DSP
+    // 会把这一级目录也当成"我的模块里的一条" —— 于是点目录走了 editorOpen('')，entryOf 查不到，
+    // 一声不响地返回（Modules 能开、My Modules 点不动，就差在这一行）。目录不是条目。
+    function isDspFile(file) { return !String(file).endsWith('/') && dirOf(file) === DIR_DSP; }
     function isCmpvFile(file) { return typeof file === 'string' && file.endsWith('.cmpv'); }   // 对比视图
     // 编辑器的 pane key 与其它视图**同一种东西**：content/ 下的路径（content/My Modules/<id>.json）。
     // 以前它装的是裸 id，于是同一份 pane.key 在两个槽位里有两种含义 —— 存档、树选中态、重命名、
@@ -1998,7 +2000,6 @@ get: () => spec.dst[spec.key],
             return fnIdOf(key);
         }
         if (key.endsWith('/')) {
-            // 目录标题就用目录名。旧的 $treeNode.json 有个 text 字段能改标题，已随那份机制一起
             // 删掉了：它实际只被用来放一两句说明，而那是说明不是标题（标签栏放不下句子）。
             const s = key.replace(/\/+$/, '');
             return s.slice(s.lastIndexOf('/') + 1) || relToRoot(key) || './';
@@ -2367,7 +2368,14 @@ get: () => spec.dst[spec.key],
         for (const ch of p.charts) ch.hidden = !on;
     }
     // view 名 → 样式类名（路由用；每个视图各有立户的样式类，不蹭 .dspview）
-    const VIEW_CLASS = { dsplistview: 'dsplist', dspview: 'dspview', fnview: 'fnview', srcview: 'srcview', dspeditview: 'dspedit' };
+    // 视图 → pane 的 class。**这里漏一个 view id，它挂在自己类名下的 CSS 就整套不生效**
+    // （pane 会落回 'dspview'）。capview 之前就漏在这儿：样式全写好了，一条没命中，
+    // 所以会话卡看着跟别处不一样 —— 不是设计问题，是类名没贴上。
+    const VIEW_CLASS = {
+        dsplistview: 'dsplist', dspview: 'dspview', fnview: 'fnview', srcview: 'srcview',
+        // 会话卡就是列表卡：pane 同时挂 dsplist（拿盒型/字号）与 capview（只改排列：flex）
+        dspeditview: 'dspedit', capview: 'dsplist capview',
+    };
     // ---------- View 注册表 ----------
     // 面板不再认识具体视图名，只认这张表。一个 view 就是"怎么把 viewState 画进 pane"：
     //   mount(p)         往 p.el 里建 DOM（画布必须走 addPaneChart(p, ch)，否则不会被注销）
@@ -2635,11 +2643,7 @@ get: () => spec.dst[spec.key],
         const S = s.slot || center;
         let file = typeof s.file === 'string' ? s.file.trim() : '';
         if (!file && !s.viewer) file = HOME_DIR;                // 空 file = 回默认落地目录
-        // .dirlist 里没声明视图的目录 = 纯文件夹：不打开（它在树里只承担展开 / 收起的导航职责）
-        if (file.endsWith('/') && !dirOpenable(file)) {
-            if (TREE_LOG) console.log('[tree] open 跳过：.dirlist 里没给这个目录声明 dir: 视图 →', file);
-            return;
-        }
+        // 目录一律可开（视图由 dir: 声明或默认列表决定）；这里不再按"有没有声明"拦。
         let v = s.viewer || viewerOf(file);
         if (VIEWS.indexOf(v) < 0) v = viewerOf(file);             // viewer 名不认识 → 按 file 重推
         if (!file) return;
@@ -3513,10 +3517,12 @@ get: () => spec.dst[spec.key],
         const m = DIR_META.get(dir);
         return m ? m.viewtype : '';
     }
-    // 一个声明都没读到 = 服务端还是老版本（不发 dirView）→ 退回"目录都能开"，别把导航锁死
-    function dirOpenable(dir) {
-        return DIR_META.size === 0 ? true : !!dirViewOf(dir);
-    }
+    // 目录**一律可打开**。视图怎么选：.dirlist 的 dir: 声明优先，没声明就按内容走默认列表
+    // （viewerOf 的 `dirViewOf(file) || 'dsplistview'`）。
+    // 以前这里是"没声明 = 纯文件夹、点了不打开"——那等于把声明当开关用：每加一个目录都得记得
+    // 去 .dirlist 补一行，漏一行就"点不动"（Modules、Functions 都这么中过招），
+    // 而且判据是全有或全无（`DIR_META.size === 0` 才全放行），一旦有目录声明过，其余全被锁。
+    function dirOpenable() { return true; }
     // 目录在树上的名字：描述符给了 text 就听它的，否则取路径末段
     function dirLabel(dir) {
         const m = DIR_META.get(dir);
@@ -3720,7 +3726,7 @@ get: () => spec.dst[spec.key],
             }
             if (isDev) return label + '\n输入设备（实时枚举，不落盘）\n单击：打开设备清单；右键：切到此设备';
             if (isDir) {
-                if (!canOpen) return file + '\n文件夹（.dirlist 未声明视图）：双击（或点三角）= 展开 / 收起，不进内容面板';
+                // 目录一律可开（声明的视图或默认列表）；展开/收起仍归双击与三角，两件事分工不变
                 return file + (canExpand
                     ? '\n单击：打开这个目录的列表视图；双击（每两下切一次，或点三角）：展开 / 收起\nShift 单击 = 范围选择，Ctrl 单击 = 加选'
                     : '\n打开这个目录的列表视图（空目录）');
@@ -5086,7 +5092,8 @@ get: () => spec.dst[spec.key],
     // dspEnv（环形读数 + 常数）与它是两回事：那个给"机制仪表"看数据，这个给视图调宿主功能。
     window.dspHost = {
         // ---- 常数（视图自己画布高度之类的布局常量归视图，这里只给跨模块共用的） ----
-        CHART_N, SFM_PC,
+        // CHART_SEC/HZ 给视图标"这条图的时间窗"：热图窗口靠它们算，别在视图里另抄一份 50/5。
+        CHART_N, CHART_SEC, CHART_HZ, SFM_PC,
 
         // ---- 路径 / 条目身份 ----
         dirOf, stemOf, fileNameOf, isDspFile, isCmpvFile, DIR_DSP,

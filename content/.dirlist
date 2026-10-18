@@ -19,10 +19,14 @@ Buffers                                # 帧域特征存储的**实现**（一�
 Functions                                # 出厂算子（只读参照）
 My Functions                             # 用户自己的算子
 Modules                                  # 出厂预设链（只读，改了由克隆成 My Modules/ 那份生效）
-My Modules     dir: dsplistview        # 我的链
+My Modules                               # 我的链
 
 # ---- 对照 ----
-Compares         dir: dsplistview      # 对比视图：把几条链并排看
+Compares                                 # 对比视图：把几条链并排看
+
+# 注：目录不再需要写 "dir: dsplistview" 才能点开 —— 没声明就按默认列表（dsplistview）。
+# 这里的 dir: 只用于"这个目录要用**别的**视图"（如 Devices → devicelistview、
+# Captures → caplistview），不是开关。
 
 # ---- 没提到的目录（Favorites / Renderers / Snapshots / Temp / UIControls / Views）
 # 一律排在最后、保持字母序。要改顺序或给它视图，往上面加一行。
