@@ -121,6 +121,71 @@ def a_weight_db(freqs):
     return 20.0 * np.log10(ra) + 2.00
 
 
+def _resample_to(x, src_fs, dst_fs):
+    """线性重采样到目标采样率。仅在确实需要时调用（源已是目标率就直接返回，不浪费一遍）。"""
+    if src_fs == dst_fs or len(x) < 2:
+        return x.astype(np.float32)
+    n_out = max(1, int(round(len(x) * float(dst_fs) / float(src_fs))))
+    t = np.linspace(0.0, len(x) - 1.0, n_out)
+    return np.interp(t, np.arange(len(x)), x).astype(np.float32)
+
+
+class FileSource:
+    """文件音源：把磁盘上的音频重采样到图统一的 fs，按帧喂给 Capture.latest()。
+
+    **和实时采集的分工**（这正是它单列一个角色而不是复用 Capture.ring 的原因）：
+      · 实时采集  = 不可回放、不保证完整、绝不能阻塞 → 固定容量环形、覆盖写；
+      · 离线解码  = 可 seek、可重算、可慢 → 整段读进内存、随机取。
+    同一时刻只有一个源，所以整段进内存是可行的；哪天要真并发多源了，这里得换成按需分块读。
+
+    只吃 WAV：stdlib `wave` + numpy 就够，不引新依赖。mp3/flac/aac 需要 soundfile/librosa/ffmpeg，
+    届时在这里换掉解码那一步即可，上层接口（read(n)）不变。
+    """
+
+    def __init__(self, path, fs, loop=True):
+        import wave
+        self.path = path
+        self.loop = bool(loop)
+        self.err = ""
+        self.x = np.zeros(0, dtype=np.float32)
+        self.src_fs = 0
+        self.ch = 0
+        self.pos = 0
+        try:
+            with wave.open(path, "rb") as w:
+                self.ch = w.getnchannels()
+                self.src_fs = w.getframerate()
+                sw = w.getsampwidth()
+                raw = w.readframes(w.getnframes())
+        except Exception as e:
+            self.err = f"读不了 {os.path.basename(path)}：{type(e).__name__}: {e}"
+            return
+        if sw != 2:
+            # 8/24/32 位 WAV 的 int 解释各不相同，交给下面的分支各自处理，不猜
+            self.err = f"暂只支持 16 位 WAV（{os.path.basename(path)} 是 {sw * 8} 位）"
+            return
+        x = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        if self.ch > 1:
+            x = x.reshape(-1, self.ch).mean(axis=1)      # 多声道下混成单声道（与采集侧 channels=1 同口径）
+        if len(x) == 0:
+            self.err = f"{os.path.basename(path)} 里没有音频帧"
+            return
+        self.x = _resample_to(x, self.src_fs, fs)
+        self.n = len(self.x)
+
+    def read(self, n):
+        """取接下来 n 个样本。loop=循环播放；loop=False 走到末尾就停在最后一帧（不静默回零）。"""
+        if self.n == 0:
+            return np.zeros(n, dtype=np.float32)
+        if self.loop:
+            idx = (self.pos + np.arange(n)) % self.n
+            self.pos = (self.pos + n) % self.n
+        else:
+            idx = np.minimum(self.pos + np.arange(n), self.n - 1)
+            self.pos += n
+        return self.x[idx]
+
+
 class Capture:
     """麦克风采集（或内置测试音）→ 1 秒环形缓冲"""
 
@@ -131,6 +196,7 @@ class Capture:
         self.lock = threading.Lock()
         self.tone = tone
         self.device = device
+        self.src = None              # 文件源（解码器）。与 tone / device 三者互斥，apply() 负责拆装
         self.gain = 1.0          # 采集配置里的输入增益（线性倍数）。改了不必重开流，下一帧就生效
         self.ok = False
         self.err = ""
@@ -167,35 +233,40 @@ class Capture:
             except Exception:
                 pass
 
-    def apply(self, device, gain=None):
-        """把一份采集配置（content/Captures/*.cap 或 /api/capture 的一次性请求）**应用到这个对象上**。
+    def apply(self, device, gain=None, src=None):
+        """把一个**源**应用到这个对象上。返回 (成功?, 错误串)。
 
         刻意不"新建一个 Capture"：/stream 上已经在跑的 SSE 循环握的是同一个 CAP 引用，
         换对象的话页面已经打开的那些流会一直吃旧源的音频，非得重开页面不可。
-        就地换流则所有在跑的流下一帧就跟着切过去了。
+        就地换源则所有在跑的流下一帧就跟着切过去了。
 
-        device: None/"default" = 系统默认输入；int = 设备索引；"tone:<hz>" = 内置测试音
-                （测试音不需要设备，所以进程用 --tone 起也能被这里切回真实麦克风，反之亦然）。
-        gain:   线性倍数；None = 不改。**采样率/声道不在这里改** —— fs 是进程级决定，
-                它同时决定环形缓冲长度、CQT bin 数和前端所有缓冲的历史长度，换它等于重启。
-
-        返回 (成功?, 错误串)。
+        src = None    → 设备源：device 为 None/"default" = 系统默认输入，int = 设备索引
+        src = "tone:<hz>" → 测试音源：不需要设备（进程用 --tone 起的也能被切回真麦克风，反之亦然）
+        src = FileSource → 文件源（解码器）：走离线那一路，不碰硬件
+        gain: 线性倍数；None = 不改。
+        **采样率/声道不在这里改** —— fs 是进程级决定，它同时决定环形缓冲长度、CQT bin 数和
+        前端所有缓冲的历史长度，换它等于重启。文件源的重采样由 FileSource 内部做完，结果对齐 fs。
         """
         if gain is not None:
             self.gain = gain
-        want_tone = isinstance(device, str) and device.startswith("tone:")
-        if want_tone:
-            self._close()
-            self.tone = float(device[5:] or 440)
-            self.device = None
-            self.ok = True
-            self.err = ""
+        # 三种源互斥：先全部拆掉，再装新的 —— 顺序反了会在"设备→文件"时留下一条还在吐数据的流
+        self.src = None
+        self._close()
+        self.tone = None
+        self.device = None
+        if isinstance(src, FileSource):
+            if src.err:
+                self.ok = False
+                self.err = src.err
+                return False, src.err
+            self.src, self.ok, self.err = src, True, ""
             return True, ""
-        if self.tone is not None:
-            self.tone = None
+        if isinstance(src, str) and src.startswith("tone:"):
+            self.tone = float(src[5:] or 440)
+            self.ok, self.err = True, ""
+            return True, ""
         if device is not None and device == self.device and self.ok:
             return True, ""                              # 已经绑在这个设备上，别白开一条
-        self._close()
         return self._open(device), ("" if self.ok else self.err)
 
     def _cb(self, indata, frames, time_info, status):
@@ -221,6 +292,8 @@ class Capture:
              一切换源电平就悄悄跳变 —— 这种坑最难查，因为"配置文件写着 gain=1，一半的时候却不生效"。
           ② 改 gain 不用重开流：下一帧自然按新的算。
         """
+        if self.src is not None:
+            return (self.src.read(n) * self.gain).astype(np.float32)   # 文件源：离线那一路，取得到就够
         if self.tone is not None:
             # 恒幅正弦 + 极小噪声：验证"信号本身不衰减时显示是否衰减"
             t = (self.pos + np.arange(n)) / self.fs
@@ -843,14 +916,42 @@ def _devices():
             "default": i == default_in,
         })
     cap = globals().get("CAP")
+    return {"ok": True, "devices": out, "err": getattr(cap, "err", ""), **_source_state(cap)}
+
+
+def _source_state(cap):
+    """当前源的现状（谁在吐数据、什么采样率、多少增益）。
+
+    刻意**不含**"启用的是哪份配置名"：那属于配置（content/Captures / content/Decoders），
+    而同一个源可以由一次性的 /api/capture 请求临时换上来，没有对应的配置名。
+    页面若自己猜一个名字当真相，用户会以为配置起了作用，其实只是碰巧设成了同一个值。
+    """
+    src = getattr(cap, "src", None)
+    tone = getattr(cap, "tone", None)
     return {
-        "ok": True, "devices": out,
+        # kind 三选一：**服务端判一次**，前端拿它决定高亮/文案，不要自己再判一遍
+        # file/tone/current 谁有值 —— 同一个状态的三种写法，两边各判一次迟早不一致。
+        "kind": "file" if src is not None else ("tone" if tone is not None else "device"),
         "current": getattr(cap, "device", None),
-        "tone": getattr(cap, "tone", None),
+        "tone": tone,
+        "file": getattr(src, "path", None),
+        "fileSrcRate": getattr(src, "src_fs", None) or None,
         "gain": getattr(cap, "gain", 1.0),
-        "err": getattr(cap, "err", ""),
         "fs": getattr(cap, "fs", None),
     }
+
+
+def _source_label(st):
+    """源的现状 → 一句话（人话）。三选一互斥，与 Capture.apply 的三种源一一对应。"""
+    if st.get("tone") is not None:
+        return "内置测试音 %g Hz（不经硬件）" % float(st["tone"])
+    if st.get("file"):
+        return "文件：%s%s" % (os.path.basename(st["file"]),
+                              ("（源 %g Hz，已重采样到 %g Hz）" % (st["fileSrcRate"], st["fs"]))
+                              if st.get("fileSrcRate") and st.get("fs") and st["fileSrcRate"] != st["fs"] else "")
+    if st.get("current") is None:
+        return "系统默认输入设备"
+    return "设备 #%d" % st["current"]
 
 
 # ---- 采集配置（content/Captures/*.cap）：一份可命名、可版本管理的「这样采」 ----
@@ -858,49 +959,90 @@ def _devices():
 # 落成文件就等于留一份会过期的快照（插拔一下就骗人了）。所以 config 描述意图，CAP 描述现状。
 CAP_DIR = os.path.join(HERE, "content", "Captures")   # 同 SRC_DIRS 的拼法：HERE 在文件头，CONTENT_DIR 还没定义
 CAP_PREFIX = "content/Captures/"
+DEC_DIR = os.path.join(HERE, "content", "Decoders")
 CAP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 GAIN_MIN, GAIN_MAX = 1e-6, 1e4
+# 可启用的源目录白名单。**目录名 = 扩展名**（Captures/.cap、Decoders/.dec），
+# 这样一张 EXT_TYPES 表就管住了"认哪种源"，这里只管"允许从哪个目录加载"。
+SOURCE_DIRS = {"Captures": (CAP_DIR, ".cap"), "Decoders": (DEC_DIR, ".dec")}
 
 
 def _cap_source(device):
-    """把 .cap 里的 device 字段认成 Capture.apply 认的三种写法；不合法返回 (None, 错误串)。"""
+    """device 字段 → (设备索引或None, 源描述或None, 错误串)。
+
+    注意 tone:<Hz> 落在**src 位**而不是 device 位 —— Capture.apply 就是这么分工的：
+    device 位只认"哪块硬件"，测试音和文件源都不是硬件。
+    （早先两者混在一处时，.cap 里写 tone 会走到"按名字开设备"的分支上，报一个莫名其妙的错。）
+    """
     if device is None or (isinstance(device, str) and device.strip().lower() in ("", "default")):
-        return None, ""                                   # 系统默认输入
+        return None, None, ""                               # 系统默认输入
     if isinstance(device, bool):
-        return None, "device 不能是布尔"
+        return None, None, "device 不能是布尔"
     if isinstance(device, int):
-        return (device, "") if device >= 0 else (None, "device 索引不能是负数")
+        return (device, None, "") if device >= 0 else (None, None, "device 索引不能是负数")
     if isinstance(device, str):
         s = device.strip()
         if s.lower().startswith("tone:"):
             try:
                 hz = float(s[5:]) if s[5:].strip() else 440.0
             except ValueError:
-                return None, f"tone: 后面要跟一个频率数字（收到 {s[5:]!r}）"
-            return ("tone:%g" % hz, "") if 0 < hz < 40000 else (None, "测试音频率要在 0–40000 Hz 之间")
-    return None, 'device 只能是 整数索引 / "default" / "tone:<Hz>"'
+                return None, None, f"tone: 后面要跟一个频率数字（收到 {s[5:]!r}）"
+            if not (0 < hz < 40000):
+                return None, None, "测试音频率要在 0–40000 Hz 之间"
+            return None, "tone:%g" % hz, ""
+    return None, None, 'device 只能是 整数索引 / "default" / "tone:<Hz>"'
 
 
-def _cap_config(cfg):
-    """一份 .cap → (device, gain, 错误串)。字段只认这几个，未知字段不报错（留给后面加东西）。"""
+def _dec_file(path, basedir):
+    """把 .dec 里的 file 字段认成一个真实可读的 WAV 绝对路径。相对路径按 .dec 自己所在目录解。"""
+    if not isinstance(path, str) or not path.strip():
+        return None, 'file 要写音频文件路径（相对路径按这份 .dec 所在目录解）'
+    full = path.strip() if os.path.isabs(path) else os.path.join(basedir, path.strip())
+    full = os.path.realpath(full)
+    if not full.lower().endswith(".wav"):
+        return None, "暂只支持 .wav（mp3/flac 需要 soundfile/librosa，见 $schema.json）"
+    # 路径白名单：必须在工程目录内。与 /api/item 同一口径 —— 别让一份配置把服务端的文件读出去。
+    if not full.startswith(os.path.realpath(HERE) + os.sep):
+        return None, "音频路径必须在工程目录内"
+    if not os.path.isfile(full):
+        return None, f"找不到音频文件：{os.path.relpath(full, HERE)}"
+    return full, ""
+
+
+def _source_of(cfg, ext, basedir):
+    """一份源配置（.cap / .dec）→ (device, src, gain, 错误串)。
+
+    三种源归约成一次"换源"动作，所以解析也只留一个入口：
+      设备源  → device=索引/None，src=None
+      测试音源 → src="tone:<Hz>"
+      文件源  → src=FileSource（解码器）
+    """
     if not isinstance(cfg, dict):
-        return None, None, "配置必须是一个 JSON 对象"
-    dev, err = _cap_source(cfg.get("device"))
-    if err:
-        return None, None, err
+        return None, None, None, "配置必须是一个 JSON 对象"
     gain = cfg.get("gain", 1.0)
     if isinstance(gain, bool) or not isinstance(gain, (int, float)):
-        return None, None, "gain 必须是数字（线性倍数）"
+        return None, None, None, "gain 必须是数字（线性倍数）"
     gain = float(gain)
     if not (GAIN_MIN <= gain <= GAIN_MAX):
-        return None, None, f"gain 要在 {GAIN_MIN:g}–{GAIN_MAX:g} 之间（收到 {gain:g}）"
-    return dev, gain, ""
+        return None, None, None, f"gain 要在 {GAIN_MIN:g}–{GAIN_MAX:g} 之间（收到 {gain:g}）"
+
+    if ext == ".dec":
+        full, err = _dec_file(cfg.get("file"), basedir)
+        if err:
+            return None, None, None, err
+        loop = cfg.get("loop", True)
+        if not isinstance(loop, bool):
+            return None, None, None, "loop 要么给 true 要么给 false"
+        return None, FileSource(full, globals().get("CAP").fs if globals().get("CAP") else 48000, loop), gain, ""
+    dev, src, err = _cap_source(cfg.get("device"))
+    return dev, src, gain, err
 
 
-@app.route("/api/capture/load", methods=["POST"])
-def api_capture_load():
-    """把一份采集配置应用到**正在跑的**采集会话上：body { cap: "<名字或 content/Captures/x.cap>" }。
+@app.route("/api/source/load", methods=["POST"])
+def api_source_load():
+    """把一份源配置应用到**正在跑的**采集会话上：body { name, dir? }。
 
+    dir = "Captures"（默认）或 "Decoders"；白名单写死在 SOURCE_DIRS，加新源类型改那一处。
     与 /api/capture 走的是同一条路径（CAP.apply），区别只是参数从哪来：
     一个是这次请求里现给的，一个是落盘那份可命名、可复用的配置。
     应用的是同一个对象 → /stream 上已经在跑的 SSE 下一帧就跟着换源，页面不用刷新。
@@ -909,35 +1051,39 @@ def api_capture_load():
     if cap is None:
         return jsonify({"error": "采集会话还没起来"}), 503
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or not isinstance(body.get("cap"), str) or not body["cap"].strip():
-        return jsonify({"error": '请求体必须是 {"cap": "<名字>"}'}), 400
+    if not isinstance(body, dict) or not isinstance(body.get("name"), str) or not body["name"].strip():
+        return jsonify({"error": '请求体必须是 {"name": "<配置名>", "dir": "Captures"|"Decoders"}'}), 400
+    dirname = body.get("dir") or "Captures"
+    if dirname not in SOURCE_DIRS:
+        return jsonify({"error": f"dir 只能是 {' / '.join(SOURCE_DIRS)}"}), 400
+    src_dir, ext = SOURCE_DIRS[dirname]
 
-    name = body["cap"].strip().replace("\\", "/")
-    name = name[len(CAP_PREFIX):] if name.startswith(CAP_PREFIX) else name
-    name = name[:-4] if name.lower().endswith(".cap") else name
-    if "/" in name or "\\" in name or not CAP_NAME_RE.match(name):
+    name = body["name"].strip().replace("\\", "/")
+    name = name[:-len(ext)] if name.lower().endswith(ext) else name
+    name = name.rsplit("/", 1)[-1]
+    if "/" in name or not CAP_NAME_RE.match(name):
         return jsonify({"error": "名字不合法（只能是字母/数字/下划线/短横线）"}), 400
-    p = os.path.join(CAP_DIR, name + ".cap")
-    if os.path.dirname(os.path.abspath(p)) != os.path.abspath(CAP_DIR):
+    p = os.path.join(src_dir, name + ext)
+    if os.path.dirname(os.path.abspath(p)) != os.path.abspath(src_dir):
         return jsonify({"error": "路径越界"}), 400
     try:
         with open(p, "r", encoding="utf-8") as f:
             cfg = json.load(f)
     except FileNotFoundError:
-        return jsonify({"error": f"没有这份配置：{name}.cap"}), 404
+        return jsonify({"error": f"{dirname} 下没有 {name}{ext}"}), 404
     except (OSError, json.JSONDecodeError) as e:
-        return jsonify({"error": f"读不了 {name}.cap：{e}"}), 400
-    dev, gain, err = _cap_config(cfg)
+        return jsonify({"error": f"读不了 {name}{ext}：{e}"}), 400
+    dev, src, gain, err = _source_of(cfg, ext, src_dir)
     if err:
-        return jsonify({"error": f"{name}.cap：{err}"}), 400
+        return jsonify({"error": f"{name}{ext}：{err}"}), 400
     try:
-        ok, err = cap.apply(dev, gain)
+        ok, err = cap.apply(dev, gain, src)
     except Exception as e:
         return jsonify({"error": f"应用失败：{e}"}), 500
     if not ok:
         return jsonify({"error": err or "应用失败"}), 400
-    return jsonify({"ok": True, "cap": name, "device": cap.device, "tone": cap.tone,
-                    "gain": cap.gain, "fs": cap.fs})
+    return jsonify({"ok": True, "dir": dirname, "name": name,
+                    "label": _source_label(_source_state(cap)), **_source_state(cap)})
 
 
 @app.route("/api/devices")
@@ -957,23 +1103,38 @@ def api_capture():
     if cap is None:
         return jsonify({"error": "采集会话还没起来"}), 503
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or "device" not in body:
-        return jsonify({"error": '请求体必须是 {"device": <索引> | null}'}), 400
-    dev, err = _cap_source(body.get("device"))          # 和 .cap 走同一套写法：整数 / "default" / "tone:<Hz>"
-    if err:
-        return jsonify({"error": err}), 400
+    if not isinstance(body, dict):
+        return jsonify({"error": '请求体是对象：{"device": …} 或 {"file": …}'}), 400
+    # 两条路：要么点一个设备（device / tone），要么点一个音频文件（file）。
+    # 口径与 .cap / .dec 完全一致 —— 落盘的配置和这次现给的参数走的是同一套解析。
+    src = None
+    dev = None
+    if "file" in body and body.get("file") is not None:
+        full, err = _dec_file(body.get("file"), HERE)
+        if err:
+            return jsonify({"error": err}), 400
+        loop = body.get("loop", True)
+        if not isinstance(loop, bool):
+            return jsonify({"error": "loop 要么给 true 要么给 false"}), 400
+        src = FileSource(full, cap.fs, loop)
+    elif "device" in body:
+        dev, src, err = _cap_source(body.get("device"))
+        if err:
+            return jsonify({"error": err}), 400
+    else:
+        return jsonify({"error": '得给 device 或 file 其中之一（null 表示系统默认）'}), 400
     gain = body.get("gain")
     if gain is not None and (isinstance(gain, bool) or not isinstance(gain, (int, float))
                              or not (GAIN_MIN <= float(gain) <= GAIN_MAX)):
         return jsonify({"error": f"gain 要是 {GAIN_MIN:g}–{GAIN_MAX:g} 之间的数字"}), 400
     try:
-        ok, err = cap.apply(dev, float(gain) if gain is not None else None)
+        ok, err = cap.apply(dev, float(gain) if gain is not None else None, src)
     except Exception as e:
         return jsonify({"error": f"切换失败：{e}"}), 500
     if not ok:
         return jsonify({"error": err or "切换失败"}), 400
-    return jsonify({"ok": True, "device": cap.device, "tone": cap.tone,
-                    "gain": cap.gain, "fs": cap.fs})
+    st = _source_state(cap)
+    return jsonify({"ok": True, "label": _source_label(st), **st})
 
 
 @app.route("/api/doc", methods=["GET"])
@@ -1042,9 +1203,9 @@ CMPV_PREFIX = "content/Compares/"
 # 加一种新资源 = 加一行，不用再去别处补 if / endswith（过去散落在 ITEM_EXTS / _dir_item /
 # _content_tree / VIEW_NAMES / Resources.viewFor / viewerOf 等七八处）。
 #
-# 两层职责必须分清（这里最容易混）：
+#   两层职责必须分清（这里最容易混）：
 #   · 本表管**文件**的默认语义，按扩展名认，无状态；
-#   · 目录级描述符 $treeNode.json 管**目录** —— 目录没有扩展名，只能显式声明。
+#   · 目录没有扩展名，EXT_TYPES 管不到 —— 它由父目录 .dirlist 里的 "dir: <viewtype>" 声明管。
 # 同一个 .json 在 content/Modules/ 是"出厂预设"、在 content/My Modules/ 是"我的链"，
 # 纯扩展名表达不了这个差别，所以表里的 kind 只是**默认值**，目录可以覆盖它。
 #
@@ -1064,8 +1225,12 @@ EXT_TYPES = {
     #   content/Views/ 里已注册的 view 名；留空则自动退化成文本渲染，不会点不开。
     #   注意 kind 用的是采集域自己的词（capture），不是"sampler"—— 音频里 sampler 通常指
     #   MPC/软音源那种**回放**采样乐器，与这里的实时采集会话不是一回事，叫错会误导一大片。
+    #   .cap / .dec 的 view 都留空是有意的：caplistview / declistview 是**目录列表**视图
+    #   （列的是那个目录下的全部配置），拿它开单个文件是口径错配。
+    #   单个配置目前按文本渲染（看得见 JSON）。要单文件视图就在 content/Views/ 加一个。
     ".sad": {"kind": "device", "view": "", "parse": "text", "inTree": True, "srcDir": False},
-    ".cap": {"kind": "capture", "view": "caplistview", "parse": "json", "inTree": True, "srcDir": False},
+    ".cap": {"kind": "capture", "view": "", "parse": "json", "inTree": True, "srcDir": False},
+    ".dec": {"kind": "decoder", "view": "", "parse": "json", "inTree": True, "srcDir": False},
     ".dec": {"kind": "decoder", "view": "", "parse": "json", "inTree": True, "srcDir": False},
     ".png": {"kind": "shot", "view": "", "parse": "text", "inTree": False, "srcDir": False},
 }
@@ -1245,23 +1410,22 @@ def _dsp_migrate_once():
 
 
 # ---- content/ 目录树：前端左栏的树据此渲染（目录结构 = 磁盘结构，认什么文件看 EXT_TYPES） ----
-TREE_NODE_NAME = "$treeNode.json"
 HIDDEN_MARK = ".hidden"   # 目录里的忽略清单（gitignore 语法），命中的条目不进客户端
-DIRLIST_MARK = ".dirlist"  # 目录里的排序表：列在前的子目录排前面，没提到的按原序往后
+DIRLIST_MARK = ".dirlist"  # 目录里的声明表：子目录的排序 + "点开用什么视图"
 
-# $treeNode.json 里允许写的 viewtype —— **从 EXT_TYPES 派生**，不再手抄一份白名单。
+# 目录声明的 viewtype 允许值 —— **从 EXT_TYPES 派生**，不再手抄一份白名单。
 # 过去这里是 ("dsplistview","dspview","bufview") 三个，而前端 VIEW_IMPL 早就实现了六个，
 # 两边对不上，于是 content/Functions/（写 fnview）与 content/UIControls/（写 uicontrollistview）
-# 的目录描述符被**静默丢弃**：不是报错，是当这个文件不存在，那两个目录因此点不开。
+# 的视图声明被**静默丢弃**：不是报错，是当这个文件不存在，那两个目录因此点不开。
 # 现在拆成两半，各自说得清：
 #   · 文件视图：EXT_TYPES 里所有非空 view 天然合法。文件本来就按扩展名认视图了，
 #     目录没必要再声明一遍，所以这一半是**派生**的，加扩展名自动跟着涨。
 #   · 目录列表视图：没有对应扩展名的，只有目录能声明（dsplistview 同时也是 .cmpv 的文件视图）。
 # 至于 fnview / dspeditview：它们的 key 分别是 '路径#算子id' 和条目 id，**不是目录**，
-# 所以不放进目录列表视图 —— content/Functions/$treeNode.json 那条声明本身就是写错了口径。
-DIR_LIST_VIEWS = ("dsplistview", "bufview", "devicelistview", "caplistview")
+# 所以不放进目录列表视图 —— 给目录声明这两个是口径写错了。
+DIR_LIST_VIEWS = ("dsplistview", "bufview", "devicelistview", "caplistview", "declistview")
 VIEW_NAMES = tuple(sorted({t["view"] for t in EXT_TYPES.values() if t.get("view")} | set(DIR_LIST_VIEWS)))
-# 已提醒过的"目录描述符 viewtype 不认识"，避免每次 /api/tree 都刷一遍同样的警告
+# 已提醒过的"目录视图声明不认识"，避免每次 /api/tree 都刷一遍同样的警告
 _WARNED_TREENODE = set()
 
 
@@ -1347,62 +1511,89 @@ def _hidden_by(rules, path, isdir):
     return hit
 
 
-# ---- .dirlist：目录级排序表（"哪个目录排在前面"），落盘改顺序，不用改代码 ----
-#   一个目录里的 .dirlist 管这个目录的**子目录**怎么排；列在前的在前，没提到的按原序（字母序）往后。
-#   语法：# 注释、空行忽略、一行一个子目录名，支持 * ? 通配（fnmatch，大小写敏感）。
+# ---- .dirlist：目录级声明表，一个文件说清子目录的两件事（落盘即生效，不用改代码） ----
+#   一个目录里的 .dirlist 管它**子目录**的：
+#     ① 顺序：列在前的排前面，没提到的按原序（字母序）往后；
+#     ② 视图：`名字  dir: <viewtype>` 给这个目录声明"点开用什么面板"。
+#   为什么把视图收进这张表：过去视图声明是每个目录里**另一个文件**（$treeNode.json），
+#   于是同一件事要看两个地方 —— 顺序看父目录的 .dirlist、视图看自己的 $treeNode.json。
+#   改一个目录要动两个文件，还多一种失败方式：文件在、viewtype 写错 → 静默丢弃，
+#   那个目录"点不开"，没有任何报错。
+#   目录没有扩展名，EXT_TYPES 那张表管不到它，所以这个位置还得留着 —— 但合成一张就够了。
+#
+#   语法：# 注释、空行忽略、一行一条，支持 * ? 通配（fnmatch，大小写敏感）。
+#     名字                    只管顺序
+#     名字  dir: bufview      既管顺序，也声明视图
+#     "名字" dir: bufview     名字含空格时的显式写法（推荐，比靠正则兜底省心）
+#   名字里的空格由正则的惰性匹配兜住（`.+?` + ` dir: `），但**含空格的 glob 很容易读错眼**，
+#   想显式就加引号。注释是"第一个 # 起到行尾"（目录名里不会出现 #），
+#   行尾也允许写注释 —— 每行右侧写清这条声明干什么的，比把所有解释堆在文件头上更不容易失效。
 #   **不支持 ! 反选**：这里表达的是"优先级"，一条规则只提供名次，提供不了"取消名次"。
-#   只管子目录：文件（.json 内容条目 / .js 源码节点）保持字母序，不参与排序。
+#   **不支持改标题**：旧的 $treeNode.json 有个 text 字段能改目录显示名，但实际只用来放
+#   一两句说明 —— 那是说明，不是标题（标签栏放不下）。说明该写在视图自己的页脚里。
+#   只管子目录：文件（条目 / .js 源码节点）保持字母序，不参与排序。
+_DIRLIST_VIEW_RE = re.compile(r"^(?P<name>\"[^\"]+\"|\S.*?)\s+dir:\s*(?P<view>\S+)$")
+
+
 def _dirlist(dirpath):
-    """读一个目录的 .dirlist → 模式列表（按出现顺序 = 优先级）；没有 / 读不出来 = 不干预排序。"""
+    """读一个目录的 .dirlist → [(模式, viewtype)]（按出现顺序 = 优先级）；没有 = 不干预。"""
     try:
         with open(os.path.join(dirpath, DIRLIST_MARK), "r", encoding="utf-8") as f:
             lines = f.read().splitlines()
     except (OSError, ValueError):
         return []
-    return [s for s in (raw.strip() for raw in lines) if s and not s.startswith("#")]
+    out = []
+    for raw in lines:
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        m = _DIRLIST_VIEW_RE.match(line)
+        if m:
+            name = m.group("name").strip('"')
+            out.append((name, m.group("view")))
+        else:
+            out.append((line, ""))      # 整行就是模式 —— 目录名可以带空格（My Modules）
+    return out
 
 
-def _dirlist_sort(dirs, dirpath):
-    """按 .dirlist 给子目录重排；未列出的保持在原有字母序里、排在所有列出的之后。
+def _dirlist_view(decl, name):
+    """按 .dirlist 查一个子目录声明的视图；没声明 → None。"""
+    for pat, view in decl:
+        if view and fnmatch.fnmatchcase(name, pat):
+            return view
+    return None
 
-    用稳定排序（rank 只当作 key），所以没提到的那些彼此之间的相对次序不会被搅乱。
-    """
-    pats = _dirlist(dirpath)
-    if not pats:
+
+def _dirlist_sort(dirs, decl):
+    """按 .dirlist 给子目录重排；未列出的保持在原有字母序里、排在所有列出的之后。"""
+    if not decl:
         return dirs
-    return sorted(dirs, key=lambda nd: next((i for i, p in enumerate(pats) if fnmatch.fnmatchcase(nd["name"], p)), len(pats)))
+    return sorted(dirs, key=lambda nd: next((i for i, (pat, _) in enumerate(decl)
+                                             if fnmatch.fnmatchcase(nd["name"], pat)), len(decl)))
 
 
-def _dir_treenode(dirpath):
-    """目录级描述符 $treeNode.json → {text, viewtype}。
+def _dir_view(decl, name, dirpath):
+    """.dirlist 里给子目录 name 声明的视图 → {viewtype}；没声明 / 不认识 → None。
 
-    有它 = 这个目录可以被"打开"（按 viewtype 渲染）；没有 / 解析失败 / viewtype 不认识
-    = 纯文件夹，前端只让它展开收起，不进内容面板。
-    形态宽容：既认 `{...}` 也认 `[{...}]`（现有文件是单元素数组）。
+    声明了 = 这个目录可以被"打开"（按 viewtype 渲染）；没有 = 纯文件夹，
+    前端只让它展开收起，不进内容面板。
     """
-    try:
-        with open(os.path.join(dirpath, TREE_NODE_NAME), "r", encoding="utf-8") as f:
-            raw = json.load(f)
-    except (OSError, ValueError):
+    vt = _dirlist_view(decl, name)
+    if not vt:
         return None
-    if isinstance(raw, list):
-        raw = raw[0] if raw and isinstance(raw[0], dict) else None
-    if not isinstance(raw, dict):
-        return None
-    vt = raw.get("viewtype")
-    if not isinstance(vt, str) or vt not in VIEW_NAMES:
+    if vt not in VIEW_NAMES:
         # 静默丢弃是最难查的一种坏：不报错、不进树，用户只看到"这个目录点不开"。
         # 同一个目录每次 /api/tree 都会走到这里，所以只提醒一次（按 目录+viewtype 去重）。
-        key = (os.path.relpath(dirpath, HERE).replace("\\", "/"), vt)
+        key = (os.path.relpath(dirpath, HERE).replace("\\", "/"), name, vt)
         if key not in _WARNED_TREENODE:
             _WARNED_TREENODE.add(key)
-            print(f"[!] {key[0]}/{TREE_NODE_NAME}: viewtype={vt!r} 不认识（可用：{', '.join(VIEW_NAMES)}）"
-                  f" → 该目录只能展开，不能打开。视图若已在 content/Views/ 注册，"
-                  f"请把它加进 server.py 的 VIEW_NAMES 派生来源（EXT_TYPES 的 view 或 DIR_LIST_VIEWS）",
+            print(f"[!] {key[0]}/{DIRLIST_MARK}: {name!r} 的 dir: {vt!r} 不认识"
+                  f"（可用：{', '.join(VIEW_NAMES)}）→ 该目录只能展开，不能打开。"
+                  f"视图若已在 content/Views/ 注册，请把它加进 server.py 的派生来源"
+                  f"（EXT_TYPES 某一行的 view，或 DIR_LIST_VIEWS）",
                   flush=True)
         return None
-    text = raw.get("text")
-    return {"text": text.strip() if isinstance(text, str) else "", "viewtype": vt}
+    return {"viewtype": vt}
 
 
 def _content_tree(dirpath, prefix, rules=()):
@@ -1417,6 +1608,7 @@ def _content_tree(dirpath, prefix, rules=()):
     except FileNotFoundError:
         return []
     rules = tuple(rules) + tuple(_hidden_rules(dirpath))
+    decl = _dirlist(dirpath)        # 本目录 .dirlist：子目录的排序 + 视图声明（不往下传，子目录管自己的）
     dirs, files = [], []
     for n in names:
         if n.startswith("."):
@@ -1430,9 +1622,9 @@ def _content_tree(dirpath, prefix, rules=()):
             child = prefix + n + "/"
             nd = {"kind": "dir", "name": n, "path": child,
                   "children": _content_tree(p, child, rules)}
-            tn = _dir_treenode(p)          # 目录描述符：有才带 treeNode，前端据此决定"能不能打开"
+            tn = _dir_view(decl, n, dirpath)   # .dirlist 声明：有才带 dirView，前端据此决定"能不能打开"
             if tn:
-                nd["treeNode"] = tn
+                nd["dirView"] = tn
             dirs.append(nd)
         elif not t or not t.get("inTree", True):
             continue                        # 没注册 / 明确不进树的扩展名（快照 PNG 等）→ 不是内容
@@ -1456,7 +1648,7 @@ def _content_tree(dirpath, prefix, rules=()):
                 node["stages"] = item["stages"]
             files.append(node)
     # 子目录按 .dirlist 重排（没提到的保持字母序、排在后面）；文件维持字母序。
-    return _dirlist_sort(dirs, dirpath) + files
+    return _dirlist_sort(dirs, decl) + files
 
 
 def _flatten_files(nodes, out):

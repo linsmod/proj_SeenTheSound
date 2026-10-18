@@ -44,8 +44,7 @@
       "content/Buffers/wave.pcm.js",
       "content/Views/bufview.js",
       "content/Views/dspeditview.js",
-      "content/Captures/",
-      "content/Buffers/"
+      "content/Captures/"
     ],
     "panels": {
       "center": {
@@ -53,10 +52,13 @@
           {
             "tabs": [
               "content/Captures/",
-              "content/Captures/tone440.cap",
-              "content/Captures/mic.cap"
+              "content/Buffers/",
+              "content/Compares/",
+              "content/Devices/",
+              "content/Captures/mic.cap",
+              "content/Captures/tone440.cap"
             ],
-            "active": "content/Captures/tone440.cap",
+            "active": "content/Devices/",
             "size": 1
           }
         ],

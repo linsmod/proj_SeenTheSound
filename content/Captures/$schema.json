@@ -7,5 +7,5 @@
     "device": "default（系统默认） | <设备索引> | tone:<Hz>（内置测试音，不经硬件）",
     "gain": "线性倍数，1e-6–1e4，默认 1.0。改增益不必重开流，下一帧就生效"
   },
-  "apply": "POST /api/capture/load { cap: '<名字>' } —— 应用到正在跑的采集会话上，CAP 对象不变，/stream 不断"
+  "apply": "POST /api/source/load { dir: 'Captures', name: '<名字>' } —— 应用到正在跑的采集会话上，CAP 对象不变，/stream 不断"
 }

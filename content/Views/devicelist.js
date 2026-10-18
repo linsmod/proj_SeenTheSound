@@ -74,13 +74,20 @@
                 head.appendChild(refresh);
 
                 // 当前采集会话绑的是谁 —— 这是"设备"和"采集"分开的那个接缝，得说清楚。
+                // 三种源互斥：设备 / 测试音 / 文件（解码器）。label 由服务端拼好，
+                // 前端不要自己判断 file/tone/current 哪个有值 —— 那是同一个状态的三种写法，
+                // 两边各判一次迟早会不一致（就会出现"显示测试音、实际在读文件"）。
                 const cur = data.current;
                 const st = document.createElement('span');
                 st.className = 'st';
-                if (data.tone != null) st.textContent = '内置测试音 ' + data.tone + 'Hz（--tone，没有真实设备）';
-                else if (cur == null) st.textContent = '系统默认输入设备';
-                else st.textContent = '正在采集：设备 #' + cur;
+                st.textContent = '正在采集：' + (data.label || data.kind || '未知');
                 head.appendChild(st);
+                if (data.gain != null && data.gain !== 1) {
+                    const g = document.createElement('span');
+                    g.className = 'st';
+                    g.textContent = '增益 ×' + data.gain;
+                    head.appendChild(g);
+                }
                 if (data.err) {
                     const bad = document.createElement('span');
                     bad.className = 'st st-bad'; bad.textContent = '采集异常：' + data.err;
@@ -122,7 +129,8 @@
                         td.textContent = txt == null ? '' : String(txt);
                         return td;
                     };
-                    const on = (data.tone == null && d.index === cur) || (data.tone == null && cur == null && d.default);
+                    // kind 由服务端判（device / tone / file），前端只拿它高亮，不自己看谁有值
+                    const on = data.kind === 'device' && (d.index === cur || (cur == null && d.default));
                     put(on ? '●' : '', 'mono');
                     put(d.index, 'mono');
                     put(d.name);
@@ -153,7 +161,8 @@
                 foot.className = 'tpl-empty';
                 foot.textContent = '设备清单来自 /api/devices（sounddevice 实时枚举），切换走 POST /api/capture —— '
                     + '采集对象不变，已打开的 /stream 会直接跟着换源，不用刷新页面。'
-                    + '想固定某个设备的参数（格式、声道、环形缓冲时长），在 content/Samplers/ 里建一份采样器。';
+                    + '要把某个设备的参数命名下来反复用，在 content/Captures/ 里建一份采集配置；'
+                    + '要从音频文件取样，去 content/Decoders/ 建一份解码配置。三者都是同一个「换源」动作。';
                 host.appendChild(foot);
             };
 

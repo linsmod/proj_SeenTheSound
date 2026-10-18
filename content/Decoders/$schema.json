@@ -1,0 +1,14 @@
+{
+  "title": "解码配置（decoder schema）",
+  "desc": "一份 .dec 描述「从哪个文件取样」，不是「现在放着什么」—— 后者是运行时状态，在 Devices 视图里看。音频文件会被整段读进内存并线性重采样到进程 fs，所以能反复对比同一段，而实时采集不能回放。",
+  "fields": {
+    "title": "显示名",
+    "desc": "一句话说明",
+    "file": "音频文件路径。相对路径按这份 .dec 所在目录解；必须在工程目录内，且目前只支持 .wav（16 位）。多声道自动下混成单声道，与采集侧 channels=1 同口径。",
+    "loop": "true = 循环播放（默认）；false = 播到头停在最后一帧（不回零，避免突然静默）",
+    "gain": "线性倍数，1e-6–1e4，默认 1.0。改增益不必重开流，下一帧就生效"
+  },
+  "not_supported": "mp3 / flac / aac 需要 soundfile / librosa / ffmpeg。到时候只换 server.py FileSource 里解码那一步，上层 read(n) 接口不变。",
+  "make_a_demo_wav": "没有现成音频可以先造一个（44.1k 单声道，约 1.6s 的 A4 + A5 两个音）：\n    python -c \"import wave,struct,math; w=wave.open('content/Decoders/demo440.wav','w'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b''.join(struct.pack('<h',int(9000*math.sin(2*math.pi*f*t/44100))) for f in (440,880) for t in range(int(44100*0.8)))); w.close()\"",
+  "apply": "POST /api/source/load { dir: 'Decoders', name: '<名字>' } —— 应用到正在跑的采集会话上，CAP 对象不变，/stream 不断"
+}

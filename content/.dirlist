@@ -1,15 +1,26 @@
-# 用于确定文件夹在前端tree中的排序
-# 这里没提到的都往后排
-#
-# 顺序按**信号真实流向**排，不是按字母：用户照着树从上往下读，就是"一级一级往上做模块"的顺序。
-#   设备 → 采样/解码 → 缓冲(样本域↔帧域的接缝) → 算子 → 模块链 → 对比
-# 每对里"My"在前：那是用户自己动手的地方，出厂那份排在后面当参照。
-Devices
-Captures
-Decoders
-Buffers
-Functions
-My Functions
-Modules
-My Modules
-Compares
+# content/ 子目录的声明表：一个文件说清两件事，落盘即生效，不用改代码。
+#   ① 顺序 —— 列在前的排前面；这里没提到的都往后排，保持字母序。
+#   ② 视图 —— 行尾写 "dir: <viewtype>"，点开这个目录就用哪个面板渲染。
+#              不写 dir: = 纯文件夹，只负责展开收起，不进内容面板。
+# 语法：一行一条，支持 * ? 通配（大小写敏感）；第一个 # 起到行尾都是注释。
+# 目录**显示名**用目录名本身（标签栏放不下句子，说明写在各自视图的页脚里）。
+
+# ---- 输入侧：样本域 ----
+Devices        dir: devicelistview     # 硬件清单（实时枚举，不落盘）+ 当前采集的运行时状态
+Captures       dir: caplistview        # 可命名、可版本管理的采集配置「这样采」
+Decoders        dir: declistview       # 解码配置「从哪个文件取样」——和采集配置同一个动作，换源
+
+# ---- 接缝：样本域 ↔ 帧域 ----
+Buffers        dir: bufview            # 帧域特征存储。采集源最终写进这里，链也从这里读
+
+# ---- 处理侧：帧域 ----
+Functions                                # 出厂算子（只读参照）
+My Functions                             # 用户自己的算子
+Modules                                  # 出厂预设链（只读，改了由克隆成 My Modules/ 那份生效）
+My Modules     dir: dsplistview        # 我的链
+
+# ---- 对照 ----
+Compares         dir: dsplistview      # 对比视图：把几条链并排看
+
+# ---- 没提到的目录（Favorites / Renderers / Snapshots / Temp / UIControls / Views）
+# 一律排在最后、保持字母序。要改顺序或给它视图，往上面加一行。
