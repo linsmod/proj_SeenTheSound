@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.com/pipeline.schema.json",
   "title": "处理管线配置",
-  "description": "一条有序的处理管线：stages 按数组顺序依次执行。每个 stage 由 id 标识处理函数、on 控制开关、p 携带参数；p 的字段由对应处理函数自行约定，本 schema 不约束。",
+  "description": "一条有序的处理管线：stages 按数组顺序依次执行。每个 stage 由 id 标识处理函数、on 控制开关、p 携带参数。\n本 schema 是「登记处」而不是「闸门」：两处 additionalProperties 都放开 —— 见了没声明的键不判文件不合法，而是交给基于 schema 的 diff 去提示（哪份文件多了什么、什么时候多的）。相应地，「一条链的内容是什么」由 properties 里声明的键决定（dsp-lab.html 的 chartPayload 按这张表投影），所以放开不等于界面状态会漏进内容：collapsed 这类只活在本会话里的键，依旧被投影挡在文件之外。",
   "type": "object",
   "properties": {
     "title": {
@@ -16,13 +16,12 @@
     },
     "stages": {
       "type": "array",
-      "description": "按顺序执行的 stage 列表",
-      "minItems": 1,
+      "description": "按顺序执行的 stage 列表。允许为空：新建还没配的模块就是一条空链（content/My Modules/untitled-4、untitled-6、untitled-9 都是），这不是损坏 —— 不设 minItems，别把这类存档判成非法。",
       "items": { "$ref": "#/$defs/stage" }
     }
   },
   "required": ["title", "stages"],
-  "additionalProperties": false,
+  "additionalProperties": true,
 
   "$defs": {
     "stage": {
@@ -30,8 +29,8 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$",
-          "description": "处理函数标识；具体有哪些 id 由运行时注册表决定，不在本 schema 内枚举"
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+          "description": "处理函数标识；具体有哪些 id 由运行时注册表决定，不在本 schema 内枚举。pattern 只卡「长得像不像个标识」，不卡「是不是某个算子」—— 后者静态列不出来。放宽容到真实注册表已在用的写法：字母开头 + 数字/下划线/连字符（DbLevel、TopKWin、chroma-proj 都在用）；太严会把合法存档判成非法。"
         },
         "on": {
           "type": "boolean",
@@ -40,12 +39,13 @@
         },
         "p": {
           "type": "object",
-          "description": "处理函数参数；字段与取值由该 id 对应的处理函数自行约定，schema 不校验其内容",
+          "description": "处理函数参数。键与取值由该 id 对应的算子自行约定，**这里只给对象壳**：具体那一套是从运行时注册表推出的（UIControls.pSchema 把算子的归一化参数表翻成 JSON Schema），本 schema 静态连不过去，故在此不约束内容；运行时要查看 DspLabel 与 Resources.schemaOf('pschema:content/Functions/<file>.js') / Resources.schemaOf('fn:content/Functions/<file>.js#<id>')。",
+          "additionalProperties": true,
           "default": {}
         }
       },
       "required": ["id", "on", "p"],
-      "additionalProperties": false
+      "additionalProperties": true
     }
   }
 }

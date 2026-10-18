@@ -95,4 +95,53 @@
     UIControls.staticOptions = function (spec) {
         return (spec && Array.isArray(spec.options)) ? spec.options : [];
     };
+
+    /* ---------- 反向：归一 spec → JSON Schema 片段 ----------
+     * normalizeParam 是「算子声明 → 界面契约」，这里是它的反向收口：把已经归一的参数表
+     * 翻成一份 JSON Schema，于是 p 的校验依据和界面当年拿到的**是同一份** normalizeParam 产物，
+     * 不会出现"界面认、schema 不认"的第二套口径。
+     *
+     * 三条与正向同源的规矩（照抄 normalizeParam / sanitizeStages 的口径，不许更严）：
+     *   · fn 形式的 min/max/options **一律跳过**：边界跟着数据走（TopK 的 max 是输入长度），
+     *     静态写死的界会当场拒掉合法存档。跳过的字段就是不写进 schema —— 少一条约束，不是错。
+     *   · fractionDigits === 0 → integer，否则 number：显示整数与存档整数是同一件事
+     *     （normalizeParam 的 def 就是按这个取整的），schema 不能松成 number。
+     *   · options 非数组（无静态白名单）→ 不写 enum：值是运行期定的，schema 无从枚举。
+     *
+     * 只用到 schema 的标准关键字（type/title/default/minimum/maximum/multipleOf/enum），
+     * 不自造 x- 扩展 —— 将来换真校验器时这份文档原样能用。 */
+    UIControls.paramJsonSchema = function (spec) {
+        if (!spec || typeof spec !== 'object') return {};
+        const out = {};
+        const opts = UIControls.staticOptions(spec);
+        if (spec.type === 'select' || spec.type === 'radio') {
+            out.type = 'string';
+            if (opts.length) out.enum = opts.map((o) => (o && o.v !== undefined) ? o.v : o);
+        } else {
+            // 数值：静态边界才写进 schema（fn 边界跳过 → 退化成无界 number）
+            out.type = (spec.fractionDigits === 0) ? 'integer' : 'number';
+            if (typeof spec.min === 'number') out.minimum = spec.min;
+            if (typeof spec.max === 'number') out.maximum = spec.max;
+            if (typeof spec.step === 'number' && isFinite(spec.step) && spec.step > 0) out.multipleOf = spec.step;
+        }
+        if (spec.label) out.title = String(spec.label);
+        if (spec.def !== undefined && typeof spec.def !== 'function') out.default = spec.def;
+        return out;
+    };
+
+    /* 一个算子的整张参数表 → p 的 JSON Schema。
+     * **additionalProperties 保持开放（true）** —— 这不是偷懒，是跟着编译器的真实契约走：
+     * Compile.js 的 bindFn 明确放行"未在 paramSchema 里声明的实参"（接线载荷：子程序引用、
+     * 寄存器名……它们要从实例传到模块里，但不是 UI 可调参数）。所以 paramSchema 是
+     * 「UI 可调参数表」，不是 p 的完整字段表 —— 关掉就等于拒掉编译器照收的载荷。
+     * 声明过的字段照常约束（type/enum/范围），没声明的原样放过。 */
+    UIControls.pSchema = function (params) {
+        const props = {};
+        for (const spec of (Array.isArray(params) ? params : [])) {
+            const k = spec && (spec.key || spec.name);
+            if (!k) continue;
+            props[k] = UIControls.paramJsonSchema(spec);
+        }
+        return { type: 'object', properties: props, additionalProperties: true, default: {} };
+    };
 })();

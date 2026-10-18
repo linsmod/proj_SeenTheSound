@@ -43,15 +43,14 @@
       "content/Functions/TopK.js",
       "content/Views/bufview.js",
       "content/Views/dspeditview.js",
-      "content/Devices/"
+      "content/Devices/",
+      "content/My Modules/"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/Buffers/gate.grid.js",
-              "content/Buffers/sfm.matrix.js",
               "content/Buffers/spec.fft.js",
               "content/Buffers/spec.raw.js",
               "content/Buffers/wave.pcm.js",
@@ -73,9 +72,11 @@
               "content/My Modules/untitled.json",
               "content/My Modules/untitled-6.json",
               "content/Captures/",
-              "content/My Modules/untitled-12.json"
+              "content/My Modules/untitled-12.json",
+              "content/Decoders/",
+              "content/Buffers/"
             ],
-            "active": "content/My Modules/",
+            "active": "content/My Modules/db-level.json",
             "size": 1
           }
         ],
@@ -84,10 +85,8 @@
       "right": {
         "groups": [
           {
-            "tabs": [
-              "content/My Modules/untitled-12.json"
-            ],
-            "active": "content/My Modules/untitled-12.json",
+            "tabs": [],
+            "active": "",
             "size": 1
           }
         ],
@@ -103,11 +102,17 @@
       "content/My Modules/untitled.json": "line"
     },
     "input": "sfm.matrix",
-    "unsaved": [
+    "viewstate": [
       {
-        "res": "content/My Modules/untitled-12.json",
-        "unsaved": null
+        "res": "content/My Modules/db-level.json",
+        "patch": {
+          "collapsed": [
+            true,
+            true
+          ]
+        }
       }
-    ]
+    ],
+    "unsaved": []
   }
 }

@@ -307,6 +307,77 @@
         entityView: 'srcview', memberView: 'fnview', suffix: '',
     });
 
+    /* ---------- 算子参数 schema（p 的 $ref 目标） ----------
+     * p 的合法形状跟着 id 走，而 id 由运行时注册表决定 —— $schema.json 里**刻意不枚举**
+     * （"具体有哪些 id 由运行时注册表决定，不在本 schema 内枚举"）。所以它的 $ref 只能指向
+     * 一份**运行期生成**的文档；写成磁盘上的第二个 .json 就等于又多了一个"必须跟着
+     * content/Functions/*.js 更新"的真相，那正是那份 $schema.json 想避免的事。
+     *
+     * 地址 = 算子所在源码文件的 res 地址，三种写法指的是**同一个对象**（OPS[id].pSchema）：
+     *   pschema:content/Functions/TopK.js                     整份文档，$defs 里逐算子
+     *   pschema:content/Functions/TopK.js/$paramSchema.json   同一份（带尾名，给人看的写法）
+     *   fn:content/Functions/TopK.js#TopK                     直接是那个算子的 p schema（成员）
+     * 前两种是**文档**：$ref 的目标该长这样，还能挂标准的 JSON Pointer 片段
+     * （#/$defs/TopK）；第三种是成员 —— 想"就指那一个算子"时更短。 */
+    const PSCHEMA_TAIL = '/$paramSchema.json';
+    // 虚拟文档地址 → 磁盘上的算子源文件路径；不是这一类 → ''（认不出的地址不猜）
+    function pschemaSrcOf(path) {
+        const p = String(path || '');
+        const f = p.endsWith(PSCHEMA_TAIL) ? p.slice(0, -PSCHEMA_TAIL.length) : p;
+        return f.endsWith('.js') ? f : '';
+    }
+    // 一份源文件 → { $schema, title, $defs: { <算子id>: pSchema } }。文件里的算子按 list() 扫，
+    // 与 childrenOf 同一口径（先 srcDir 切前缀、再比 srcFile），两个目录同名文件不会串。
+    function pschemaDocOf(path) {
+        const src = pschemaSrcOf(path);
+        const owner = src ? ownerOf(src) : null;
+        if (!owner) return null;
+        const base = src.slice(owner.srcDir.length);
+        const defs = {};
+        for (const m of owner.list()) {
+            if (!m || !m.id || m.srcFile !== base) continue;
+            const op = owner.get(m.id);
+            if (op && op.pSchema) defs[m.id] = op.pSchema;
+        }
+        // 一个算子都没对上 → 认不出这个文件，**返回 null 而不是给一份空文档**：
+        // 空文档是没有如实手艺却能校验通过的假象（"p 是任意对象"），比报错更糟。
+        // 会走到这里的现实情形：srcFile 空缺（server.py func_bundle 靠注入 DSP_SRC_FILE
+        // 回填，脱离 all.js 直接逐个载入源文件时它是空的）—— 那时本就无从归属，不该猜。
+        if (!Object.keys(defs).length) return null;
+        return {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: '算子参数 · ' + base,
+            description: 'p 的 JSON Schema，逐算子放 $defs。由运行期算子注册表（OPS）生成，磁盘上没有这份文件。',
+            $defs: defs,
+        };
+    }
+    R.register({
+        scheme: 'pschema', label: '算子参数 schema', srcDir: '',
+        list: () => [],                                  // 纯虚拟：不进左栏树，挂上去只是噪音
+        get: (path) => pschemaDocOf(path),
+        exists: (path) => !!pschemaSrcOf(path),
+        // 给别人看的地址（textview 之类要 fetch 一个 URL）。content/ 下没有这个文件，
+        // /api/raw 取不到，所以只能给 data: —— 契约没破：read 本来就"返回地址，不返回内容"。
+        read: (path) => {
+            const d = pschemaDocOf(path);
+            return d ? 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(d, null, 2)) : '';
+        },
+    });
+
+    /* 一个 res 地址对应的 JSON Schema（没有 → null）。p 的校验从这一个口进：
+     *   Resources.schemaOf('fn:content/Functions/TopK.js#TopK')   → 单个算子的 p schema
+     *   Resources.schemaOf('pschema:content/Functions/TopK.js')   → 整份文档（$defs 逐算子）
+     * 两处取的都是 OPS[id].pSchema，即 UIControls 从归一参数表翻出来的那一份 —— 界面与校验同源。 */
+    R.schemaOf = function (key) {
+        const res = R.parse(key);
+        if (!res) return null;
+        if (res.scheme === 'pschema') return pschemaDocOf(res.path);
+        const prov = R.provider(res.scheme);
+        if (!prov || !res.fragment) return null;         // 实体（.js 本体）没有"参数"这回事
+        const raw = prov.get(res.fragment);
+        return (raw && raw.pSchema) || null;
+    };
+
     /* 四类模块的 memberView 都是 fnview —— 那是"注册表条目的铭牌"视图，renderFnView 按 scheme
      * 换版式（算子参数表 / 缓冲铭牌 / 面板视图卡 / 控件卡）。渲染器没有 srcFile，压根挂不上叶子，
      * 但仍然声明成 fnview：万一以后给它记上 srcFile，这条声明就是它该去的地方。 */

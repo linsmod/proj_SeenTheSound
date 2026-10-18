@@ -450,6 +450,10 @@
     const OPS = {};
     for (const mod of DSPFunctions) {
         if (!mod || !mod.id) continue;
+        // 参数表只归一一次：界面读 params、校验读 pSchema，两处共用同一份归一产物。
+        // 各 map 一遍看着无害，但 normalizeParam 有钳位/取整（def 按静态边界修正），
+        // 两份产物一旦在某个边界上分叉，就是"界面允许、schema 拒绝"的经典事故。
+        const params = (mod.paramSchema || []).map((s) => UIControls.normalizeParam(s));
         OPS[mod.id] = {
             label: mod.label || mod.id,
             kind: mod.kind === 'vector' ? 'vector' : (mod.kind === 'scalar' ? 'scalar' : (mod.kind || 'plain')),
@@ -460,7 +464,13 @@
             // 跨帧输入历史（fs.FN_IN）：编译期按 winCap 自动开窗。纯函数基准路径同样不可比。
             needsFrames: !!mod.needsFrames,
             f: (typeof mod.f === 'function') ? mod.f : null,
-            params: (mod.paramSchema || []).map((s) => UIControls.normalizeParam(s)),
+            params,
+            // p 的校验依据：由上面那张**同一份**归一表翻出来（UIControls.pSchema）。
+            // 反着从 mod.paramSchema 再读一遍不行 —— 那会多出第二个读 paramSchema 的地方，
+            // 界面与校验就有可能各认一套（normalizeParam 收 name/key、def/default 两套写法，
+            // 编译器 bindFn 也收，三份读法已经够多了）。挂在这里，消费方只有一个入口：
+            // Resources.schemaOf('…/TopK.js#topk')。
+            pSchema: UIControls.pSchema(params),
             category: mod.category || '其他',
             description: mod.description || '',
             // 元数据视图（fnview）要看的：来源文件 / io 契约 / 私有工作区声明 / 多输出端口
@@ -483,14 +493,17 @@
     // lastSavedContent 是最近一次写进 content/My Modules/*.json 的那份；与工作副本不等 = 状态位报"未落盘"。
     const DOC_V = 1, LEGACY_BROWSER_KEY = 'matrixDoc';
     const MAX_STAGES = 8;                        // 与"加一级"上限一致
+    const VS_MAX_ENTRIES = 64;                   // viewstate 里记多少条链（手改过的存档不可信，封顶）
     // 历史内置 id（旧文档里的 c1…c8 / lab / input）：加载时丢弃，也不当"我的模块"处理
     const BUILTIN_IDS = new Set(['input', 'lab', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']);
     const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
     function ordLabel(n) { return n >= 1 && n <= 20 ? CIRCLED[n - 1] : '(' + n + ')'; }
-    // 内存条目的 stage：**内容形状一律由投影区决定**（projectStage，字段表来自 $schema.json），
-    // 这里只额外挂 collapsed —— 它是界面状态：不进 chartPayload、不进脏比对，只活在本会话里。
+    // 内存条目的 stage：**形状一律由投影区决定**（projectStage，字段表来自 $schema.json）。
+    // 曾经这里还额外挂 collapsed（"界面状态，只活在本会话里"）—— 结果它照样跟着内容写进了
+    // content/My Modules/*.json（InputSwitch.json / untitled.json 里就有那批残留），刷新即丢。
+    // 收起态现已搬到 view.viewstate（见「收起态」一节），stage 干净成 {id, on, p}。
     // （projectStage 在下面的「内容投影」区，function 声明、无定义顺序约束。）
-    const cloneStage = (s) => ({ ...projectStage(s), p: { ...((s && s.p) || {}) }, collapsed: s && s.collapsed });
+    const cloneStage = (s) => ({ ...projectStage(s), p: { ...((s && s.p) || {}) } });
     /* ---- 文档模型：页面这一侧的**工作副本**，不是存档 ----
      *
      * 一条 DSP 有两副面孔：
@@ -555,7 +568,7 @@
     // 存档键沿用 center / right（与代码里的 SLOT.mid / SLOT.right 一一对应）。
     function emptyPanels() { return { center: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 }, right: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 } }; }
     // expanded：目录的展开清单（目录默认收起，只记展开的）；paused/shots/panels 同理，都是视图状态
-    function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: 'sfm.matrix' }; }
+    function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: 'sfm.matrix', viewstate: [] }; }
     // 存档里没有 charts 了 → 没有"已知 id 清单"可用。暂停 / 快照的 key 一律按**形态**认：
     // content/ 下的 .json / .cmpv（内容条目），或某个代码目录下的 .js（源码文件的画面）。
     // 清单还没拉到时也认得 —— 宁可留一条打不开的记录，也不要把用户的暂停态/快照悄悄丢掉。
@@ -666,6 +679,24 @@
                 if (known(k) && r && r.id === id) v.render[k] = id;
             }
         }
+        // 每条链的视图状态：[{ res, patch }]，res = 内容文件路径（与 v.unsaved 的 res 同一种口径）。
+        // 现阶段 patch 只认 collapsed（**按下标的等长布尔数组**）；将来别的 per-chain 视图字段要搬进来，
+        // 在这儿补一个键就够，不必再开第二个存档入口 —— 条目做成 {res, patch} 就是为了这个。
+        // 白名单照搬 known（paused/shots 同一把尺）：指向已被删掉的文件宁可留着，也别把用户的收起态
+        // 悄悄清光。数组长度在这里**不校验** —— 对不对得上当前级数得等内容装进来才知道，
+        // 交给 csFit 在卡片重建时自检（对不上 = 内容被换过 → 整条丢弃、恢复默认展开）。
+        if (Array.isArray(raw.viewstate)) {
+            const seenRes = new Set();
+            for (const e of raw.viewstate) {
+                if (!e || typeof e !== 'object' || typeof e.res !== 'string' || !known(e.res)) continue;
+                if (seenRes.has(e.res)) continue;
+                const pin = (e.patch && typeof e.patch === 'object' && !Array.isArray(e.patch)) ? e.patch : {};
+                const patch = {};
+                if (Array.isArray(pin.collapsed)) patch.collapsed = pin.collapsed.slice(0, MAX_STAGES).map((x) => !!x);
+                if (Object.keys(patch).length) { seenRes.add(e.res); v.viewstate.push({ res: e.res, patch }); }
+                if (v.viewstate.length >= VS_MAX_ENTRIES) break;
+            }
+        }
         return v;
     }
     // 整份存档的入口校验。存档里现在**只有 view**（内容在 content/My Modules/*.json），
@@ -677,7 +708,7 @@
         return { v: DOC_V, charts: [], view: sanitizeView(view) };
     }
     function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-    // ---------- 存档：走后端 /api/doc，落点是 content/$app.json ----------
+    // ---------- 存档：走后端 /api/viewstate，落点是 content/$app.json ----------
     // 这张存档只装**视图状态**；DSP 内容走 content/My Modules/*.json（每条一个文件）。
     // 这里是异步的，所以页面先用出厂配置把 UI 立起来，拿到存档再整块重建。
     let DOC = defaultDoc();
@@ -689,12 +720,12 @@
     let storeState = 'load';              // load → ok | offline | error，用于状态位与提示
     let storeMsg = '';
     // 内容有没有落盘 = 工作副本与「上次写进文件的那份」不一致。
-    // 与视图状态分开记：两边写的地方不同（/api/dsps/* vs /api/doc），失败要各退各的基线。
+    // 与视图状态分开记：两边写的地方不同（/api/dsps/* vs /api/viewstate），失败要各退各的基线。
     function contentDirty() { return contentJson(DOC) !== lastSavedContent; }
     async function loadDocFromServer() {
         let res;
         try {
-            res = await fetch('/api/doc', { cache: 'no-store' });
+            res = await fetch('/api/viewstate', { cache: 'no-store' });
         } catch (e) {
             storeState = 'offline'; storeMsg = '连不上后端，本次改动只在内存里';
             return { doc: legacyOrDefault(), migrate: null, legacyCharts: [] };
@@ -742,7 +773,7 @@
             });
         }
     }
-    // 视图状态存档：整份覆盖写到服务端 /api/doc（= content/$appState.json）。
+    // 视图状态存档：整份覆盖写到服务端 /api/viewstate（= content/$appState.json）。
     // 只送 view —— 送达的 doc 里没有 charts 这一半，服务端也会再收敛一次。
     // 静默写：不动"保存中…"（那个状态位只归用户按保存的内容存盘，见 saveDoc），
     // 失败由 storeState 报"存盘失败"。saving 标志也由 saveDoc 独享，这里不碰。
@@ -750,7 +781,7 @@
     async function saveDocToServer() {
         const doc = { v: DOC_V, view: DOC.view || emptyView() };
         try {
-            const res = await fetch('/api/doc', {
+            const res = await fetch('/api/viewstate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(doc),
@@ -2775,7 +2806,10 @@ get: () => spec.dst[spec.key],
     // 每个 stage 只留 $defs.stage.properties 里的键。于是
     //   · 脏判定天然不收 collapsed 这类界面状态（收起一张卡不该被当成"改了链"）
     //   · 写文件（Unsaved 副本 / 正式文件 / 克隆）天然不把界面状态塞进去 ——
-    //     schema 的 stage 是 additionalProperties:false，多写一个键这份文件就是不合法的
+    //     投影只留声明过的键，collapsed 到不了 json 里。
+    //     （注意：这**不是**靠 additionalProperties:false 撑着的 —— 那份闸门已经放开，
+    //       多写的键不再让文件"不合法"，改由基于 schema 的 diff 去提示。挡住界面状态的是上面
+    //       这张投影表本身，两边解耦：校验口径松了，投影口径没变。）
     // 取不到 schema（文件没了 / 不是合法 JSON）时用兜底表，与 schema 当前内容一致。
     const SCHEMA_PATH = 'content/Modules/$schema.json';
     let SCHEMA_TOP = ['title', 'desc', 'stages'];
@@ -2818,8 +2852,8 @@ get: () => spec.dst[spec.key],
     function chartContent(c) { return JSON.stringify(chartPayload(c, true)); }
     // 往级联里**插一级**时造 stage 的唯一入口：形状由投影表定（视图不许自己拼 id/on/p）。
     // 内容默认值只在这里给（on:true / 空 p，键由卡片渲染时按 OPS 参数补），
-    // collapsed 是界面状态 → 单独挂，与 cloneStage 同一口径。
-    function newStage(id, collapsed) { return { ...projectStage({ id, on: true, p: {} }), collapsed: !!collapsed }; }
+    // collapsed 不再是 stage 的字段：它是视图状态，走 view.viewstate（宿主门面 h.cs.*）。
+    function newStage(id) { return projectStage({ id, on: true, p: {} }); }
     // 正式文件（My Modules/）里那份的内容：从 FILES 导出 —— loadTree / upsertItem / putDsp
     // 都会刷新它，所以它始终等于"上次写进文件的内容"。形状与 chartContent 一致才有的比。
     // 先出**对象**（resPayloadOf）、序列化只是它的一个用法：下面诊断要按对象逐层比。
@@ -3583,6 +3617,72 @@ get: () => spec.dst[spec.key],
     function keyOf(ch) { return ch.file || (ch.entry && ch.entry.id) || ''; }
     function isPaused(key) { return !!key && !!(DOC.view && DOC.view.paused.includes(key)); }
     function viewOf() { if (!DOC.view) DOC.view = emptyView(); return DOC.view; }
+
+    /* ---------- 收起态：viewstate 的第一个用例 ----------
+     * collapsed 以前挂在每个 stage 对象上。而 stage 只该有 {id, on, p} —— 于是它两头不讨好：
+     * 要么亲眼看着 UI 状态混进内容仓库（证据还在：content/My Modules/InputSwitch.json、
+     * untitled.json 里就有那批残留），要么刷新即丢。现在它住 view.viewstate，
+     * 与内容两条落点（/api/viewstate vs /api/dsps/*），互不相干。
+     *
+     * 为什么是**按下标的等长布尔数组**，而不是 {id: bool} 或下标集合：
+     * stage 的身份就是它在 stages 里的位置 —— id 是算子**类型**（一条链允许两个 inv），
+     * 所以"哪一级收起了"只能按下标记。数组长度 = 当时的级数，于是它能**自检**：
+     * 长度对不上（内容在别处被改过 / 换了一份草稿）→ 整条丢弃、恢复默认展开。
+     * 收起态是纯装饰，宁可重置，也别串到别的卡片上。
+     * 代价是增删 / 换序必须同步搬这批下标 —— 下面的 insert/remove/swap 就是为此存在的。 */
+    function vsFind(res) {
+        const v = viewOf();
+        return (Array.isArray(v.viewstate) ? v.viewstate : []).find((x) => x && x.res === res) || null;
+    }
+    // null = 这一条还没记过收起态（默认全展开）；有值是定长的布尔表
+    function csArr(res) {
+        const e = vsFind(res);
+        const a = (e && e.patch && Array.isArray(e.patch.collapsed)) ? e.patch.collapsed : null;
+        return a ? a.map((x) => !!x) : null;
+    }
+    // 唯一的写入口。**没变就不落** —— 否则每次重建卡片都触发一次 viewAutoSave，存档被打包风暴。
+    function csWrite(res, arr) {
+        const next = arr.slice(0, MAX_STAGES);
+        const v = viewOf();
+        if (!Array.isArray(v.viewstate)) v.viewstate = [];
+        let e = vsFind(res);
+        if (e) {
+            if (JSON.stringify(e.patch.collapsed) === JSON.stringify(next)) return;
+        } else {
+            if (v.viewstate.length >= VS_MAX_ENTRIES) v.viewstate.shift();
+            e = { res, patch: {} };
+            v.viewstate.push(e);
+        }
+        e.patch.collapsed = next;
+        viewAutoSave();                                    // 只存视图；内容一个字节都不动
+    }
+    const csAt = (res, i) => { const a = csArr(res); return !!(a && a[i]); };
+    function csEnsure(res, n) { const a = csArr(res); return a || Array.from({ length: Math.max(0, n) }, () => false); }
+    function csSet(res, i, v) { const a = csEnsure(res, i + 1); a[i] = !!v; csWrite(res, a); }
+    function csInsert(res, i, v) {
+        const a = csEnsure(res, 0);
+        a.splice(Math.max(0, Math.min(i, a.length)), 0, !!v);
+        csWrite(res, a);
+    }
+    function csRemove(res, i) { const a = csArr(res); if (a && i >= 0 && i < a.length) { a.splice(i, 1); csWrite(res, a); } }
+    function csSwap(res, i, j) {
+        const a = csArr(res);
+        if (!a || i < 0 || j < 0 || i >= a.length || j >= a.length) return;
+        const t = a[i]; a[i] = a[j]; a[j] = t; csWrite(res, a);
+    }
+    // 自检：长度对不上 = 内容被换过 → 这一条作废、按默认展开。没记过的不必造（默认就是全展开）。
+    // n === 0 **一概不动**：0 不代表"内容被换成了空链"，而是"级数还不知道" ——
+    // 编辑器刚挂载、草稿还没装上时，rebuildCards 拿到的就是空数组。
+    // 早先这里照写不误，于是刷新时先被清成 []，装上草稿后又判一次"对不上"写成
+    // [false,false]，再被 viewAutoSave 存回磁盘 —— 自我保护的机制亲手把状态抹掉了。
+    function csFit(res, n) {
+        const a = csArr(res);
+        if (!a || n <= 0) return;
+        if (a.length !== n) {
+            console.warn('[viewstate] 收起态与级数对不上，作废重置：', res, a.length, '→', n);
+            csWrite(res, Array.from({ length: n }, () => false));
+        }
+    }
     function chartsOfKey(key) {
         const out = [];
         if (!key) return out;
@@ -3784,13 +3884,14 @@ get: () => spec.dst[spec.key],
                 if (sp.fractionDigits === 0 && typeof v === 'number') v = Math.round(v);   // 整数参数不存小数
                 p[sp.key] = v;
             }
-            out.push({ id: s.id, on: s.on !== false, p, collapsed: typeof s.collapsed === 'boolean' ? s.collapsed : undefined });
+            out.push({ id: s.id, on: s.on !== false, p });
             if (out.length >= MAX_STAGES) break;   // 存档里塞了超长链：截断，不给页面无限渲染的机会
         }
         return out;
     }
-    // 收起态缺省：只展开末级，其余中间级全部收起。已有明确布尔值的一律沿用（尊重用户改过的）。
-    // 输入级(k=0)不属于"级"，它的收起态不落盘、随会话保留在卡片 class 上。
+    // 收起态不再经过这里：sanitizeStages 产的是**内容**，而它是视图状态（view.viewstate，按下标记的
+    // 等长布尔数组）。存档里那批写进 stage 的老 collapsed 由此一并丢掉 —— 它不是内容，留着只会串
+    // （"这段呀的默认展开/收起"这类引导由视图在插入时自己给，见 dspeditview 的 insertStage）。
     // ---------- 右栏编辑器 dspEditorView：一份关联草稿，保存才写回 ----------
     // 编辑目标只有一种：「我的模块」（content/My Modules/<id>.json）。
     // 草稿按 id 存在 drafts 里，保存后写回 DOC + 落盘文件；切换不清，切走切回两边改动各自留着。
@@ -4382,6 +4483,12 @@ get: () => spec.dst[spec.key],
         stageCtx: (stages, idx) => stageCtxFn({ stages }, idx),
         // 插一级时造 stage 的唯一入口（形状由 schema 投影表定，视图别自己拼 id/on/p）
         newStage,
+
+        // ---- 收起态：视图状态，不属于内容 ----
+        // res 传内容路径（视图里的 p.key），下标一律 0 基 —— stage 的身份就是它在 stages 里的位置。
+        // set/insert/remove/swap 自带存档（走 viewAutoSave）：视图不用替用户判断脏不脏，
+        // 内容也绝不会因为"收起一张卡"被判成改过。
+        cs: { at: csAt, set: csSet, insert: csInsert, remove: csRemove, swap: csSwap, fit: csFit },
 
         // ---- 参数条 / 播放 / 暂停快照 ----
         buildParams, chartParamSpecs, pipeSummary, fmtParams, ordLabel,

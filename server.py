@@ -1344,7 +1344,7 @@ def api_capture():
     return jsonify({"ok": True, "label": _source_label(st), **st})
 
 
-@app.route("/api/doc", methods=["GET"])
+@app.route("/api/viewstate", methods=["GET"])
 def api_doc_get():
     """读视图状态存档。不存在返回 exists:false（前端退回出厂配置），损坏则返回 500 而不是空文档。
 
@@ -1365,7 +1365,7 @@ def api_doc_get():
     return jsonify({"exists": True, "doc": _doc_view_only(doc), "path": DOC_PATH})
 
 
-@app.route("/api/doc", methods=["POST"])
+@app.route("/api/viewstate", methods=["POST"])
 def api_doc_post():
     """整份覆盖写回（内容只有视图状态这一块）。前端已做清洗，这里只兜住非法体与超大体积。
 

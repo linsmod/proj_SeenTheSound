@@ -80,7 +80,10 @@
             const addBtn = mkBtn('+ 加一级', '在链尾追加一级（上限 8 级，12 音级 × 250 点远超够用）；想插在中间就点某一级卡头的「+」', (ev) => openInsertMenu(ev, -1), 'edit-only');
             mkBtn('清空', '清空级联 = 不做任何变换（保存后该格将与 0 号输入同图）', () => {
                 const d = E().draft(p.key); if (!d) return;
-                d.stages.length = 0; inst.sync(true);
+                d.stages.length = 0;
+                // 收起态不在这儿动：csFit 对 n=0 一概不动（0 表示"级数未知"，不是"空链"）。
+                // 真清空之后再加级，长度自检会自然把旧的那条作废。
+                inst.sync(true);
             }, 'edit-only');
 
             const charts = document.createElement('div'); charts.className = 'lcharts';
@@ -108,11 +111,14 @@
                 inst.cards = [];
                 charts.textContent = '';
                 const last = S.length;
+                // 长度自检：记着的收起态若与当前级数对不上（内容在别处改过 / 换了草稿），整条作废、全展开。
+                h.cs.fit(p.key, last);
                 const ops = h.ops();
                 // 只画第 1..N 级（第 0 级是原始输入，不在这里重复出图）
                 for (let k = 1; k <= last; k++) {
                     const st = S[k - 1];
-                    const collapsed = !!st.collapsed;    // 存档里 collapsed 是 true 才收起；缺省（undefined）= 展开
+                    // 收起态住在 view.viewstate：stage 对象上已经没有这个字段了。没记过 = 展开。
+                    const collapsed = h.cs.at(p.key, k - 1);
                     const card = document.createElement('div');
                     card.className = 'lcard' + (collapsed ? ' collapsed' : '');
 
@@ -149,20 +155,25 @@
                         opsBox.appendChild(b);
                         return b;
                     };
+                    // 换序同理：收起位是跟着位置走的（记住的是"这一格"，不是"这个算子"）
                     mkOp('↑', '上移一级（改变执行顺序）', () => {
                         if (k <= 1) return;
                         [S[k - 2], S[k - 1]] = [S[k - 1], S[k - 2]];
+                        h.cs.swap(p.key, k - 2, k - 1);
                         sync(true);
                     }).disabled = k === 1;
                     mkOp('↓', '下移一级（改变执行顺序）', () => {
                         if (k > last) return;
                         [S[k], S[k - 1]] = [S[k - 1], S[k]];
+                        h.cs.swap(p.key, k - 1, k);
                         sync(true);
                     }).disabled = k === last;
                     // 插入：与"上移下移"互补 —— 那两个只换位置，这个才改级数。
                     // 不弹模态：就地弹出算子菜单（与卡头"换算子"同一个 GroupedMenu 浮层、同一份清单），贴点击位置弹
                     mkOp('+', '在这一级之前插入一级（弹出算子菜单，点一下就插到这里）', (ev) => openInsertMenu(ev, k - 1));
-                    mkOp('✕', '删除这一级', () => { S.splice(k - 1, 1); sync(true); }, 'del');
+                    // 删一级要连带搬走它的收起位：下标会跟着移位，少搬一步就整串错位
+                    // （第 3 级的状态掉到第 4 级头上）
+                    mkOp('✕', '删除这一级', () => { S.splice(k - 1, 1); h.cs.remove(p.key, k - 1); sync(true); }, 'del');
                     hd.appendChild(opsBox);
 
                     const bd = document.createElement('div');
@@ -190,9 +201,12 @@
                         card, caret, opEl, enEl: en, selEl: sel, labK: k, editOut: true,
                     };
                     caret.addEventListener('click', () => {
-                        st.collapsed = !st.collapsed;
+                        h.cs.set(p.key, k - 1, !h.cs.at(p.key, k - 1));   // 视图状态自带存档，内容不被判脏
+                        // **先把 ch.hidden 按新状态刷一遍，再重量画布**：下面那行读的正是 ch.hidden。
+                        // 早先这一步漏了（applyCollapse 只在末尾的 label() 里做），
+                        // 于是量尺寸读到的是点击**之前**的值 —— 展开一路恰好跳过量宽（ch.hidden 还是 true），
+                        // ch.w 停在建卡时的 0，body 打开了画布却没有宽度，看上去就是"点了没反应"。
                         applyCollapse(ch);
-                        E().dirty();                                        // 收起态是界面状态：记在草稿上，但不算内容（chartContent 按 schema 只收 id/on/p）
                         if (!ch.hidden) ch.w = h.fitCanvas(pcv, CARD_C_H);   // 收起时 display:none 无布局宽度，展开必须重量
                         label();                                           // 收起后头部仍要显示 title + 参数 hint
                     });
@@ -204,12 +218,12 @@
                 label();
             }
 
-            // 收起态只由各级的 collapsed 决定。越界保护：cards 与当前级联由 rebuild 保持同长，
+            // 收起态只由 view.viewstate 里那条数组决定。越界保护：cards 与当前级联由 rebuild 保持同长，
             // 这里再兜一层 —— 任何漏 rebuild 的路径都只该丢一张图，不该把整页打挂
             function applyCollapse(ch) {
                 const st = ch.stagesRef[ch.labK - 1];
                 if (!st) { ch.hidden = true; return; }
-                ch.card.classList.toggle('collapsed', !!st.collapsed);
+                ch.card.classList.toggle('collapsed', h.cs.at(p.key, ch.labK - 1));
                 ch.hidden = ch.card.classList.contains('collapsed');
             }
             // 只刷 hint / 勾选 / skip 标记，不重建 DOM（拖参数滑杆、启停切换时用）
@@ -273,9 +287,12 @@
                 // 插入位再钳一次：菜单开着的时候链可能被改过（卡头换算子 / 删除都重建卡片）
                 const pos = Math.max(0, Math.min(at, S.length));
                 // 新增的一级默认收起：它在链中间/末尾但不是"末级默认展开"那条，除非整条链只有它
-                // （对象字面量先求值后 splice，所以这里 S.length 还是插入前的级数）
-                // stage 形状由宿主按投影表造（视图不拼 id/on/p）
-                S.splice(pos, 0, h.newStage(id, S.length !== 0));
+                // （这一句要在 splice 之前求值，那时 S.length 还是插入前的级数）
+                const autoCollapse = S.length !== 0;
+                // stage 形状由宿主按投影表造（视图不拼 id/on/p）：{id,on,p}，一个视图字段都不带。
+                // 收起位是同一批下标，同一个 pos 一并插进去 —— 后面的级照旧保住各自的状态。
+                S.splice(pos, 0, h.newStage(id));
+                h.cs.insert(p.key, pos, autoCollapse);
                 sync(true);
             }
 
@@ -286,7 +303,7 @@
                 if (!host.isConnected || host.hidden) return;
                 for (const ch of inst.cards) {
                     const st = ch.stagesRef[ch.labK - 1];
-                    if (st && st.collapsed && !ch.hidden) ch.hidden = true;
+                    if (st && h.cs.at(p.key, ch.labK - 1) && !ch.hidden) ch.hidden = true;
                 }
             }
 
