@@ -10,7 +10,8 @@
  *     { type: 'NumberBox', fractionDigits: 0, step: 1,
  *       min: 1, max: (ctx) => 12,          // fn 边界：UI 重建时求值一次，静态层跳过钳位
  *       shiftStepFactor / ctrlStepFactor / midClickReset: true|false|fn }  // 未实现键按预设继承
- *   type ∈ 'range'（滑杆，浮点）| 'number'（数字框）| 'select'（下拉，配 options）；
+ *   type ∈ 'range'（滑杆，浮点）| 'number'（数字框）| 'select'（下拉，配 options）
+ *       | 'radio'（单选按钮组，配 options；2~4 个互斥项，比下拉少点一次）；
  *   'int' 视为 number + fractionDigits 0（老写法兼容，不建议再写）。
  *
  * 归一产物 normalizeParam(s)：
@@ -51,7 +52,7 @@
         let type = s.type || 'range';
         const c = (s.control && typeof s.control === 'object') ? s.control : {};
         if (type === 'int') type = 'number';                 // 老写法兼容：整数用 fractionDigits:0 表达
-        if (type !== 'number' && type !== 'select') type = 'range';
+        if (type !== 'number' && type !== 'select' && type !== 'radio') type = 'range';
 
         const first = (a, b) => (a !== undefined) ? a : b;
         const min = first(c.min, s.min != null ? s.min : null);
@@ -61,7 +62,8 @@
         if (typeof fractionDigits !== 'number' || !isFinite(fractionDigits)) fractionDigits = 2;
         fractionDigits = Math.max(0, Math.round(fractionDigits));
 
-        const widget = first(c.type, type === 'range' ? 'range' : (type === 'select' ? 'select' : 'NumberBox'));
+        const widget = first(c.type, type === 'range' ? 'range'
+            : type === 'select' ? 'select' : type === 'radio' ? 'RadioList' : 'NumberBox');
 
         let def = first(s.def, first(s.default, 0));
         if (typeof def === 'number') {                        // 静态边界是 fn 时跳过钳位（运行期算子自己兜底）

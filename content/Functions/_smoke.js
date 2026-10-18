@@ -527,11 +527,13 @@ console.log('TopK 沿轴 dim');
   ok('单帧版无 dim 参数', !getFunction('TopK').paramSchema.some((p) => p.name === 'dim'));
 }
 
-/* ---------- N. MinMaxBand：帧内归约成 [min, max] ---------- */
+/* ---------- N. MinMaxBand：帧内归约成 [min, max] 或极差一行（默认后者） ---------- */
 console.log('MinMaxBand / 帧内归约');
 {
   const mm = getFunction('minmaxband');
-  const run = (arr) => runChain([{ mod: mm, inst: {} }], arr);
+  const runOut = (out, arr) => runChain([{ mod: mm, inst: out ? { args: { out } } : {} }], arr);
+  const run = (arr) => runOut('minMax', arr);          // 两行口径
+  const runD = (arr) => runOut(null, arr);              // 缺省 = 默认口径（delta）
 
   const r = run(Float64Array.from([0.3, 0.9, 0.1, 0.5, 0.7, 0.2, 0.4, 0.6, 0.8, 0.05, 0.25, 0.65]));
   ok('整帧归约成 2 个数 [min, max]', eq(Array.from(r.out), [0.05, 0.9]), Array.from(r.out));
@@ -549,7 +551,7 @@ console.log('MinMaxBand / 帧内归约');
 
   // 幂等：对 [min, max] 再归约一次还是它自己（重复插一级不会跑偏）
   const again = runChain(
-    [{ mod: mm, inst: {} }, { mod: mm, inst: {} }],
+    [{ mod: mm, inst: { args: { out: 'minMax' } } }, { mod: mm, inst: { args: { out: 'minMax' } } }],
     Float64Array.from([0.2, 0.6, 0.9]),
   );
   ok('对自身再归约一次 = 幂等', eq(Array.from(again.out), [0.2, 0.9]), Array.from(again.out));
@@ -557,9 +559,27 @@ console.log('MinMaxBand / 帧内归约');
   // 无跨帧状态 → 不该被页面判成 needsFs（那会让旧整窗路径失去可比性）
   ok('无跨帧状态（源码不引用 fs → 不标 needsFs）', !/\bfs\b/.test(String(mm.f)));
 
-  // 出口长度固定 2，与输入长度无关
-  ok('输入长度无关，出口恒 2',
+  // 出口长度只由 out 口径决定，与输入长度无关
+  ok('输入长度无关，minMax 恒 2 行',
     run(Float64Array.from([0.1, 0.2])).out.length === 2 && r.out.length === 2);
+
+  // ---- out 参数：delta（默认，一行极差） / minMax（两行）----
+  const outSchema = mm.paramSchema.find((p) => (p.name || p.key) === 'out');
+  ok('out 是枚举参数且默认 delta',
+    !!outSchema && (outSchema.default || outSchema.def) === 'delta' && outSchema.type === 'radio',
+    outSchema);
+  const d = runOut('delta', Float64Array.from([0.3, 0.9, 0.1, 0.5]));
+  ok('out=delta 出 1 行极差 mx−mn', d.out.length === 1 && Math.abs(d.out[0] - 0.8) < 1e-12, Array.from(d.out));
+  ok('out=delta 仍带轴名 band + 行名 delta',
+    d.out.dims && d.out.dims[0] === 'band' && eq(d.out.coords, ['delta']),
+    { dims: d.out.dims, coords: d.out.coords });
+  ok('out=delta 全 NaN / 空帧 → [0]', eq(Array.from(runOut('delta', Float64Array.from([NaN, NaN])).out), [0]));
+  const dDef = runD(Float64Array.from([0.1, 0.4]));
+  ok('不给 out（走默认值）= delta 一行',
+    dDef.out.length === 1 && Math.abs(dDef.out[0] - 0.3) < 1e-12, Array.from(dDef.out));
+  ok('out=minMax 显式给值出两行', eq(Array.from(runOut('minMax', Float64Array.from([0.1, 0.4])).out), [0.1, 0.4]));
+  ok('out 非法值兜底成 minMax（两行）',
+    runOut('nope', Float64Array.from([0.1, 0.4])).out.length === 2);
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}。`);

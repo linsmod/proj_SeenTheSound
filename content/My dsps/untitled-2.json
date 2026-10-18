@@ -8,15 +8,10 @@
       "p": {}
     },
     {
-      "id": "TopKBatch",
+      "id": "minmaxband",
       "on": true,
       "p": {
-        "K": 4,
-        "agg": "max",
-        "dim": "ch",
-        "span": 25,
-        "spanMode": "num",
-        "emit": "keep"
+        "out": "delta"
       }
     }
   ]

@@ -32,6 +32,9 @@
     .ctl { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #8fa2c8; white-space: nowrap; }
     .ctl input[type=range] { width: 90px; accent-color: #4ae0ff; }
     .ctl select { background: #0a1022; color: #bcc8e8; border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; font-size: 12px; }
+    .ctl .rd { display: inline-flex; align-items: center; gap: 8px; }
+    .ctl .rd .rdi { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+    .ctl .rd input[type=radio] { accent-color: #4ae0ff; margin: 0; }
     .ctl .v { min-width: 36px; color: #e8eefc; font-variant-numeric: tabular-nums; }
     /* 全局图例：12 音级配色只画一次，各图不再逐线渲染音名（否则 8×12 个小字互相压叠）。
        放在顶栏最右上角，**每项内部竖排**（色块在上、音名在下）—— 单项只有 ~15px 宽，
@@ -354,6 +357,7 @@
 <script src="/content/UIControls/UIControls.js"></script>
 <script src="/content/UIControls/NumberBox.js"></script>
 <script src="/content/UIControls/DropdownList.js"></script>
+<script src="/content/UIControls/RadioList.js"></script>
 <script src="/content/UIControls/InputSourcePicker.js"></script>
 <!-- 数据面缓冲：注册表 → 各缓冲模块（一个文件一个缓冲；页面的列节拍/随流分发见 connectSSE/updateBuffers） -->
 <script src="/content/Buffers/Buffers.js"></script>
@@ -502,11 +506,14 @@
     const FILE_KEY_RE = /^content\/(?:[^/]+\/)*[^/]+\.(?:json|cmpv)$/;
     const DIR_KEY_RE = /^content\/(?:[^/]+\/)*$/;
     // 注册表源码文件（实体）与其下的虚拟叶子：key 形如 content/Functions/Lowpass.js#lowpass。
-    // 三个注册表同一套玩法：Functions（算子，OPS）/ UIControls（参数控件，WIDGETS）/ Buffers（数据面）
+    // 四个注册表同一套玩法：Functions（算子，OPS）/ UIControls（参数控件，WIDGETS）/ Buffers（数据面）/ Views（面板视图）
     const FN_DIR = 'content/Functions/';
     const UIC_DIR = 'content/UIControls/';
     const BUF_DIR = 'content/Buffers/';
-    const SRC_DIRS = [FN_DIR, UIC_DIR, BUF_DIR];
+    const VIEW_DIR = 'content/Views/';
+    // **四个目录都要在**：少了谁，谁的 src 节点与 '#'-key 就过不了下面两个判定，
+    // viewerOf 会把虚拟叶子当普通内容文件 → renderOne 拿 "…/x.js#id" 去 /api/item 取（服务端 400）。
+    const SRC_DIRS = [FN_DIR, UIC_DIR, BUF_DIR, VIEW_DIR];
     const isFnKey = (k) => typeof k === 'string' && SRC_DIRS.some((d) => k.startsWith(d)) && k.indexOf('#') > 0;
     const fnIdOf = (k) => k.slice(k.indexOf('#') + 1);
     // 源码文件本体（无 '#'）：没有绑视图的文件 → 默认文本视图
@@ -924,7 +931,7 @@
         ch.lastSeq = chartSeq;
     }
     // ---------- 参数控件工厂（可复用：fn/norm 只声明 params spec 即得控件，防代码膨胀） ----------
-    // specs: [{key,label,type:'range'|'number'|'select',min,max,step,def,options,dst}]
+    // specs: [{key,label,type:'range'|'number'|'select'|'radio',min,max,step,def,options,dst}]
     //   dst = 参数写入的目标对象（如某一级 stage.p）；onChg 修改后回调（刷新管道摘要等）
     //   ctxFn = fn 边界 / fn options 的求值上下文（缺省 = 当前帧 12 音级，按全局输入源取）
     function buildParams(container, specs, onChg, ctxFn) {
@@ -933,7 +940,13 @@
             // 幂等：只在缺键时填默认值。实验台每次重绘都会重跑本函数，
             // 若每次都重置，用户调好的参数会被旁路的改动（停用/换序）冲掉。
             if (!(spec.key in spec.dst)) spec.dst[spec.key] = spec.def;
-            const lab = document.createElement('label');
+            // 声明了组件库控件（DropdownList / RadioList / InputSourcePicker…）→ 优先走组件，
+            // 盖过 type:'select' 的原生分支（原生 select 只是没装组件库时的兜底画法）
+            const wfn = (spec.widget && spec.widget !== 'select' && spec.widget !== 'range')
+                ? UIControls.WIDGETS[spec.widget] : null;
+            // 成组控件（radio 一族）自带每项的 <label>：外层只能用 <div>，label 不可嵌套
+            const isGroup = !!(wfn && wfn.group);
+            const lab = document.createElement(isGroup ? 'div' : 'label');
             lab.className = 'ctl';
             lab.textContent = spec.label + ' ';
             const fmt = (v) => UIControls.fmt(v, spec.fractionDigits);
@@ -942,10 +955,6 @@
             // 统一写回入口：无论控件是原生 input 还是组件，都从这一处改 dst + 刷显示 + 通知
             const commit = (v) => { spec.dst[spec.key] = v; valEl.textContent = describe ? describe(v) : fmt(v); if (onChg) onChg(); };
             let input;
-            // 声明了组件库控件（DropdownList / InputSourcePicker…）→ 优先走组件，
-            // 盖过 type:'select' 的原生分支（原生 select 只是没装组件库时的兜底画法）
-            const wfn = (spec.widget && spec.widget !== 'select' && spec.widget !== 'range')
-                ? UIControls.WIDGETS[spec.widget] : null;
             if (wfn) {
                 const w = wfn(spec, {
 get: () => spec.dst[spec.key],
@@ -954,7 +963,8 @@ get: () => spec.dst[spec.key],
             });
                 describe = w.describe || null;
                 input = w.el;
-            } else if (spec.type === 'select') {
+            } else if (spec.type === 'select' || spec.type === 'radio') {
+                // radio 的组件没载入时的兜底画法：退化成一个原生下拉（同为枚举，语义不丢）
                 describe = (v) => { const o = UIControls.staticOptions(spec).find((o) => o.v === v); return o ? o.t : String(v); };
                 input = document.createElement('select');
                 for (const o of UIControls.staticOptions(spec)) {
@@ -1003,7 +1013,7 @@ get: () => spec.dst[spec.key],
             valEl.className = 'v';
             valEl.textContent = describe ? describe(spec.dst[spec.key]) : fmt(spec.dst[spec.key]);
             lab.appendChild(input);
-            lab.appendChild(valEl);
+            if (!isGroup) lab.appendChild(valEl);   // 成组控件自己就显示着当前项（radio 已高亮），不再挂值标签
             container.appendChild(lab);
         }
     }
@@ -1464,7 +1474,9 @@ get: () => spec.dst[spec.key],
             const d = (Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX) * k;
             if (!d) return;
             ev.preventDefault();
-            host.scrollLeft += d;
+            // 方向是**反的**（-d 而不是 +d）：跟内容区一列的自然滚动一致 ——
+            // 滚轮往下推，标签内容往左走（scrollLeft 减小），手指"推"的方向和看到的方向同号。
+            host.scrollLeft -= d;
         }, { passive: false });
         let sig = '';
         return function renderTabs(force) {
@@ -1892,7 +1904,7 @@ get: () => spec.dst[spec.key],
                 put(sp.label);
                 put(sp.type + (sp.widget && sp.widget !== 'NumberBox' && sp.widget !== 'select' ? ` (${sp.widget})` : ''), true);
                 put(JSON.stringify(sp.def));
-                put(sp.type === 'select'
+                put((sp.type === 'select' || sp.type === 'radio')
                     ? (UIControls.staticOptions(sp).map((o) => o.v).join(' | ') || '（选项由宿主动态提供）')
                     : [sp.min, sp.max].filter((x) => x != null).join(' ~ ') + (sp.step != null ? ` 步进${sp.step}` : ''));
             }
@@ -2366,6 +2378,9 @@ get: () => spec.dst[spec.key],
     async function getItem(file) {
         const hit = itemOf(file) || fileCache.get(file);
         if (hit) return hit;
+        // 只有内容条目（.json / .cmpv）才在磁盘上；虚拟叶子（…/x.js#id）与源码文件不是条目，
+        // 拿它们问 /api/item 只会换一个 400（它们该走 fnview / srcview，不走这里）
+        if (!isFileKey(file)) return null;
         try {
             const res = await fetch('/api/item?path=' + encodeURIComponent(file), { cache: 'no-store' });
             if (!res.ok) return null;
@@ -3117,9 +3132,10 @@ get: () => spec.dst[spec.key],
             const op = OPS[s.id];
             const p = (s.p && typeof s.p === 'object') ? { ...s.p } : {};
             for (const sp of op.params) {
-                // 下拉参数是字符串：有 options 白名单就只认声明的值；没有（如 InputSourcePicker，
+                // 下拉/单选参数是字符串：有 options 白名单就只认声明的值；没有（如 InputSourcePicker，
                 // 选项随流动态生成）就原样保留 —— 运行期 chartSrcOf 会再按注册表校验一次
-                if (sp.type === 'select') {
+                // （radio 与 select 同为枚举，走同一条分支）
+                if (sp.type === 'select' || sp.type === 'radio') {
                     let v = p[sp.key];
                     // 白名单只认**静态数组** options；函数形式的（如 TopK 的 dim 从值的 dims 枚举）
                     // 与 InputSourcePicker 一样：选项由宿主动态给，这里原样保留运行期再兜底

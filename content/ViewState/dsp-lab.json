@@ -27,15 +27,10 @@
           "p": {}
         },
         {
-          "id": "TopKBatch",
+          "id": "minmaxband",
           "on": true,
           "p": {
-            "K": 4,
-            "agg": "max",
-            "dim": "ch",
-            "span": 25,
-            "spanMode": "num",
-            "emit": "keep"
+            "out": "delta"
           }
         }
       ]
@@ -206,30 +201,24 @@
       "content/Functions/Rescale.js",
       "content/Functions/Inv.js",
       "content/Functions/Log.js",
-      "content/Buffers/",
-      "content/Views/",
-      "content/ViewState/",
       "content/UIControls/DropdownList.js",
       "content/Functions/Id.js",
       "content/Functions/TopK.js",
-      "content/Compares/",
       "content/Buffers/gate.grid.js",
       "content/Buffers/sfm.matrix.js",
       "content/Buffers/spec.fft.js",
       "content/Buffers/spec.raw.js",
       "content/Buffers/wave.pcm.js",
-      "content/Templates/",
-      "content/My dsps/"
+      "content/ViewState/",
+      "content/Views/",
+      "content/Views/textview.js",
+      "content/Views/bufview.js"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/UIControls/NumberBox.js#NumberBox",
-              "content/My dsps/",
-              "content/Snapshots/content_My_dsps_untitled-9.json.json",
-              "content/Buffers/wave.pcm.js",
               "content/Compares/untitled.cmpv",
               "content/Compares/",
               "content/Buffers/wave.pcm.js#wave.pcm",
@@ -249,9 +238,13 @@
               "content/My dsps/InputSwitch.json",
               "content/My dsps/untitled-2.json",
               "content/My dsps/untitled-3.json",
-              "content/Templates/"
+              "content/Templates/",
+              "content/Views/bufview.js",
+              "content/Views/textview.js",
+              "content/Views/textview.js#srcview",
+              "content/Views/bufview.js#bufview"
             ],
-            "active": "content/My dsps/untitled-2.json",
+            "active": "content/Views/textview.js#srcview",
             "size": 1
           }
         ],
@@ -271,7 +264,7 @@
     "render": {
       "content/My dsps/InputSwitch.json": "table",
       "content/My dsps/untitled-10.json": "bandwidth",
-      "content/My dsps/untitled-2.json": "singleframe",
+      "content/My dsps/untitled-2.json": "wave",
       "content/My dsps/untitled.json": "line",
       "content/Templates/inv+log+rescale.json": "line",
       "content/Templates/inv+pow+rescale.json": "line",
