@@ -60,11 +60,31 @@
             const descEl = document.createElement('textarea');
             descEl.className = 'dsc'; descEl.rows = 1; descEl.maxLength = 400;
             descEl.placeholder = '说明（鼠标悬停中间卡片时显示）';
-            descEl.addEventListener('input', () => { const d = E().draft(p.key); if (!d) return; d.desc = descEl.value.slice(0, 400); E().dirty(); });
-            titleEl.addEventListener('input', () => { const d = E().draft(p.key); if (!d) return; d.title = titleEl.value.slice(0, 60); E().dirty(); });
+            // 改标题/说明也要走 sync：横幅的显隐取决于"有没有待保存改动"，只 dirty() 不够
+            descEl.addEventListener('input', () => { const d = E().draft(p.key); if (!d) return; d.desc = descEl.value.slice(0, 400); sync(false); });
+            titleEl.addEventListener('input', () => { const d = E().draft(p.key); if (!d) return; d.title = titleEl.value.slice(0, 60); sync(false); });
 
             const pipe = document.createElement('div'); pipe.className = 'pipe';
             const cv = document.createElement('canvas'); cv.className = 'mx';
+
+            /* 只读来源提示：**浮在 pane 内**的 NoticeBar 控件（不占布局，不挤动编辑器排版）。
+             * 两份状态挂在 pane 上（p._roDismissed / p._roArmed）：
+             *   · 它描述的是"这个 pane 的打开目标"（来源只读、是否已按过保存），不是编辑器内容；
+             *   · 视图会被 paneMount 重建，挂在闭包里的"已关闭/已点亮"会被重置；
+             *   · 页面在保存时也要点亮它 —— 双方经同一个对象交接，不用互相暴露方法。
+             * 只读会话本来就是会话级的（不落盘），所以这两份状态也不必写进 $appState.json。 */
+            const NoticeBar = (window.UIControls && UIControls.WIDGETS) ? UIControls.WIDGETS.NoticeBar : null;
+            const roBar = NoticeBar ? NoticeBar(
+                { text: '', actionText: '另存为…', actionTitle: '把当前内容存成一条新的「我的模块」（模板本身不动）', dismissTitle: '关掉这条提示（本次会话内不再显示）' },
+                {
+                    onAction: () => { if (h.edit.saveAs) h.edit.saveAs(p.key); },
+                    onDismiss: () => { p._roDismissed = true; p._roArmed = false; },
+                },
+            ) : null;
+            if (roBar) {
+                host.style.position = 'relative';      // 控件的定位祖先 = 这个 pane（只在编辑器上设，不动全局）
+                host.appendChild(roBar.el);
+            }
 
             const tools = document.createElement('div'); tools.className = 'ltools';
             const mkBtn = (txt, title, fn, cls) => {
@@ -247,6 +267,18 @@
                 const d = E().draft(p.key);
                 pipe.textContent = d ? h.pipeSummary({ stages: d.stages }) : '';
                 out.hidden = !d;                 // 空态时画布不参与绘制（display:none 画了也白画）
+                // 只读来源提示条：readonly / from 由 draftOf 的 cloneEntry 一路带过来，
+                // 另存为成功之后页面会把它们摘掉并再 sync 一次，提示自然消失。
+                // 只在**有待保存的改动**或**按过保存**时出现：刚打开、什么都没改就不占地方
+                // （否则"打开一个模板"就先挂一条警告，反而像出错了）。
+                const ro = (d && d.readonly) ? String(d.from || '') : '';
+                const needSave = !!(h.edit.dirtyOf && h.edit.dirtyOf(p.key));
+                if (roBar) {
+                    // 只留一句：来源路径在标题下方/树里都看得到，不必在提示条里再念一遍
+                    if (ro) roBar.set('文件只读，你可以另存为');
+                    if (ro && !p._roDismissed && (needSave || !!p._roArmed)) roBar.show();
+                    else roBar.hide();
+                }
                 if (d) {
                     ordEl.textContent = E().ordOf(d.id);
                     // 正在输入的那个框跳过回写，避免打字被自己打断
