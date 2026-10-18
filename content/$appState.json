@@ -46,7 +46,9 @@
       "content/Views/dspeditview.js",
       "content/Devices/",
       "content/My Modules/",
-      "content/Modules/"
+      "content/Modules/",
+      "content/Captures/",
+      "content/Buffers/"
     ],
     "panels": {
       "center": {
@@ -57,9 +59,11 @@
               "content/Modules/inv+rank.json",
               "content/Modules/inv+rescale.json",
               "content/Modules/inv.json",
-              "content/Modules/inv+log+rescale.json"
+              "content/Modules/inv+log+rescale.json",
+              "content/Captures/",
+              "content/Buffers/"
             ],
-            "active": "content/Modules/inv+rank.json",
+            "active": "content/Buffers/",
             "size": 1
           }
         ],

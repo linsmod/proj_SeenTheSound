@@ -35,6 +35,7 @@
 .sfd-mask[hidden] { display: none; }
 .sfd-panel { box-sizing: border-box; background: #0e1630; color: #bcc8e8; border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; padding: 14px 16px 12px; min-width: 340px; max-width: 460px; box-shadow: 0 12px 40px rgba(0,0,0,0.6); }
 .sfd-t { font-size: 14px; font-weight: 700; color: #e8eefc; margin-bottom: 6px; }
+.sfd-notice { margin: -2px 0 8px; padding: 5px 8px; border-radius: 5px; background: rgba(255,179,71,0.10); border: 1px solid rgba(255,179,71,0.35); color: #ffcf8a; font-size: 11px; line-height: 1.4; }
 .sfd-lab { font-size: 11px; color: #8fa2c8; margin-bottom: 4px; font-family: Consolas, monospace; }
 .sfd-input { width: 100%; box-sizing: border-box; background: #070c1a; color: #e8eefc; border: 1px solid rgba(255,255,255,0.25); border-radius: 4px; padding: 5px 7px; font: 12px/1.4 Consolas, monospace; }
 .sfd-input:focus { outline: none; border-color: #4ae0ff; }
@@ -94,6 +95,14 @@
             t.className = 'sfd-t';
             t.textContent = S.title || '保存为';
 
+            // 宿主可以把"屏幕上那条浮动提示"并进来（同一条消息只说一次，别浮着一条又弹一个框）
+            let notice = null;
+            if (S.notice) {
+                notice = document.createElement('div');
+                notice.className = 'sfd-notice';
+                notice.textContent = String(S.notice);
+            }
+
             const lab = document.createElement('div');
             lab.className = 'sfd-lab';
             const dir = S.dir || '';
@@ -148,7 +157,9 @@
                 else if (ev.key === 'Escape') { ev.preventDefault(); finish(null); }
             });
 
-            panel.append(t, lab, input, err, foot);
+            panel.append(t);
+            if (notice) panel.appendChild(notice);
+            panel.append(lab, input, err, foot);
             host.appendChild(panel);
             host.hidden = false;
             input.focus();

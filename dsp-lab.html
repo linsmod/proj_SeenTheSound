@@ -26,7 +26,11 @@
     }
     .topbar .t { font-weight: 700; }
     .topbar a { color: #8fa2c8; font-size: 12px; }
-    .status { color: #8fa2c8; font-size: 12px; }
+    /* 定宽数字靠"空格补位"，而补位只在等宽字形里成立 —— 界面字体里 9 与 16 宽度不同，
+       tabular-nums 也未必被中文字体实现。所以数字段单独走 .num 的等宽字体，
+       标签与单位仍用界面字体。pre-wrap 让补出来的空格真的显示。 */
+    .status { color: #8fa2c8; font-size: 12px; white-space: pre-wrap; }
+    .status .num { font-family: Consolas, "Cascadia Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
     /* 参数条与控件（可复用：buildParams 按 spec 渲染，图表不手写控件） */
     .pbar { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
     .ctl { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #8fa2c8; white-space: nowrap; }
@@ -1291,6 +1295,10 @@ get: () => spec.dst[spec.key],
     const PIPE = { cms: null, transport: null, parse: null, decode: null, tick: null, winMs: null };
     const ema = (old, v) => (old == null ? v : old + 0.1 * (v - old));
     const fmtMs = (v) => (v == null ? '—' : Math.round(v));
+    // 定宽毫秒数：左补空格到固定字符数，并把这一段包进 .num（等宽字体）——
+    // 空格补位只有在**每字符同宽**时才真的对齐，界面字体靠不住（tabular-nums 也未必实现）。
+    // 既然数字已是等宽字形，3 位就够（0~999ms 覆盖全部正常值），不必再留第 4 格空位。
+    const fmtMsFixed = (v, w = 3) => `<span class="num">${(v == null ? '—' : String(Math.round(v))).padStart(w, ' ')}</span>`;
     const tsArr = new Float64Array(CHART_N);     // tsArr[绝对列] = 该列数据的 SSE 帧到达时刻（epoch ms）
     const twArr = new Float64Array(CHART_N);     // twArr[绝对列] = 该列被列节拍消费（writeColumn）的时刻
     let lastMsgArr = 0;                          // 最近一帧的到达时刻（落格归属用）
@@ -1331,8 +1339,11 @@ get: () => spec.dst[spec.key],
                 for (let i = 0; i < bin.length; i++) binFreqs[i] = (i + 0.5) * msg.binHz;
             }
             PIPE.decode = ema(PIPE.decode, performance.now() - t1);
-            statusEl.textContent = `${(msg.kind || 'fft').toUpperCase()} · ${binFreqs.length}bin · ${msg.fps}fps`
-                + ` · 传${fmtMs(PIPE.transport)} 解${fmtMs(PIPE.decode)} 格${fmtMs(PIPE.tick)}ms`;
+            // 全称 + 定宽：单字（传/解/格）省不了几个像素，却要靠上下文猜；数字段定宽后不再抖。
+            // 这里必须用 innerHTML：数字要包进 .num（等宽字体）才真对齐；kind / fps 先滤成安全字符。
+            const kind = String(msg.kind || 'fft').replace(/[^A-Za-z0-9_-]/g, '').toUpperCase() || 'FFT';
+            statusEl.innerHTML = `${kind} · ${binFreqs.length}bin · ${Number(msg.fps) || 0}fps`
+                + ` · 传输${fmtMsFixed(PIPE.transport)}ms · 解码${fmtMsFixed(PIPE.decode)}ms · 格点${fmtMsFixed(PIPE.tick)}ms`;
         };
         es.onerror = () => { isRunning = false; statusEl.textContent = '⚠️ 断开，重连中…'; };
     }
@@ -3164,15 +3175,32 @@ get: () => spec.dst[spec.key],
         const W = (window.UIControls && window.UIControls.WIDGETS) || null;
         const DLG = W && W.SaveFileDialog;
         if (!DLG) return suggest || id;
-        const v = await DLG(
-            {
-                title: saveAs ? '另存为' : '保存为',
-                dir: DIR_DSP, ext: '.json', value: suggest || id, maxLength: 60,
-                submitText: saveAs ? '另存为' : '保存',
-            },
-            { validate: (name) => saveNameError(name, id) },
-        ).open(null);
-        return (v == null) ? null : v;
+        // 横幅还开着（没被 × 关掉）→ 把同一句话并进弹框，屏幕上不留两条重复提示。
+        // 弹框期间把浮动条隐掉，关掉之后再恢复（内容还是脏的，它本来就该在）。
+        const pane = saveAs ? editorPaneOf(editKeyOf(id)) : null;
+        const embed = !!(pane && !pane._roDismissed);
+        if (embed) { pane._roEmbedded = true; if (pane._vi) pane._vi.sync(false); }
+        try {
+            const v = await DLG(
+                {
+                    title: saveAs ? '另存为' : '保存为',
+                    notice: embed ? '文件只读，你可以另存为' : '',
+                    dir: DIR_DSP, ext: '.json', value: suggest || id, maxLength: 60,
+                    submitText: saveAs ? '另存为' : '保存',
+                },
+                { validate: (name) => saveNameError(name, id) },
+            ).open(null);
+            return (v == null) ? null : v;
+        } finally {
+            // 横幅的生命周期到此结束：**随弹框一起关**（确认或取消都一样），不再浮回来。
+            // 写进 _roDismissed 而不是只清 _roEmbedded —— 后者会把它"恢复"出来，
+            // 那就成了"弹一次框、横幅又冒一次"，同一条消息说第三遍。
+            if (embed) {
+                pane._roEmbedded = false;
+                pane._roDismissed = true;
+                if (pane._vi) pane._vi.sync(false);
+            }
+        }
     }
     // 另存为的默认名字：从模板打开的会话，用模板文件名（转成服务端收得下的 ASCII 形态）。
     function suggestSaveName(c) {
@@ -3240,10 +3268,14 @@ get: () => spec.dst[spec.key],
             //   新建未存盘            → 「保存为」，取消 = 整次保存作废（不静默用 untitled-N 建文件）
             //   正式文件              → 直接覆盖（下面 putDsp）
             if (c.readonly) {
-                // **两步走**：第一次按保存只把横幅点亮（说明为什么不能直接存），
-                // 用户点横幅上的「另存为…」才进第二步（弹框）。已经亮过就不再拦，
-                // 否则连按 Ctrl+S 永远存不下去。
-                if (!c._saveAsArmed && armSaveAs(editKeyOf(c.id))) { c._saveAsArmed = true; return false; }
+                // **两步走，而且循环**：
+                //   横幅没亮 → 只点亮它，本次不弹框；
+                //   横幅亮着 → 进第二步（弹框）；弹框关掉时横幅随之消失（_roDismissed），
+                //   于是下一次 Ctrl+S 又回到第一步 —— 亮 → 弹 → 亮 → 弹。
+                // 不用"一次性标记"，否则弹过一次之后保存就永远少一步解释。
+                const pane = editorPaneOf(editKeyOf(c.id));
+                const armed = !!(pane && pane._roArmed && !pane._roDismissed && !pane._roEmbedded);
+                if (!armed && armSaveAs(editKeyOf(c.id))) return false;   // 没有可挂的编辑器 pane → 直接弹框
                 if (!(await promoteEntryToFile(c, true))) return false;
             } else if (!itemOf(editKeyOf(c.id))) {
                 if (!(await promoteEntryToFile(c, false))) return false;
@@ -4156,16 +4188,20 @@ get: () => spec.dst[spec.key],
     function syncEditors(rebuild) { for (const vi of editViews()) vi.sync(rebuild); }
     // 两步走的第一步：把"只读来源"横幅点亮，不弹框。
     // 返回 false = 当前没有挂着的编辑器视图（那就退回直接弹框，别让用户按了保存什么都没有）。
-    function armSaveAs(key) {
-        let hit = false;
+    // 编辑器 pane（两个槽位都找）：横幅状态挂在它上面
+    function editorPaneOf(key) {
         for (const S of [SLOT.mid, SLOT.right]) {
             const p = S.panes.get(key);
-            if (!p || p.view !== 'dspeditview') continue;
-            p._roArmed = true; p._roDismissed = false;   // 状态挂在 pane 上：视图重建、切标签都不丢
-            if (p._vi && typeof p._vi.sync === 'function') p._vi.sync(false);
-            hit = true;
+            if (p && p.view === 'dspeditview') return p;
         }
-        return hit;
+        return null;
+    }
+    function armSaveAs(key) {
+        const p = editorPaneOf(key);
+        if (!p) return false;
+        p._roArmed = true; p._roDismissed = false;       // 状态挂在 pane 上：视图重建、切标签都不丢
+        if (p._vi && typeof p._vi.sync === 'function') p._vi.sync(false);
+        return true;
     }
     // ---- 自绘模态：ask({ title, body, buttons:[{ text, cls, value }] }) → Promise<value>
     // 一律走页面自己的遮罩 + 面板，不用浏览器原生 dialog / alert / confirm；点遮罩或 Esc = 取消（resolve undefined）

@@ -77,7 +77,14 @@
             const roBar = NoticeBar ? NoticeBar(
                 { text: '', actionText: '另存为…', actionTitle: '把当前内容存成一条新的「我的模块」（模板本身不动）', dismissTitle: '关掉这条提示（本次会话内不再显示）' },
                 {
-                    onAction: () => { if (h.edit.saveAs) h.edit.saveAs(p.key); },
+                    onAction: () => {
+                        // 从横幅自己发起另存为：先把自己收掉。
+                        // 不依赖弹框那边的 _roEmbedded 兜底 —— 弹框没载入 / 提前返回时
+                        // 横幅会一直浮着，看着像"点了没反应"。
+                        p._roDismissed = true; p._roArmed = false;
+                        roBar.hide();
+                        if (h.edit.saveAs) h.edit.saveAs(p.key);
+                    },
                     onDismiss: () => { p._roDismissed = true; p._roArmed = false; },
                 },
             ) : null;
@@ -276,7 +283,7 @@
                 if (roBar) {
                     // 只留一句：来源路径在标题下方/树里都看得到，不必在提示条里再念一遍
                     if (ro) roBar.set('文件只读，你可以另存为');
-                    if (ro && !p._roDismissed && (needSave || !!p._roArmed)) roBar.show();
+                    if (ro && !p._roDismissed && !p._roEmbedded && (needSave || !!p._roArmed)) roBar.show();
                     else roBar.hide();
                 }
                 if (d) {
