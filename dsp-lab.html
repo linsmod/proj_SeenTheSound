@@ -377,8 +377,12 @@
 <script src="/content/Renderers/wave.js"></script>
 <script src="/content/Renderers/bandwidth.js"></script>
 <script src="/content/Renderers/table.js"></script>
-<!-- 面板视图（机制可视化 / 默认文本视图）：一个视图一个文件；目录的 $treeNode.json 用 viewtype 指到这里 -->
+<!-- 面板视图（机制可视化 / 列表 / 链路 / 编辑器）：一个视图一个文件；目录的 $treeNode.json 用 viewtype 指到这里。
+     顺序 = 依赖顺序：注册表 → 共用底座（_chartpane，不注册视图）→ 各视图。 -->
 <script src="/content/Views/Views.js"></script>
+<script src="/content/Views/_chartpane.js"></script>
+<script src="/content/Views/dsplistview.js"></script>
+<script src="/content/Views/dspview.js"></script>
 <script src="/content/Views/bufview.js"></script>
 <script src="/content/Views/textview.js"></script>
 <script>
@@ -515,7 +519,7 @@
     const BUF_DIR = 'content/Buffers/';
     const VIEW_DIR = 'content/Views/';
     // **四个目录都要在**：少了谁，谁的 src 节点与 '#'-key 就过不了下面两个判定，
-    // viewerOf 会把虚拟叶子当普通内容文件 → renderOne 拿 "…/x.js#id" 去 /api/item 取（服务端 400）。
+    // viewerOf 会把虚拟叶子当普通内容文件 → dspview 拿 "…/x.js#id" 去 /api/item 取（服务端 400）。
     const SRC_DIRS = [FN_DIR, UIC_DIR, BUF_DIR, VIEW_DIR];
     const isFnKey = (k) => typeof k === 'string' && SRC_DIRS.some((d) => k.startsWith(d)) && k.indexOf('#') > 0;
     const fnIdOf = (k) => k.slice(k.indexOf('#') + 1);
@@ -1349,7 +1353,7 @@ get: () => spec.dst[spec.key],
     // 非活跃的 pane 留在 DOM 里但 hidden —— 内容与滚动位置都不丢，画布也一起挂 hidden（主循环跳过，不空算）。
     const HOME_DIR = DIR_TPL;                // 默认落地：出厂预设目录（content/Templates/）
     const VIEWS = ['dsplistview', 'dspview', 'fnview', 'bufview', 'srcview']; // 白名单：view 名不认识就按 file 形态重推
-    const LIST_C_H = 76, ONE_C_H = 200;      // 列表卡片预览 / 单文件大图各自的画布高
+    // 画布高（列表卡片预览 / 单文件大图）已随视图搬去 content/Views/_chartpane.js —— 布局尺寸归视图自己。
     const treeSel = new Set();               // 树里选中的路径集合（Shift/Ctrl 多选，纯 UI 状态、不进存档）
     let treeAnchor = '';                     // 范围选择的锚点（最近一次普通 / Ctrl 点击的那一行）
     const TREE_LOG = false;                  // 调试开关：把树上每次 click 的 detail 与决策打到控制台（排查点击/展开问题时改 true）
@@ -1369,23 +1373,38 @@ get: () => spec.dst[spec.key],
     const fileCache = new Map();             // file → 条目（单文件接口取回的、树清单里没有的）
     const treeFileNodes = new Map();         // file → { row, tn }，给 syncTreeFiles 就地刷选中态与标题
     const midGroupsEl = document.getElementById('midGroups');
-    // ---------- 内容面板 = 若干「组」（VSCode 的 editor group）----------
-    // 每组一条标签条 + 一块 pane 容器；同一时刻最多两组。
-    // 一条 doc（key）全局只有一份运行时（center.panes），只能待在一个组里 —— 拖到另一组就是搬过去，
-    // 不复制第二份（否则同一条 DSP 会跑两遍链路、两边对不上）。
+    // ---------- 槽位 = 面板容器（左 / 中 / 右是同一类东西）----------
+    // 一个槽位 = 若干「组」（VSCode 的 editor group）+ 一张 pane 表。每组一条标签条 + 一块 pane 容器。
+    // 三个槽位只是位置与"能不能拆"不同，**机制完全同一套**：
+    //   left    文件树：单组、无标签（常驻，关不掉也拖不走）
+    //   mid     内容面板：最多两组，可分屏。存档里这一档的键叫 center —— 与 mid 同一个语义，
+    //           两个名字指的是同一件事（保留 center 只是为了不重写旧存档）
+    //   right   右栏：单组。放什么视图不归它管 —— dspeditview 只是**默认**落在这里，
+    //           同一个视图随时可以在 mid 另开一条（open({ file, viewer }) 认这个）
+    // 一条 doc（key）在**同一个槽位内**只有一份运行时（slot.panes）：同槽位里拖到另一组是搬过去，
+    // 不复制第二份（否则同一条 DSP 会跑两遍链路、两边对不上）。跨槽位则是两个独立运行时。
     // focus = 当前在操作的那一组（面包屑看它）；两组并存时各显示自己的活跃标签。
-    const center = {
-        groups: [],
-        focus: 0,
-        panes: new Map(),              // key → pane，跨组共享
-        mark: 0,
-        // 派生视图：整块面板的标签全集 / 焦点组的活跃标签（只读，改结构请直接动 groups）
-        get tabs() { const out = []; for (const g of this.groups) for (const k of g.tabs) out.push(k); return out; },
-        get active() { const g = this.groups[this.focus]; return g ? g.active : ''; },
+    function mkSlot(id, maxGroups) {
+        return {
+            id, maxGroups: maxGroups || 1,
+            groups: [], focus: 0,
+            panes: new Map(),              // key → pane，跨组共享
+            mark: 0,
+            // 派生视图：整块槽位的标签全集 / 焦点组的活跃标签（只读，改结构请直接动 groups）
+            get tabs() { const out = []; for (const g of this.groups) for (const k of g.tabs) out.push(k); return out; },
+            get active() { const g = this.groups[this.focus]; return g ? g.active : ''; },
+        };
+    }
+    const SLOT = {
+        left: mkSlot('left', 1),
+        mid: mkSlot('mid', 2),
+        right: mkSlot('right', 1),
     };
+    const center = SLOT.mid;         // 中间面板那一档（存档键沿用 center = mid 语义）
+    center.hostEl = midGroupsEl; // 槽位的宿主容器：各组的 .pgroup 往这里摆（左/右栏同理）
     // 起手就先摆上出厂预设目录那条标签：服务端没有存档时 adoptDoc 不会被调，中间区域不该是空的
     const newGroup = (tabs) => ({ tabs: tabs || [], active: (tabs && tabs[0]) || '', size: 1, el: null, tabsEl: null, bodyEl: null, render: null });
-    center.groups.push(newGroup([HOME_DIR]));
+    SLOT.mid.groups.push(newGroup([HOME_DIR]));
     // 空 file = 回默认落地目录（Templates 列表）；以 / 结尾 = 目录列表；.cmpv = 对比视图（同样用卡片列表）；否则 = 单文件链路视图
     function viewerOf(file) {
         if (isFnKey(file)) return 'fnview';      // 算子元数据视图（虚拟叶子，挂在实体 .js 文件下）
@@ -1524,23 +1543,26 @@ get: () => spec.dst[spec.key],
         };
     }
     // ---- 组：DOM 懒建，标签条按组各一份（结构 / 交互与右栏共用 makeTabStrip） ----
-    function groupOf(key) {
-        for (const g of center.groups) if (g.tabs.indexOf(key) >= 0) return g;
+    function groupOf(key, S) {
+        S = S || center;
+        for (const g of S.groups) if (g.tabs.indexOf(key) >= 0) return g;
         return null;
     }
     // 只认"这一组自己的活跃标签"：两组并存时，两边各显各的，不再是"全局只有一个可见"
-    function paneVisible(key) {
-        const g = groupOf(key);
+    function paneVisible(key, S) {
+        const g = groupOf(key, S);
         return !!g && g.active === key;
     }
-    function syncPaneVisibility() {
-        for (const [k, p] of center.panes) {
-            const on = paneVisible(k);
+    function syncPaneVisibility(S) {
+        S = S || center;
+        for (const [k, p] of S.panes) {
+            const on = paneVisible(k, S);
             if (p.el) p.el.hidden = !on;
             for (const ch of p.charts) ch.hidden = !on;
         }
     }
-    function groupTabsOf(g) {
+    function groupTabsOf(g, S) {
+        S = S || center;
         if (!g.render) {
             g.render = makeTabStrip({
                 host: g.tabsEl,
@@ -1551,22 +1573,24 @@ get: () => spec.dst[spec.key],
                 // 类型图标与左栏树同一套字形：目录 / 对比视图 / 普通文件
                 icon: (k) => (k.endsWith('/') ? '📁' : (isCmpvFile(k) ? '⇄' : '📄')),
                 hint: (k) => k,
-                activate: (k) => centerActivate(k),
-                close: (k) => centerRequestClose(k),
+                activate: (k) => centerActivate(k, S),
+                close: (k) => centerRequestClose(k, S),
                 // 右键标签头：菜单贴鼠标弹出（at 传事件 → openMenuAt 取 clientX/Y）
-                menu: (k, el, ev) => openMenuAt(el, centerTabMenuItems(k), { x: ev.clientX, y: ev.clientY }),
+                menu: (k, el, ev) => openMenuAt(el, centerTabMenuItems(k, S), { x: ev.clientX, y: ev.clientY }),
                 reveal: (k) => { setTreeSel([k]); treeAnchor = k; revealInTree(k); },
                 drag: true,
-                extra: () => (center.groups.length < 2 && g.tabs.length ? splitBtn(g) : null),
+                extra: () => (S.groups.length < S.maxGroups && g.tabs.length ? splitBtn(g, S) : null),
             });
         }
         return g.render;
     }
-    function renderGroupTabs(force) {
-        for (const g of center.groups) { if (!g.tabsEl) ensureGroupEl(g); groupTabsOf(g)(force); }
+    function renderGroupTabs(force, S) {
+        S = S || center;
+        for (const g of S.groups) { if (!g.tabsEl) ensureGroupEl(g, S); groupTabsOf(g, S)(force); }
     }
     // 组的骨架：标签条 + pane 容器。建一次一直复用（换组只是把 pane 搬家，不重建）
-    function ensureGroupEl(g) {
+    function ensureGroupEl(g, S) {
+        S = S || center;
         if (g.el) return g;
         g.el = document.createElement('div');
         g.el.className = 'pgroup';
@@ -1576,7 +1600,7 @@ get: () => spec.dst[spec.key],
         g.bodyEl = document.createElement('div');
         g.bodyEl.className = 'pgbody panehost';
         g.el.append(g.tabsEl, g.bodyEl);
-        // 拖标签进这一组（标签条或内容区都能接）= 搬到这组来
+        // 拖标签进这一组（标签条或内容区都能接）= 搬到这组来（同一个槽位内搬家）
         for (const t of [g.tabsEl, g.bodyEl]) {
             t.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; g.el.classList.add('dropin'); });
             t.addEventListener('dragleave', () => g.el.classList.remove('dropin'));
@@ -1586,47 +1610,50 @@ get: () => spec.dst[spec.key],
                 const key = ev.dataTransfer.getData('text/plain');
                 if (!key) return;
                 const clean = !archiveDirty();
-                centerMoveTo(key, g);
+                centerMoveTo(key, g, S);
                 viewAutoSave(clean);
             });
         }
         return g;
     }
     // 组数 / 顺序变了才重排（插分割条、按 size 分宽度）。拖分割条时不走这里 —— 那条只改 flex-grow。
-    function layoutGroups() {
-        midGroupsEl.textContent = '';
-        for (const g of center.groups) ensureGroupEl(g);
-        if (center.focus >= center.groups.length) center.focus = Math.max(0, center.groups.length - 1);
-        const n = center.groups.length;
-        center.groups.forEach((g, i) => {
-            if (i) midGroupsEl.appendChild(buildGroupSplit());
-            midGroupsEl.appendChild(g.el);
+    function layoutGroups(S) {
+        S = S || center;
+        const host = S.hostEl;
+        if (host) host.textContent = '';
+        for (const g of S.groups) ensureGroupEl(g, S);
+        if (S.focus >= S.groups.length) S.focus = Math.max(0, S.groups.length - 1);
+        const n = S.groups.length;
+        S.groups.forEach((g, i) => {
+            if (i && host) host.appendChild(buildGroupSplit(S));
+            if (host) host.appendChild(g.el);
             g.el.style.flexGrow = String(n === 1 ? 1 : (g.size || 1));
             g.el.style.flexBasis = '0';
             g.el.style.flexShrink = '1';
             g.el.hidden = !g.tabs.length;      // 空组不占地方（标签全关时让提示独占整块）
         });
-        renderGroupTabs(true);
-        updateCenterEmpty();
+        renderGroupTabs(true, S);
+        if (S === center) updateCenterEmpty();
     }
     // 组间分割条：拖动只改两组的 flex-grow（不重建 DOM —— 重建会把正在拖的这根条自己换掉）
-    function buildGroupSplit() {
+    function buildGroupSplit(S) {
+        S = S || center;
         const sp = document.createElement('div');
         sp.className = 'psplit';
         sp.title = '拖动调整两组宽度（双击对半）';
         sp.addEventListener('dblclick', () => {
             const clean = !archiveDirty();
-            for (const g of center.groups) g.size = 1;
-            layoutGroups();
+            for (const g of S.groups) g.size = 1;
+            layoutGroups(S);
             savePanels();
             viewAutoSave(clean);
             refitAll();
         });
         sp.addEventListener('pointerdown', (ev) => {
-            if (center.groups.length < 2) return;
+            if (S.groups.length < 2) return;
             const clean = !archiveDirty();
-            const box = midGroupsEl.getBoundingClientRect();
-            const g0 = center.groups[0], g1 = center.groups[1];
+            const box = (S.hostEl || midGroupsEl).getBoundingClientRect();
+            const g0 = S.groups[0], g1 = S.groups[1];
             sp.setPointerCapture(ev.pointerId);
             sp.classList.add('drag');
             const move = (e2) => {
@@ -1650,7 +1677,8 @@ get: () => spec.dst[spec.key],
         return sp;
     }
     // 单组时标签条末尾那个 ⫽：把当前标签搬到新的一组（也可直接把标签拖到右边）
-    function splitBtn(g) {
+    function splitBtn(g, S) {
+        S = S || center;
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'paneadd';
@@ -1658,81 +1686,89 @@ get: () => spec.dst[spec.key],
         b.title = '把当前标签移到右侧新组（也可以直接把标签拖过去）';
         b.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            if (center.groups.length > 1) return;
+            if (S.groups.length >= S.maxGroups) return;
             const key = g.active || g.tabs[0];
             if (!key) return;
             const clean = !archiveDirty();
             const ng = newGroup([]);
             g.size = 1; ng.size = 1;
-            center.groups.push(ng);
-            layoutGroups();
-            centerMoveTo(key, ng);
+            S.groups.push(ng);
+            layoutGroups(S);
+            centerMoveTo(key, ng, S);
             viewAutoSave(clean);
         });
         return b;
     }
-    // 把一条标签搬到另一组（同组内不处理；搬空的那组撤掉）
-    function centerMoveTo(key, g) {
-        const from = groupOf(key);
+    // 把一条标签搬到同一槽位的另一组（同组内不处理；搬空的那组撤掉）
+    function centerMoveTo(key, g, S) {
+        S = S || center;
+        const from = groupOf(key, S);
         if (!from || from === g) return;
-        if (center.groups.indexOf(g) < 0) return;
+        if (S.groups.indexOf(g) < 0) return;
         const i = from.tabs.indexOf(key);
         from.tabs.splice(i, 1);
         const wasActive = from.active === key;
         g.tabs.push(key);
         g.active = key;
-        if (!from.tabs.length) dropGroup(from);
+        if (!from.tabs.length) dropGroup(from, S);
         else if (wasActive) from.active = from.tabs[Math.min(i, from.tabs.length - 1)] || '';
-        center.focus = center.groups.indexOf(g);
-        const p = paneOf(key);
-        ensureGroupEl(g);
+        S.focus = S.groups.indexOf(g);
+        const p = paneOf(key, S);
+        ensureGroupEl(g, S);
         if (p.el && p.el.parentNode !== g.bodyEl) g.bodyEl.appendChild(p.el);   // 运行时跟着搬家
-        layoutGroups();
-        syncPaneVisibility();
+        layoutGroups(S);
+        syncPaneVisibility(S);
         // 两组各自那条活跃标签都得是挂好的（搬家会让源组换一条活跃标签）
-        for (const gg of center.groups) {
-            const np = gg.active ? paneOf(gg.active) : null;
-            if (np && (!np.mounted || np.stale)) paneMount(np);
+        for (const gg of S.groups) {
+            const np = gg.active ? paneOf(gg.active, S) : null;
+            if (np && (!np.mounted || np.stale)) paneMount(np, S);
         }
-        savePanels(); syncTreeFiles(); syncGlobalPlay(); refreshDirty();
+        savePanels(); if (S === center) syncTreeFiles(); syncGlobalPlay(); refreshDirty();
         refitAll();
     }
-    function dropGroup(g) {
-        const i = center.groups.indexOf(g);
+    function dropGroup(g, S) {
+        S = S || center;
+        const i = S.groups.indexOf(g);
         if (i < 0) return;
         if (g.el && g.el.parentNode) g.el.parentNode.removeChild(g.el);
-        center.groups.splice(i, 1);
-        if (!center.groups.length) center.groups.push(newGroup([]));
-        if (center.focus >= center.groups.length) center.focus = Math.max(0, center.groups.length - 1);
+        S.groups.splice(i, 1);
+        // 槽位不能一个组都不剩（那是它的容器本身）→ 补一个空组，右栏/中间栏都靠这个显示空态
+        if (!S.groups.length) S.groups.push(newGroup([]));
+        if (S.focus >= S.groups.length) S.focus = Math.max(0, S.groups.length - 1);
     }
     // Pane：一条标签的运行时。el 懒创建（首次挂载才建），非活跃时留在 DOM 里 hidden。
-    function paneOf(key) {
-        let p = center.panes.get(key);
+    // viewer 缺省按 key 形态推；编辑器那种"按 id 开、跟路径无关"的由调用方显式给。
+    function paneOf(key, S, viewer) {
+        S = S || center;
+        let p = S.panes.get(key);
         if (!p) {
-            p = { key, view: viewerOf(key), el: null, mounted: false, stale: false, charts: [], sel: '', token: 0 };
-            center.panes.set(key, p);
+            p = { key, slot: S, view: viewer || viewerOf(key), el: null, mounted: false, stale: false, charts: [], sel: '', token: 0 };
+            S.panes.set(key, p);
         }
         return p;
     }
     // 摘掉这一 pane 的全部画布 + 作废在途渲染。主循环只认 charts 一张表，不摘就会一直空算。
-    function paneDetach(p) {
+    function paneDetach(p, S) {
         if (!p) return;
+        S = S || p.slot || center;
         for (const ch of p.charts) { const i = charts.indexOf(ch); if (i >= 0) charts.splice(i, 1); }
         p.charts.length = 0;
         // 视图自己的生命周期钩子（bufview 等从 Views 注册表挂载的）：摘实例，tick 不再画它
         const impl = viewImplOf(p.view);
         if (impl.destroy) impl.destroy(p);
-        p.token = ++center.mark;
+        p.token = ++S.mark;
     }
     // 画布登记进 pane：同时记进主循环的 charts；不是本组活跃标签就先挂 hidden（不 compute / 不 draw）
     function addPaneChart(p, ch) {
+        const S = p.slot || center;
         p.charts.push(ch);
         charts.push(ch);
-        ch.hidden = !paneVisible(p.key);
+        ch.hidden = !paneVisible(p.key, S);
     }
     function paneShow(p) {
         if (!p) return;
-        const on = paneVisible(p.key);
+        const S = p.slot || center;
+        const on = paneVisible(p.key, S);
         if (p.el) p.el.hidden = !on;
         for (const ch of p.charts) ch.hidden = !on;
     }
@@ -1746,14 +1782,17 @@ get: () => spec.dst[spec.key],
     // 这样"关闭语义"就跟着 doc 走，而不是跟着"哪块面板"走 —— 内容面板的预览视图恒 false 直接关，
     // 右栏那种可写视图将来接进来，只需在自己那份实现里问人。
     const VIEW_IMPL = {
+        // 这两个视图本体在 content/Views/（dsplistview.js / dspview.js），这里只留"派发 + 生命周期"的壳：
+        // VIEW_IMPL 管的是**面板怎么装它**（挂载 / 销毁 / 关之前要不要拦），画什么由注册表里的视图自己管。
         dspview: {
-            mount: (p) => renderOne(p),
+            // 单个文件的链路视图（大画布 + 逐级算子 + 入口按钮）：content/Views/dspview.js
+            mount: (p) => mountView(p, 'dspview'),
             isDirty: () => false,
             confirmClose: () => true,
         },
         dsplistview: {
-            // 目录列表与对比视图共用一套卡片，只是数据源不同（.cmpv 里列的是 targets）
-            mount: (p) => (isCmpvFile(p.key) ? renderCmpvList(p) : renderList(p)),
+            // 条目列表（目录列表 / 对比视图共用一套卡片，只是条目来源不同）：content/Views/dsplistview.js
+            mount: (p) => mountView(p, 'dsplistview'),
             isDirty: () => false,
             confirmClose: () => true,
         },
@@ -1765,31 +1804,34 @@ get: () => spec.dst[spec.key],
         },
         bufview: {
             // 缓冲机制视图：content/Views/bufview.js 注册（目录 content/Buffers/ 的 $treeNode.json 指到这里）
-            mount: (p) => {
-                const V = window.Views && Views.get('bufview');
-                p._vi = V ? V.mount(p) : null;
-            },
-            destroy: (p) => {
-                const V = window.Views && Views.get('bufview');
-                if (V && p._vi) { V.destroy(p, p._vi); p._vi = null; }
-            },
+            mount: (p) => mountView(p, 'bufview'),
+            destroy: (p) => unmountView(p),
             isDirty: () => false,
             confirmClose: () => true,
         },
         srcview: {
             // 默认文本视图：content/Views/textview.js 注册（没有绑视图的源码文件的兜底）
-            mount: (p) => {
-                const V = window.Views && Views.get('srcview');
-                p._vi = V ? V.mount(p) : null;
-            },
-            destroy: (p) => {
-                const V = window.Views && Views.get('srcview');
-                if (V && p._vi) { V.destroy(p, p._vi); p._vi = null; }
-            },
+            mount: (p) => mountView(p, 'srcview'),
+            destroy: (p) => unmountView(p),
             isDirty: () => false,
             confirmClose: () => true,
         },
     };
+    // 派发：所有"从 Views 注册表挂视图"的入口都走这里（p._vi = 视图的实例，destroy 时原样回传）。
+    // 视图模块没载入时静默跳过 —— 面板空着总比抛错白屏好。
+    function mountView(p, id) {
+        const V = window.Views && Views.get(id);
+        if (!V) return;
+        try { p._vi = V.mount(p); }
+        catch (err) { console.warn('[view:' + id + '] mount 失败', err); p._vi = null; }
+    }
+    function unmountView(p) {
+        // 视图 id = 这条 pane 的 view 名（dsplistview / dspview / bufview / srcview 都同名注册；
+        // fnview 是页面内建的，不在注册表里 → V 为 null，跳过即可）
+        const V = window.Views && Views.get(p.view);
+        if (V && V.destroy && p._vi) { try { V.destroy(p, p._vi); } catch (err) { console.warn('[view] destroy 失败', err); } }
+        p._vi = null;
+    }
     function viewImplOf(name) { return VIEW_IMPL[name] || VIEW_IMPL.dsplistview; }
     // 缓冲卡片：布局/值域/单位 + 角色 + 写入方式 —— 数据面资源的"出厂铭牌"
     function renderBufView(host, b) {
@@ -1941,26 +1983,28 @@ get: () => spec.dst[spec.key],
         }
     }
     // 挂载 / 重挂：从 pane.key + pane.view 把 DOM 与画布整块重建
-    function paneMount(p) {
-        paneDetach(p);
+    function paneMount(p, S) {
+        S = S || p.slot || center;
+        paneDetach(p, S);
         if (!p.el) p.el = document.createElement('div');
-        const g = groupOf(p.key);
-        const host = g ? ensureGroupEl(g).bodyEl : midGroupsEl;
+        const g = groupOf(p.key, S);
+        const host = g ? ensureGroupEl(g, S).bodyEl : (S.hostEl || midGroupsEl);
         if (p.el.parentNode !== host) host.appendChild(p.el);     // 换组后容器可能变了
         p.el.className = 'tabpane ' + (VIEW_CLASS[p.view] || 'dspview');
         p.el.textContent = '';
-        p.token = ++center.mark;
+        p.token = ++S.mark;
         p.mounted = true;
         p.stale = false;
         paneShow(p);             // 先定显隐再出图：隐藏着的容器量不出宽度（fitCanvas 会退回 80）
         viewImplOf(p.view).mount(p);
     }
     // 唯一的路由入口：开 / 切到某条标签（已开过就激活，没开过就新建）
+    // spec = { file, viewer, slot }：slot 缺省中间面板；右栏自己开编辑器时给 SLOT.right。
     function open(spec) {
         const s = spec || {};
+        const S = s.slot || center;
         let file = typeof s.file === 'string' ? s.file.trim() : '';
-        if (!file) file = HOME_DIR;                              // 空 file = 回默认落地目录
-        if ((s.panel || 'center') !== 'center') return;           // 目前只有中间面板参与
+        if (!file && !s.viewer) file = HOME_DIR;                // 空 file = 回默认落地目录
         // 没声明 $treeNode.json 的目录 = 纯文件夹：不打开（它在树里只承担展开 / 收起的导航职责）
         if (file.endsWith('/') && !dirOpenable(file)) {
             if (TREE_LOG) console.log('[tree] open 跳过：目录没有 $treeNode.json →', file);
@@ -1968,61 +2012,64 @@ get: () => spec.dst[spec.key],
         }
         let v = s.viewer || viewerOf(file);
         if (VIEWS.indexOf(v) < 0) v = viewerOf(file);             // viewer 名不认识 → 按 file 重推
-        const p = paneOf(file);
-        if (p.view !== v) { p.view = v; p.mounted = false; paneDetach(p); }   // 同一条换 view：先摘旧的
+        if (!file) return;
+        const p = paneOf(file, S, v);
+        if (p.view !== v) { p.view = v; p.mounted = false; paneDetach(p, S); }   // 同一条换 view：先摘旧的
         // 已经开着就不动（重复打开 = 激活它）；没开过就进焦点组
-        if (!groupOf(file)) {
-            const g = center.groups[center.focus] || center.groups[0];
+        if (!groupOf(file, S)) {
+            const g = S.groups[S.focus] || S.groups[0];
             if (g) g.tabs.push(file);
         }
         if (v === 'dspview') p.sel = file;   // 打开过的那一条，退回列表时保持选中
         // 树里同步选中：多选状态下打开其中一条不打断整批选择，其它来源（列表/面包屑）打开则单选它
-        if (!treeSel.has(file)) { setTreeSel([file]); treeAnchor = file; }
-        centerActivate(file);
-        revealInTree(file);      // 展开沿路目录并滚到它：新建的条目打开后要能在树里看见
+        if (S === center && !treeSel.has(file)) { setTreeSel([file]); treeAnchor = file; }
+        centerActivate(file, S);
+        if (S === center) revealInTree(file);   // 展开沿路目录并滚到它：新建的条目打开后要能在树里看见
     }
-    function centerActivate(key) {
-        const g = groupOf(key);
+    function centerActivate(key, S) {
+        S = S || center;
+        const g = groupOf(key, S);
         if (!g) return;
         const clean = !archiveDirty();   // 先取：写 panels 本身就会让 DOC 与基线不等
-        center.focus = center.groups.indexOf(g);
+        S.focus = S.groups.indexOf(g);
         g.active = key;
         if (g.el) g.el.hidden = false;   // 空组被 layoutGroups 藏起来过：有标签了要放出来
-        syncPaneVisibility();            // 只切这一组：另一组保持它自己的活跃标签可见
-        const p = paneOf(key);
-        if (!p.mounted || p.stale) paneMount(p);
+        syncPaneVisibility(S);            // 只切这一组：另一组保持它自己的活跃标签可见
+        const p = paneOf(key, S);
+        if (!p.mounted || p.stale) paneMount(p, S);
         else paneShow(p);
         refitAll();              // 刚从 display:none 出来（或刚挂上），位图得按实测宽度重建
-        renderGroupTabs();
-        updateCenterEmpty();
+        renderGroupTabs(false, S);
+        if (S === center) updateCenterEmpty();
         savePanels();
-        syncTreeFiles();
+        if (S === center) syncTreeFiles();
         syncGlobalPlay();        // 换了一批可暂停的画布，全局按钮文案要重算
         refreshDirty();
         viewAutoSave(clean);     // 切标签 = 视图状态变了，顺手落盘（成品侧没有别的待存改动时才写）
     }
     // 关闭某条标签（内容面板的标签都是只读预览，没有"要不要保存"可问，直接关）。
     // 关掉的是本组活跃标签 → 激活同组右邻 / 左邻；组关空了 → 整组撤掉（只剩一组时留个空壳 = 空态）。
-    function centerClose(key) {
-        const g = groupOf(key);
+    function centerClose(key, S) {
+        S = S || center;
+        const g = groupOf(key, S);
         if (!g) return;
         const clean = !archiveDirty();
         const i = g.tabs.indexOf(key);
-        const p = center.panes.get(key);
-        paneDetach(p);
+        const p = S.panes.get(key);
+        paneDetach(p, S);
         if (p && p.el && p.el.parentNode) p.el.parentNode.removeChild(p.el);
-        center.panes.delete(key);
+        S.panes.delete(key);
         g.tabs.splice(i, 1);
         if (!g.tabs.length) {
-            dropGroup(g);                              // → 会补一个空组回来
+            dropGroup(g, S);                          // → 会补一个空组回来
         } else if (g.active === key) {
             g.active = g.tabs[i] || g.tabs[i - 1] || '';
-            center.focus = center.groups.indexOf(g);
-            const np = paneOf(g.active);
-            if (!np.mounted || np.stale) paneMount(np);
+            S.focus = S.groups.indexOf(g);
+            const np = paneOf(g.active, S);
+            if (!np.mounted || np.stale) paneMount(np, S);
         }
-        layoutGroups();
-        syncPaneVisibility();
+        layoutGroups(S);
+        syncPaneVisibility(S);
         savePanels();
         syncGlobalPlay();       // 关标签会注销它那批画布 → 全局播放按钮文案要重算
         refreshDirty();
@@ -2031,53 +2078,55 @@ get: () => spec.dst[spec.key],
     }
     // 用户主动关（✕ / 中键）：先让 view 自己判断要不要拦 —— 脏的视图在这里问人。
     // 内部调用（删条目 / 改名 / 关空回落）走 centerClose 直接关，不弹窗也不等确认。
-    async function centerRequestClose(key) {
-        const p = center.panes.get(key);
+    async function centerRequestClose(key, S) {
+        S = S || center;
+        const p = S.panes.get(key);
         const v = viewImplOf(p ? p.view : viewerOf(key));
         if (p && v.isDirty && v.isDirty(p)) {
             const ok = await v.confirmClose(p);
             if (!ok) return;
         }
-        centerClose(key);
+        centerClose(key, S);
     }
     // 一次关一批（标签头右键的「其他 / 右侧 / 全部」）。不走 centerRequestClose：
     //   ① 那是 async 的（脏视图要问人），批量里 N 次 await 会把结构改 N 次 → 中途画布闪烁；
     //   ② 内容面板的视图全是只读预览（confirmClose 恒 true），没有要问的。
     // 摘完统一 layoutGroups 一次 —— 与 centerClose 逐条走同样的收尾，只是不做 N 遍。
-    function centerCloseMany(keys) {
-        const kill = new Set((keys || []).filter((k) => groupOf(k)));
+    function centerCloseMany(keys, S) {
+        S = S || center;
+        const kill = new Set((keys || []).filter((k) => groupOf(k, S)));
         if (!kill.size) return;
         const clean = !archiveDirty();
-        const focusWas = center.groups[center.focus];
+        const focusWas = S.groups[S.focus];
         const mount = [];
-        for (const g of center.groups.slice()) {
+        for (const g of S.groups.slice()) {
             if (!g.tabs.some((k) => kill.has(k))) continue;
             const ai = g.tabs.indexOf(g.active);
             const deadActive = ai >= 0 && kill.has(g.active);
             const before = g.tabs.slice(0, ai).filter((k) => !kill.has(k)).length;   // 活跃标签左边还剩几个
             for (const k of g.tabs) {
                 if (!kill.has(k)) continue;
-                const p = center.panes.get(k);
-                paneDetach(p);
+                const p = S.panes.get(k);
+                paneDetach(p, S);
                 if (p && p.el && p.el.parentNode) p.el.parentNode.removeChild(p.el);
-                center.panes.delete(k);
+                S.panes.delete(k);
             }
             const rest = g.tabs.filter((k) => !kill.has(k));
             g.tabs = rest;
-            if (!rest.length) { dropGroup(g); continue; }
+            if (!rest.length) { dropGroup(g, S); continue; }
             if (deadActive) {
                 // 接右边第一个活下来的，再没有就接最后一个（左邻）—— 与 centerClose 逐条关的口径一致
                 g.active = rest[before] || rest[rest.length - 1] || '';
-                if (g === focusWas) center.focus = center.groups.indexOf(g);
+                if (g === focusWas) S.focus = S.groups.indexOf(g);
                 mount.push(g.active);
             }
         }
-        if (center.focus >= center.groups.length || !center.groups[center.focus].tabs.length) {
-            center.focus = Math.max(0, center.groups.findIndex((g) => g.tabs.length));
+        if (S.focus >= S.groups.length || !S.groups[S.focus].tabs.length) {
+            S.focus = Math.max(0, S.groups.findIndex((g) => g.tabs.length));
         }
-        for (const k of mount) { const np = paneOf(k); if (!np.mounted || np.stale) paneMount(np); }
-        layoutGroups();
-        syncPaneVisibility();
+        for (const k of mount) { const np = paneOf(k, S); if (!np.mounted || np.stale) paneMount(np, S); }
+        layoutGroups(S);
+        syncPaneVisibility(S);
         savePanels();
         syncGlobalPlay();       // 关标签会注销它那批画布 → 全局播放按钮文案要重算
         refreshDirty();
@@ -2088,18 +2137,19 @@ get: () => spec.dst[spec.key],
     // 「其他」「右侧」只算**本组**的标签（两条标签条各自独立，分屏时各关各的），
     // 「全部」跨所有组 —— 与 VSCode 的 Close All 一致。
     // 没有可关对象的项给 'off'：灰着不可点，title 里说明为什么。
-    function centerTabMenuItems(key) {
-        const g = groupOf(key);
+    function centerTabMenuItems(key, S) {
+        S = S || center;
+        const g = groupOf(key, S);
         if (!g) return [];
         const i = g.tabs.indexOf(key);
         const others = g.tabs.filter((k) => k !== key);
         const right = g.tabs.slice(i + 1);
-        const all = center.tabs.slice();
+        const all = S.tabs.slice();
         return [
-            ['关闭', `关闭「${docTitle(key)}」`, () => centerRequestClose(key), ''],
-            ['关闭其他', others.length ? `关闭本组另外 ${others.length} 条` : '本组只剩这一条', () => centerCloseMany(others), others.length ? '' : 'off'],
-            ['关闭右侧标签页', right.length ? `关闭右边这 ${right.length} 条` : '右边没有标签', () => centerCloseMany(right), right.length ? '' : 'off'],
-            ['全部关闭', all.length > 1 ? `关掉所有分组的 ${all.length} 条标签` : '只剩这一条', () => centerCloseMany(all), all.length > 1 ? 'danger' : 'off'],
+            ['关闭', `关闭「${docTitle(key)}」`, () => centerRequestClose(key, S), ''],
+            ['关闭其他', others.length ? `关闭本组另外 ${others.length} 条` : '本组只剩这一条', () => centerCloseMany(others, S), others.length ? '' : 'off'],
+            ['关闭右侧标签页', right.length ? `关闭右边这 ${right.length} 条` : '右边没有标签', () => centerCloseMany(right, S), right.length ? '' : 'off'],
+            ['全部关闭', all.length > 1 ? `关掉所有分组的 ${all.length} 条标签` : '只剩这一条', () => centerCloseMany(all, S), all.length > 1 ? 'danger' : 'off'],
         ];
     }
     // 数据变了（磁盘清单 / 条目内容）：所有 pane 标脏，活跃那个立刻按新数据重挂，其余等被激活时再重挂
@@ -2201,240 +2251,6 @@ get: () => spec.dst[spec.key],
         center.focus = Math.max(0, Math.min(fi, gs.length - 1));
         layoutGroups();
     }
-    // 文件条目的"底部一条"= 参数条 + 播放按钮（画面在上、控件在下）。
-    // 参数改的是内存里这一条链：模板是只读文件（要固化就「从模板新建」）；
-    // 我的图直接改到 DOC 那一格上（文件就是它自己的存档），按「保存」才落盘。
-    function buildFileFoot(host, t, ch) {
-        const foot = document.createElement('div'); foot.className = 'foot';
-        const pbar = document.createElement('div'); pbar.className = 'pbar';
-        pbar.title = isDspFile(t.file)
-            ? '改的是这一条的参数，按「保存」才写回文件'
-            : '调的是内存里的预览参数，不写回 content/Templates/ 里的文件';
-        // 参数条上的点击不该冒泡成"打开这条"（卡片整体可点 = 打开链路视图）
-        pbar.addEventListener('click', (ev) => ev.stopPropagation());
-        const prow = document.createElement('div'); prow.className = 'prow';
-        const playBtn = document.createElement('button');
-        playBtn.type = 'button'; playBtn.className = 'pb';
-        playBtn.addEventListener('click', (ev) => { ev.stopPropagation(); setPaused(t.file, !isPaused(t.file)); });
-        const rstBtn = document.createElement('button');
-        rstBtn.type = 'button'; rstBtn.className = 'pb'; rstBtn.textContent = '↺';
-        rstBtn.title = '把调过的参数还原成文件里写的那些';
-        rstBtn.addEventListener('click', (ev) => { ev.stopPropagation(); resetItemParams(t); });
-        prow.append(ChartRenderers.makeModeButton(ch), playBtn, rstBtn);
-        foot.append(pbar, prow);
-        host.appendChild(foot);
-        ch.pbar = pbar; ch.playBtn = playBtn;
-        buildParams(pbar, chartParamSpecs(ch), () => {
-            if (ch.pipeEl) ch.pipeEl.textContent = pipeSummary(ch);   // 大图没有摘要行了（与级联卡重复）；列表卡还有
-            // 我的图的参数是直接改 DOC 那一格的（成品改动）→ 状态位要报"未落盘"，等「保存」写回文件
-            if (isDspFile(t.file)) refreshDirty();
-        }, () => ({ input: Array.from({ length: SFM_PC }, (_, pc) => srcBufOf(ch.stages)[pc * CHART_N + chartWrite]) }));
-        renderPlayBtn(ch);
-        return foot;
-    }
-    // 还原：把文件里写的链写回 DOC 里对应的那一条（模板只丢内存里那份预览）
-    function resetItemParams(t) {
-        const e = isDspFile(t.file) ? entryOf(stemOf(t.file)) : null;
-        if (e) e.stages = sanitizeStages(t.stages) || [];
-        delete t._stages;
-        // 全部 pane 标脏：同一文件可能同时开在多张卡上（列表 + 大图、分屏两组），
-        // 只重挂活跃的那张会让其余卡继续攥着旧参数引用 —— centerInvalidate 就是干这个的。
-        centerInvalidate();
-        if (e) { bindDraft(); labSync(true); refreshDirty(); }
-    }
-    // 视图重建出来的画布要接回存档里的暂停状态：置 paused（主循环跳过）+ 把快照画回位图
-    function bindViewPause(ch) {
-        ch.paused = isPaused(keyOf(ch));
-        if (ch.paused) paintShot(ch);
-        renderPlayBtn(ch);
-    }
-    // dsplistview 卡片：单击 = 只选中（不切视图），双击才打开这一条的链路视图。
-    // 选中态是 pane 自己的（同一条 DSP 在别的标签里选中与这里无关）。
-    function setPaneSel(p, file) {
-        if (file === p.sel) return;
-        p.sel = file;
-        if (!p.el) return;
-        for (const c of p.el.children) {
-            if (c.classList && c.classList.contains('tcard')) c.classList.toggle('sel', c.dataset.file === p.sel);
-        }
-    }
-    // 一张卡片 = 一个文件：路径 / 标题 / 管道摘要 / 实时画布 / 参数条 + 播放按钮。
-    // 目录列表与对比视图共用这套（对比视图只是数据源换成 .cmpv 里列的 targets）。
-    function buildListCard(p, t) {
-        const stages = stagesOfItem(t);
-        const card = document.createElement('div');
-        card.className = 'tcard' + (t.file === p.sel ? ' sel' : '');
-        card.dataset.file = t.file;      // 单击选中时就地刷高亮用
-        const nf = document.createElement('div'); nf.className = 'tfile'; nf.textContent = t.file;
-        const tt = document.createElement('div'); tt.className = 'ttitle'; tt.textContent = t.title;
-        const pp = document.createElement('div'); pp.className = 'pipe'; pp.textContent = pipeSummary({ stages });
-        const cv = document.createElement('canvas'); cv.className = 'mx';
-        const ds = document.createElement('div'); ds.className = 'tdesc';
-        ds.textContent = t.desc || '（无说明）';
-        card.append(nf, tt, pp, cv);
-        card.title = t.file + '\n单击：选中；双击：打开这一条（链路视图）';
-        card.addEventListener('click', (ev) => { if (ev.detail > 1) return; setPaneSel(p, t.file); });
-        card.addEventListener('dblclick', () => open({ file: t.file }));
-        p.el.appendChild(card);
-        const ch = {
-            file: t.file, stages, out: newWindowBuf(CHART_N), w: 0, h: LIST_C_H,
-            cv, ctx: cv.getContext('2d'), pipeEl: pp, card, isView: true,
-            render: renderOf(t.file),
-        };
-        buildFileFoot(card, t, ch);
-        card.appendChild(ds);
-        ch.w = fitCanvas(cv, LIST_C_H);
-        bindViewPause(ch);
-        addPaneChart(p, ch);
-        return ch;
-    }
-    // 目录列表里的对比视图（.cmpv）：虚线卡片，双击才打开它（打开后是"目标卡片列表"）。
-    // 它自己不跑任何链路，所以没有画布、也没有参数条。
-    function buildCmpvCard(p, t) {
-        const n = Array.isArray(t.targets) ? t.targets.length : 0;
-        const card = document.createElement('div');
-        card.className = 'tcard cmpv' + (t.file === p.sel ? ' sel' : '');
-        card.dataset.file = t.file;
-        const nf = document.createElement('div'); nf.className = 'tfile'; nf.textContent = t.file;
-        const tt = document.createElement('div'); tt.className = 'ttitle'; tt.textContent = t.title || stemOf(t.file);
-        const pp = document.createElement('div'); pp.className = 'pipe'; pp.textContent = `对比 ${n} 项`;
-        const ds = document.createElement('div'); ds.className = 'tdesc';
-        ds.textContent = t.desc || '（无说明）';
-        card.append(nf, tt, pp, ds);
-        card.title = t.file + '\n单击：选中；双击：打开这份对比（被引用的 DSP 文件不动）';
-        card.addEventListener('click', (ev) => { if (ev.detail > 1) return; setPaneSel(p, t.file); });
-        card.addEventListener('dblclick', () => open({ file: t.file }));
-        p.el.appendChild(card);
-    }
-    // dsplistview：某个目录的列表。一格 = 一个文件，小画布用实时数据跑同一条链
-    function renderList(p) {
-        const dir = dirOf(p.key);
-        const items = itemsOf(dir);
-        const host = p.el;
-        host.textContent = '';
-        if (!items.length) {
-            const e = document.createElement('div'); e.className = 'tpl-empty';
-            e.textContent = dir + ' 下还没有文件'
-                + (dir === DIR_DSP ? '（右键这一行「新建 DSP」，或在 content/Templates/ 的某一行上右键「从模板新建」）' : '');
-            host.appendChild(e);
-            return;
-        }
-        for (const t of items) (Array.isArray(t.targets) ? buildCmpvCard : buildListCard)(p, t);
-    }
-    // 缺失目标的占位卡片：目标文件已被删 / 改名时在原位占个位（不可点、不跑链路）
-    function buildMissingCard(file, host) {
-        const card = document.createElement('div');
-        card.className = 'tcard missing';
-        card.dataset.file = file;
-        const nf = document.createElement('div'); nf.className = 'tfile'; nf.textContent = file;
-        const tt = document.createElement('div'); tt.className = 'ttitle'; tt.textContent = '（缺失）';
-        const ds = document.createElement('div'); ds.className = 'tdesc';
-        ds.textContent = '目标文件不在了（已删除或改名）';
-        card.append(nf, tt, ds);
-        card.title = file + '\n目标文件不存在';
-        host.appendChild(card);
-    }
-    // 对比视图（.cmpv）：读它列的目标文件，用同一套卡片渲染。
-    // 个别目标不在 → 在原位给一张缺失占位卡；全都找不到才只给一句提示。
-    async function renderCmpvList(p) {
-        const file = p.key, tok = p.token, host = p.el;
-        host.textContent = '';
-        const tip = document.createElement('div'); tip.className = 'tpl-empty'; tip.textContent = '读取 ' + file + ' …';
-        host.appendChild(tip);
-        const doc = await getItem(file);
-        // 期间标签被重挂 / 关掉 → 这次渲染作废（token 是这条 pane 每挂一次就换一个的代号）
-        if (!doc || p.token !== tok) return;
-        host.textContent = '';
-        const targets = Array.isArray(doc.targets) ? doc.targets : [];
-        const loaded = [];
-        for (const tf of targets) loaded.push([tf, await getItem(tf)]);
-        if (p.token !== tok) return;
-        const missing = loaded.filter(([, t]) => !t).length;
-        const head = document.createElement('div');
-        head.className = 'cmpv-head';
-        head.textContent = `${doc.title || doc.name} · 对比 ${targets.length} 项` + (missing ? ` · 缺失 ${missing}` : '');
-        head.title = '来自 ' + file;
-        host.appendChild(head);
-        if (!targets.length) {
-            const e = document.createElement('div'); e.className = 'tpl-empty';
-            e.textContent = '这份对比里还没有目标';
-            host.appendChild(e);
-            return;
-        }
-        if (missing === targets.length) {           // 全都缺失：只给一句提示，不铺一屏占位
-            const e = document.createElement('div'); e.className = 'tpl-empty';
-            e.textContent = '这份对比里引用的文件都不在了';
-            host.appendChild(e);
-            return;
-        }
-        for (const [tf, t] of loaded) {
-            if (t) buildListCard(p, t);
-            else buildMissingCard(tf, host);        // 个别缺失 → 原位占位
-        }
-        if (paneVisible(p.key)) refitAll();          // 这一挂发生在切走之后：位图当时按 0 宽量的，补一次
-    }
-    // dspview：单个文件的预览视图 —— 大画布 + 参数条/播放按钮 + 逐级算子 + 入口按钮。
-    // 模板只读（要固化就「从模板新建」）；我的图多了保存 / 编辑 / 复制 / 删除。
-    async function renderOne(p) {
-        const file = p.key, tok = p.token, host = p.el;
-        host.textContent = '';
-        const load = document.createElement('div'); load.className = 'tpl-empty'; load.textContent = '读取 ' + file + ' …';
-        host.appendChild(load);
-        const t = await getItem(file);
-        // 期间标签被重挂 / 关掉 → 这次渲染作废
-        if (!t || p.token !== tok) return;
-        const stages = stagesOfItem(t);
-        host.textContent = '';
-        const nf = document.createElement('div'); nf.className = 'vfile'; nf.textContent = file;
-        const vh = document.createElement('div'); vh.className = 'vh'; vh.textContent = t.title;
-        const vd = document.createElement('div'); vd.className = 'vdesc'; vd.textContent = t.desc || '（无说明）';
-        // 管道摘要不进大图：下面的级联卡逐级带同名参数（① 输入源(src=…)），再放一行整链摘要是纯重复。
-        // 列表卡片没有级联卡，摘要保留在那里。
-        const cv = document.createElement('canvas'); cv.className = 'mx';
-        const stbox = document.createElement('div'); stbox.className = 'stages';
-        stages.forEach((s, i) => {
-            const chip = document.createElement('span');
-            chip.className = 'st' + (s.on ? '' : ' off');
-            const op = OPS[s.id];
-            const fp = fmtParams(s.p);
-            chip.textContent = `${ordLabel(i + 1)} ${op.label}${fp ? '(' + fp + ')' : ''}`
-                + `${op.kind === 'vector' ? ' ⧉' : (op.plain ? ' ◇' : '')}`;
-            chip.title = (op.plain ? '自管输入输出（plain/sink）' : (op.kind === 'vector' ? '整条 12 音级一起算（跨音级上下文）' : '逐音级独立映射'))
-                + (s.on ? '' : ' · 这一级已停用');
-            stbox.appendChild(chip);
-        });
-        const tools = document.createElement('div'); tools.className = 'vtools';
-        const mk = (txt, title, fn, cls) => {
-            const b = document.createElement('button');
-            b.type = 'button'; b.className = 'lbtn' + (cls ? ' ' + cls : ''); b.textContent = txt; b.title = title;
-            b.addEventListener('click', fn);
-            tools.appendChild(b);
-            return b;
-        };
-        const dir = dirOf(file), mine = dir === DIR_DSP, id = stemOf(file);
-        if (mine) {
-            mk('💾 保存', '把这一条（含调过的参数）写回 ' + file, () => saveDspFile(t), 'primary');
-            mk('✎ 编辑', '在右栏编辑器里改标题 / 说明 / 级联', () => { if (entryOf(id)) selectChart(id); });
-            mk('复制', '克隆成新的一条', () => cloneAsNew(id));
-            mk('删除', '从 content/My dsps/ 里删掉这一条', () => deleteChart(id), 'danger');
-        } else {
-            mk('从模板新建', '按当前这份（含你调过的参数）克隆一份可编辑的「我的图」', () => newFromStagesFile(t), 'primary');
-        }
-        mk('← 列表', '回到 ' + dir + ' 的列表视图', () => open({ file: dir }));
-        mk('✕ 关闭', '回到默认目录列表（content/Templates/）', () => open({ file: '' }));
-        const ch = {
-            file, stages, out: newWindowBuf(CHART_N), w: 0, h: ONE_C_H,
-            cv, ctx: cv.getContext('2d'), pipeEl: null, card: host, isView: true,
-            render: renderOf(file),
-        };
-        host.append(nf, vh, vd, cv);
-        buildFileFoot(host, t, ch);       // 参数条 + 播放/还原：与列表卡片同一套
-        host.append(stbox, tools);
-        ch.w = fitCanvas(cv, ONE_C_H);
-        bindViewPause(ch);
-        addPaneChart(p, ch);
-        if (paneVisible(p.key)) refitAll();        // 这一挂发生在切走之后：位图当时按 0 宽量的，补一次
-    }
     // 条目的 stages：过一遍 sanitizeStages 再进管道（磁盘文件是手写的，非法 id / 越界参数在这里纠正）。
     // 我的图直接指向 DOC 里同一格 —— 预览与右栏编辑器看的是同一批对象，改哪边都是同一条链。
     function stagesOfItem(t) {
@@ -2458,6 +2274,17 @@ get: () => spec.dst[spec.key],
             fileCache.set(t.file, t);
             return t;
         } catch (e) { return null; }
+    }
+    // 还原参数：把文件里写的链写回 DOC 里对应的那一条（模板只丢内存里那份预览）。
+    // 列表/大图卡片上的 ↺ 走这条（dspHost.resetItemParams → 视图的参数条按钮）。
+    function resetItemParams(t) {
+        const e = isDspFile(t.file) ? entryOf(stemOf(t.file)) : null;
+        if (e) e.stages = sanitizeStages(t.stages) || [];
+        delete t._stages;
+        // 全部 pane 标脏：同一文件可能同时开在多张卡上（列表 + 大图、分屏两组），
+        // 只重挂活跃的那张会让其余卡继续攥着旧参数引用 —— centerInvalidate 就是干这个的。
+        centerInvalidate();
+        if (e) { bindDraft(); labSync(true); refreshDirty(); }
     }
     // 树从后端一次拉回（磁盘为准）；失败就留空，树里显示空态
     async function loadTree() {
@@ -3986,6 +3813,50 @@ get: () => spec.dst[spec.key],
         const v = viewOf(); v.render = v.render || {}; v.render[k] = id;
         drawChart(ch);          // 立刻重绘：切换的反馈不用等下一帧
         viewAutoSave(clean);
+    };
+
+    // ---------- 宿主门面 window.dspHost ----------
+    // content/Views/ 里搬出去的视图（dsplistview / dspview / dspeditview …）**只认这一个对象**，
+    // 不再伸手摸页面里的函数与变量 —— 这是"视图能独立搬走"的全部前提：
+    //   · 页面 = 宿主：数据面推进、主循环、存档、条目读写、条目级动作都在这边；
+    //   · 视图 = 消费方：拿 dspHost 摆 DOM、把画布登记给主循环，别的什么都不管。
+    // 门面上全是**转发**，没有新逻辑：以后视图多要什么能力，往这里加一条即可（视图别去改页面内部）。
+    // dspEnv（环形读数 + 常数）与它是两回事：那个给"机制仪表"看数据，这个给视图调宿主功能。
+    window.dspHost = {
+        // ---- 常数（视图自己画布高度之类的布局常量归视图，这里只给跨模块共用的） ----
+        CHART_N, SFM_PC,
+
+        // ---- 路径 / 条目身份 ----
+        dirOf, stemOf, fileNameOf, isDspFile, isCmpvFile, DIR_DSP,
+
+        // ---- 条目读取（FILES 索引 + 磁盘回源） ----
+        itemsOf, itemOf, getItem, stagesOfItem,
+        renderOf,                       // 这一条当前选的渲染方式（存档里按 key 记）
+
+        // ---- 图表生命周期：建窗、量尺寸、登记给主循环 ----
+        newWindowBuf, fitCanvas, addChart: addPaneChart, refitAll, paneVisible,
+
+        // ---- 参数条 / 播放 / 暂停快照 ----
+        buildParams, chartParamSpecs, pipeSummary, fmtParams, ordLabel,
+        makeModeButton: (ch) => ChartRenderers.makeModeButton(ch),
+        renderPlayBtn, isPaused, setPaused, paintShot, resetItemParams,
+        // 当前帧的 12 音级取值（参数条的 fn 边界要用，如 TopK 的 max=输入长度）
+        frameInput: (stages) => Array.from({ length: SFM_PC }, (_, pc) => srcBufOf(stages)[pc * CHART_N + chartWrite]),
+
+        // ---- 导航 ----
+        open,
+
+        // ---- 算子注册表（级联卡的算子铭牌要读 label/kind/description） ----
+        ops: () => OPS,
+
+        // ---- 条目级动作（我的图：保存 / 编辑 / 克隆 / 删除；模板：从模板新建） ----
+        saveDspFile,
+        editDsp: (id) => { if (entryOf(id)) selectChart(id); },
+        cloneAsNew, deleteChart, newFromStagesFile,
+
+        // ---- 成品侧联动：我的图的参数是直接改 DOC 那一格的 → 状态位要报"未落盘" ----
+        paramsChanged: (t) => { if (isDspFile(t.file)) refreshDirty(); },
+        centerInvalidate,
     };
 
     // ---------- 主循环 ----------

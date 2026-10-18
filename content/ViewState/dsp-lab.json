@@ -179,9 +179,10 @@
         "groups": [
           {
             "tabs": [
-              "content/Templates/"
+              "content/Templates/",
+              "content/Buffers/"
             ],
-            "active": "content/Templates/",
+            "active": "content/Buffers/",
             "size": 1
           }
         ],
