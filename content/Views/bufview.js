@@ -23,14 +23,28 @@
     const MODES = ['heatmap', 'wave', 'line', 'bars', 'bandwidth'];
     const nextMode = (m) => MODES[(MODES.indexOf(m) + 1) % MODES.length];
 
-    // 量 CSS 宽 → 建位图（与列表卡的画布同一套口径）。宿主门面不在时退回可用宽度，
-    // 视图不该因为少一个门面就白屏。
-    function fit(cv) {
+    // 打包与量宽都走共用底座（_bufpack）：采集会话卡也要画同一批缓冲，
+    // 两处各写一份 packView 迟早会漂（一边加了 dims、另一边忘了）。
+    const fit = (cv) => window.DSPBufPack.fit(cv);
+
+    /* 一块基缓冲现在归谁：会话的派生勾选决定"这条会话要不要往它写"，
+     * 真在采的那条由 h.caps.running 判定（服务端只有一路采集，其余 standby）。
+     * 只读不写 —— 缓冲不持有会话，会话才持有派生；反过来再记一份就又多了一处真相。
+     * 放在模块层而非 mount 里：tick 每帧都要读它（节流 500ms），不能只活在一次挂载的闭包里。 */
+    function whoOf(bufId) {
         const h = H();
-        if (h && typeof h.fitCanvas === 'function') return h.fitCanvas(cv, cv._h);
-        const w = Math.max(80, Math.round(cv.getBoundingClientRect().width || 320));
-        cv.width = w; cv.height = cv._h;
-        return w;
+        if (!h || !h.caps) return '未绑定会话';
+        const list = h.caps.list().filter((c) => h.caps.derives.some(
+            (d) => d.buffer === bufId && c.derives && c.derives[d.key] !== false));
+        if (!list.length) return '未绑定会话';
+        // 「现在是哪个会话」＝ 正在采的那条。standby 只报个数，不逐个念 —— 一行里念三条就没人看了。
+        const run = list.filter((c) => h.caps.running(c));
+        if (run.length) {
+            const rest = list.length - run.length;
+            return run.map((c) => c.id).join(' / ') + '（正在采集）' + (rest ? ` · 另有 ${rest} 条 standby` : '');
+        }
+        if (list.length === 1) return list[0].id + '（standby）';
+        return list.map((c) => c.id).join(' / ') + '（全 standby）';
     }
 
     Views.registerView({
@@ -43,7 +57,7 @@
 
             const head = document.createElement('div');
             head.className = 'cmpv-head';
-            head.textContent = '数据面：三块 vec12 缓冲同一列节拍（逐列对齐），波形为旁路自管环。图全部由 Renderers 渲染。';
+            head.textContent = '数据面：三块 vec12 缓冲同一列节拍（逐列对齐），波形为旁路自管环。图全部由 Renderers 渲染。每块标出当前是**哪条采集会话**在写它（会话里没勾的派生不算）。';
             host.appendChild(head);
 
             // 一张卡：id 行 / 标题 / 画布 / 说明行（说明每帧刷新成写头读数）
@@ -69,7 +83,7 @@
                 btn.type = 'button'; btn.className = 'pb'; btn.title = '渲染方式（点击切换）';
                 row.appendChild(btn);
                 c.el.appendChild(row);
-                const part = { b, cv: c.cv, ctx: c.cv.getContext('2d'), cap: c.ds, btn, mode: 'heatmap' };
+                const part = { b, cv: c.cv, ctx: c.cv.getContext('2d'), cap: c.ds, btn, mode: 'heatmap', who: whoOf(b.id), whoAt: 0 };
                 btn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     part.mode = nextMode(part.mode);
@@ -82,7 +96,7 @@
             const wave = window.Buffers ? Buffers.get('wave.pcm') : null;
             if (wave) {
                 const c = mkCard('wave.pcm', `${wave.label || 'wave.pcm'} · 自管环（旁路存储，多通道取均值迹）`, 80, true);
-                inst.waves.push({ b: wave, cv: c.cv, ctx: c.cv.getContext('2d'), cap: c.ds, idm: null });
+                inst.waves.push({ b: wave, cv: c.cv, ctx: c.cv.getContext('2d'), cap: c.ds, idm: null, who: whoOf('wave.pcm'), whoAt: 0 });
             }
 
             // 全部挂好后再量尺寸：在树上、有布局宽度时量才准（隐藏时留 0，tick 里补量）
@@ -107,20 +121,22 @@
                         part.fitAt = now;
                         const w = Math.round(part.cv.getBoundingClientRect().width);
                         if (w > 0 && w !== part.cv._w) part.cv._w = fit(part.cv);
+                        part.who = whoOf(part.b.id);       // 会话可能刚建/刚删/刚切设备：跟着这 500ms 一起刷
                     }
-                    const view = packView(part.b, part.cv._w || 320, part.cv._h, env);
+                    const view = window.DSPBufPack.view(part.b, part.cv._w || 320, part.cv._h, env);
                     ChartRenderers.get(part.mode).draw(part.ctx, view);
-                    part.cap.textContent = `写头 ${env.chartWrite()} / seq ${env.chartSeq()} · ${part.b.channels} 音级 × ${part.b.n} 列`;
+                    part.cap.textContent = `写头 ${env.chartWrite()} / seq ${env.chartSeq()} · ${part.b.channels} 音级 × ${part.b.n} 列 · 会话 ${part.who}`;
                 }
                 for (const w of inst.waves) {
                     if (now - (w.fitAt || 0) > 500) {
                         w.fitAt = now;
                         const cw = Math.round(w.cv.getBoundingClientRect().width);
                         if (cw > 0 && cw !== w.cv._w) w.cv._w = fit(w.cv);
+                        w.who = whoOf('wave.pcm');
                     }
-                    const view = packWave(w, w.cv._w || 320, w.cv._h);
+                    const view = window.DSPBufPack.wave(w.b, w.cv._w || 320, w.cv._h);
                     if (view) ChartRenderers.get('wave').draw(w.ctx, view);
-                    if (w.cap) w.cap.textContent = `${w.b.ring ? w.b.ring.length : 0} 点 · 0.5 = 中线`;
+                    if (w.cap) w.cap.textContent = `${w.b.ring ? w.b.ring.length : 0} 点 · 0.5 = 中线 · 会话 ${w.who}`;
                 }
             }
         },
@@ -131,27 +147,5 @@
         },
     });
 
-    /* ---------- view 打包：缓冲 ring 与链输出同构（通道主序 pc*n + idx） ---------- */
-
-    function packView(b, w, h, env) {
-        return {
-            w, h, out: b.buf, ringMap: env.ringMap(), chartCount: b.n,
-            rows: b.channels, cols: b.n, colors: env.SEMI_RGB, notes: env.NOTE_NAMES,
-            dims: b.dims || null,               // L2 命名轴：直接沿用 Buffer 的契约
-        };
-    }
-
-    // wave.pcm：自管环按游标排成"旧→新"，±1 平移到 0..1（0.5 = 中线），单行 view
-    function packWave(w, w2, h) {
-        const b = w.b;
-        const n = b.ring ? b.ring.length : 0;
-        if (!n) return null;
-        if (!w.idm || w.idm.length !== n) {
-            w.idm = new Uint16Array(n);
-            for (let i = 0; i < n; i++) w.idm[i] = i;
-        }
-        const out = new Float32Array(n);
-        for (let i = 0; i < n; i++) out[i] = (b.ring[(b.w + i) % n] + 1) / 2;
-        return { w: w2, h, out, ringMap: w.idm, chartCount: n, rows: 1, cols: n, colors: [[74, 224, 255]], notes: null };
-    }
+    /* view 打包与量宽都在 _bufpack（会话卡画的是同一批缓冲，共用一份口径）。 */
 })();

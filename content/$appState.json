@@ -44,11 +44,12 @@
       "content/Functions/TopK.js",
       "content/Views/bufview.js",
       "content/Views/dspeditview.js",
-      "content/Devices/",
       "content/My Modules/",
+      "content/Devices/",
+      "content/CapSessions/",
       "content/Captures/",
-      "content/Buffers/",
-      "content/Decoders/"
+      "content/Decoders/",
+      "content/Buffers/"
     ],
     "panels": {
       "center": {
@@ -63,9 +64,13 @@
               "content/Captures/",
               "content/Buffers/",
               "content/Devices/",
-              "content/Decoders/"
+              "content/Decoders/",
+              "content/Buffers/wave.pcm.js",
+              "content/CapSessions/",
+              "content/Buffers/gate.grid.js",
+              "content/CapSessions/capSession0"
             ],
-            "active": "content/Decoders/",
+            "active": "content/CapSessions/capSession0",
             "size": 1
           }
         ],
@@ -106,6 +111,20 @@
     "splits": [
       280.79998779296875,
       499.1998291015625
+    ],
+    "captures": [
+      {
+        "id": "capSession0",
+        "label": "采集会话 0",
+        "device": "default",
+        "gain": 1,
+        "derives": {
+          "fft": true,
+          "matrix": true,
+          "gate": true,
+          "wave": true
+        }
+      }
     ],
     "unsaved": []
   }

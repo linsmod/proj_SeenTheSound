@@ -317,6 +317,29 @@
     .bufview .tdesc { margin-top: 4px; font-size: 11px; line-height: 1.6; color: #8fa2c8; }
     .bufview .cmpv-head { grid-column: 1 / -1; }          /* 说明条横跨整行 */
     .bufview .tcard.wide { grid-column: 1 / -1; }         /* 波形：占满一行（它是旁路整体，不该挤成半格） */
+    /* capview：同一套格子；会话卡里是表单行（设备 / 增益 / 并行派生） */
+    .capview { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; align-content: start; }
+    .capview .cmpv-head { grid-column: 1 / -1; }
+    .capview .tcard { box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; background: #0e1630; border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; padding: 6px 8px 8px; }
+    .capview .tcard:hover { border-color: rgba(74,224,255,0.45); }
+    .capview .ttitle { font-size: 13px; font-weight: 700; color: #bcc8e8; }
+    .capview .tdesc { margin-top: 4px; font-size: 11px; line-height: 1.6; color: #8fa2c8; }
+    .capview .cap-head { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; }
+    .capview .cap-head input.ttl { flex: 1 1 auto; min-width: 0; background: #070c1a; color: #e8eefc; border: 1px solid rgba(255,255,255,0.22); border-radius: 4px; padding: 2px 6px; font-size: 12px; }
+    .capview .cap-row { display: flex; align-items: flex-start; gap: 8px; margin: 3px 0; font-size: 11px; color: #8fa2c8; }
+    .capview .cap-row > label { flex: none; width: 52px; padding-top: 2px; }
+    .capview .cap-row select, .capview .cap-row input[type=number] { background: #070c1a; color: #e8eefc; border: 1px solid rgba(255,255,255,0.22); border-radius: 4px; padding: 2px 5px; font-size: 11px; }
+    .capview .cap-derived { display: flex; flex-direction: column; gap: 2px; }
+    .capview .cap-derived .row { display: flex; align-items: center; gap: 6px; }
+    .capview .cap-id { font-family: Consolas, monospace; font-size: 10px; color: #4ae0ff; }
+    .capview .cap-note { font-size: 10px; color: #5a6c94; }
+    .capview .cap-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+    /* 派生缓冲的即时图形：勾上哪项就在这儿多一张，宽度跟着卡片走（tick 里按 rect 重量） */
+    .capview .cap-bufs { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; min-width: 0; }
+    .capview .cap-buf { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .capview .cap-buf canvas.mx { width: 100%; display: block; border-radius: 4px; background: #070c1a; }
+    .capview .badge { flex: none; padding: 1px 6px; border-radius: 8px; font-size: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #8fa2c8; }
+    .capview .badge.on { background: rgba(74,224,255,0.16); color: #9fe8ff; border-color: rgba(74,224,255,0.4); }
     .fnview .st, .bufview .st, .srcview .st { padding: 3px 8px; background: #0a1022; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; font-size: 11px; color: #8fa2c8; font-family: Consolas, monospace; }
     .fnview .vtools, .bufview .vtools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     /* srcview：自己就是滚动容器（横竖滚动条都贴 tab 视口边缘，不再内外两层各管一轴） */
@@ -402,12 +425,14 @@
      顺序 = 依赖顺序：注册表 → 共用底座（_chartpane，不注册视图）→ 各视图。 -->
 <script src="/content/Views/Views.js"></script>
 <script src="/content/Views/_chartpane.js"></script>
+<script src="/content/Views/_bufpack.js"></script>
 <script src="/content/Views/dsplistview.js"></script>
 <script src="/content/Views/dspview.js"></script>
 <script src="/content/Views/dspeditview.js"></script>
 <script src="/content/Views/bufview.js"></script>
 <script src="/content/Views/textview.js"></script>
 <script src="/content/Views/devicelist.js"></script>
+<script src="/content/Views/capview.js"></script>
 <script src="/content/Views/srclist.js"></script>
 <!-- 资源注册表：把上面五个注册表收成一份声明式寻址层（file:/fn:/ctl:/buf:/view:/rdr:）。
      必须最后载 —— 它要在五张表都就位后再声明各自的 scheme 与来源目录。 -->
@@ -549,6 +574,14 @@
     // → 只能按形态认：content/ 下的 .json / .cmpv（文件）、content/ 下以 / 结尾的目录（收起状态）。
     const DIR_TPL = 'content/Modules/', DIR_DSP = 'content/My Modules/', CMPV_DIR = 'content/Compares/';
     const DIR_DEVICES = 'content/Devices/';   // 设备目录：磁盘上恒空，设备是树里的虚拟叶子（见 DEVICES / refreshDevices）
+    // 采集会话：磁盘上**不存在这个目录**，节点全由 view.captures 现生成（同 Devices 的思路：
+    // 身份是路径 content/CapSessions/capSession0，内容在 $appState.json 的视图状态里）。
+    const DIR_CAPS = 'content/CapSessions/';
+    const capKeyOf = (id) => DIR_CAPS + id;
+    // **必须比前缀长**：目录自己的 key 就是 'content/CapSessions/'，也以 DIR_CAPS 开头 ——
+    // 只判 startsWith 会把目录行当成一个 id 为空的会话（右键菜单因此变成「打开 / 删除会话」，
+    // 而「新建采集会话」那一项永远轮不到它）。目录不是会话，差的正好是那一段 id。
+    const isCapKey = (k) => typeof k === 'string' && k.length > DIR_CAPS.length && k.startsWith(DIR_CAPS);
     const CONTENT_ROOT = 'content/';     // 内容根（= ROOT）：显示路径时省略这段前缀，content 本身不写出来
     const FILE_KEY_RE = /^content\/(?:[^/]+\/)*[^/]+\.(?:json|cmpv)$/;
     const DIR_KEY_RE = /^content\/(?:[^/]+\/)*$/;
@@ -589,7 +622,7 @@
     // expanded：目录的展开清单（目录默认收起，只记展开的）；paused/shots/panels 同理，都是视图状态
     // splits = [左栏宽, 右栏宽]：面板尺寸也是**本机视图状态**，与其它视图字段一起走 $appState.json
     // （localStorage 只当第一次迁移的来源）。用数组而不是对象：只有两个数，位置即语义。
-    function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: 'sfm.matrix', viewstate: [], splits: [] }; }
+    function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: 'sfm.matrix', viewstate: [], splits: [], captures: [] }; }
     // 存档里没有 charts 了 → 没有"已知 id 清单"可用。暂停 / 快照的 key 一律按**形态**认：
     // content/ 下的 .json / .cmpv（内容条目），或某个代码目录下的 .js（源码文件的画面）。
     // 清单还没拉到时也认得 —— 宁可留一条打不开的记录，也不要把用户的暂停态/快照悄悄丢掉。
@@ -624,7 +657,7 @@
         // 标签白名单 = 「资源管理器认得的 uri」：内容文件、源码文件、虚拟叶子、目录。
         // isFileKey 留着（纯形态判定，不查清单）：存档里指向已被删掉的文件的标签宁可留着，
         // 视图里显示读不到也比刷新就把用户的标签清光强。
-        const pathOk = (k) => typeof k === 'string' && (isFileKey(k) || Resources.has(k) || (DIR_KEY_RE.test(k) && k !== CONTENT_ROOT));
+        const pathOk = (k) => typeof k === 'string' && (isFileKey(k) || isCapKey(k) || Resources.has(k) || (DIR_KEY_RE.test(k) && k !== CONTENT_ROOT));
         // 右栏白名单：标签归一后必须是 content/My Modules/ 下的路径（老存档里的裸 id 也认）。
         // 真实存在与否交给 restoreRight —— 那时工作副本已经从磁盘装满了，entryOf 才说得上话。
         // unsaved 的项有三代：纯字符串（最老）、{ res, unsaved }（写时复制后的登记投影）。
@@ -717,6 +750,29 @@
                 if (Array.isArray(pin.collapsed)) patch.collapsed = pin.collapsed.slice(0, MAX_STAGES).map((x) => !!x);
                 if (Object.keys(patch).length) { seenRes.add(e.res); v.viewstate.push({ res: e.res, patch }); }
                 if (v.viewstate.length >= VS_MAX_ENTRIES) break;
+            }
+        }
+        // 采集会话：节点名必须是 capSessionN（它就是树里的路径末段），id 唯一；
+        // device 只认 'default' / 整数索引 / 'tone:<Hz>'；gain 钳到 1e-6~1e4。
+        // derives = 启用哪些并行派生（缓冲区由它自动生成，见 capview）。
+        if (Array.isArray(raw.captures)) {
+            const seen = new Set();
+            for (const c of raw.captures) {
+                if (!c || typeof c !== 'object') continue;
+                const id = String(c.id || '');
+                if (!/^capSession\d+$/.test(id) || seen.has(id)) continue;
+                const dev = c.device;
+                const device = (dev === 'default' || (typeof dev === 'number' && Number.isFinite(dev))
+                    || (typeof dev === 'string' && /^tone:\d+(\.\d+)?$/.test(dev))) ? dev : 'default';
+                const g = Number(c.gain);
+                const gain = Number.isFinite(g) ? Math.min(1e4, Math.max(1e-6, g)) : 1;
+                const d = (c.derives && typeof c.derives === 'object') ? c.derives : {};
+                const derives = {
+                    fft: d.fft !== false, matrix: d.matrix !== false,
+                    gate: d.gate !== false, wave: d.wave !== false,
+                };
+                seen.add(id);
+                v.captures.push({ id, label: String(c.label || id).slice(0, 40), device, gain, derives });
             }
         }
         // 面板尺寸 [左栏, 右栏]：两位都得是有限数才认，各按 SPLIT_LIM 钳一次。
@@ -1468,6 +1524,92 @@ get: () => spec.dst[spec.key],
             try { localStorage.removeItem(SPLIT_KEY); } catch (e) {}
         }
     }
+
+    /* ---------- 采集会话（虚拟节点 content/CapSessions/<id>） ----------
+     * 与 content/Captures/*.cap 的分工：
+     *   .cap      = "这样采"的**配置模板**（可命名、可版本管理，套用到当前那一路）
+     *   session   = "正在这么采"的**运行时实例**（自己的派生开关 + 自动生成的 buffer 命名空间）
+     * 落点跟设备同一条思路：不落文件，身份是路径，内容在 $appState.json 的 view.captures。 */
+    function capsOf() {
+        const v = viewOf();
+        if (!Array.isArray(v.captures)) v.captures = [];
+        return v.captures;
+    }
+    function capOf(id) { return capsOf().find((c) => c.id === id) || null; }
+    function capIdOf(key) { return isCapKey(key) ? String(key).slice(DIR_CAPS.length) : ''; }
+    function newCapSession() {
+        const caps = capsOf();
+        const used = new Set(caps.map((c) => c.id));
+        let n = 0;
+        while (used.has('capSession' + n)) n++;
+        const c = {
+            id: 'capSession' + n,
+            label: '采集会话 ' + n,
+            device: 'default',
+            gain: 1,
+            derives: { fft: true, matrix: true, gate: true, wave: true },
+        };
+        caps.push(c);
+        viewAutoSave();
+        buildTree();
+        return c;
+    }
+    function deleteCapSession(id) {
+        const caps = capsOf();
+        const i = caps.findIndex((c) => c.id === id);
+        if (i < 0) return;
+        caps.splice(i, 1);
+        viewAutoSave();
+        const key = capKeyOf(id);
+        if (center.panes.has(key)) centerClose(key);
+        if (SLOT.right.panes.has(key)) centerClose(key, SLOT.right);
+        buildTree();
+        refreshDirty();
+    }
+    function updateCapSession(id, patch) {
+        const c = capOf(id);
+        if (!c) return false;
+        Object.assign(c, patch);
+        viewAutoSave();
+        return true;
+    }
+    // 启用某会话 = 把服务端采集源切到它的设备/增益（/api/capture 就地换流，SSE 不断）。
+    // 这是"多会话里只有一路 running"在现有服务端的诚实映射。
+    async function activateCapSession(id) {
+        const c = capOf(id);
+        if (!c) return false;
+        try {
+            const res = await fetch('/api/capture', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device: c.device === 'default' ? null : c.device, gain: c.gain }),
+            });
+            const d = await res.json().catch(() => null);
+            if (!res.ok || (d && d.ok === false)) {
+                flashTip('启用失败：' + ((d && d.error) || `HTTP ${res.status}`));
+                return false;
+            }
+        } catch (e) { flashTip('启用请求失败：' + ((e && e.message) || e)); return false; }
+        window.dispatchEvent(new Event('devices-changed'));
+        return true;
+    }
+    // 派生通道表：buffer id 由 session 派生（不让用户填名字，撞名/改名是老路）
+    const CAP_DERIVES = [
+        { key: 'fft', buffer: 'spec.fft', label: '频谱', note: 'CQT / FFT bin' },
+        { key: 'matrix', buffer: 'sfm.matrix', label: '矩阵', note: '12 音级 × N 列' },
+        { key: 'gate', buffer: 'gate.grid', label: '门控', note: '逐格 onset' },
+        { key: 'wave', buffer: 'wave.pcm', label: '波形', note: '峰保持抽取' },
+    ];
+    const capBufferId = (capId, buf) => `${capId}/${buf}`;
+    // "正在跑"是**派生**的，不是存下来的状态：服务端目前只有一路采集，
+    // 所以只有 device 与当前采集源一致的那个 session 才真有数据，其余是 standby。
+    function capRunning(c) {
+        if (!c) return false;
+        const cur = DEVICES.kind === 'device' ? DEVICES.current : null;
+        if (c.device === 'default') return DEVICES.kind === 'device' && cur == null;
+        if (typeof c.device === 'number') return DEVICES.kind === 'device' && cur === c.device;
+        return DEVICES.kind !== 'device';                  // tone:… 由测试音源提供
+    }
     /* 请求制显示：tag 进队，微任务里统一决策一次并清空。
      * 异步是为了一批意图只决策一次（一次任务里连点几下 ⇝ 一次 apply），且决策时触发它的
      * open() 已全部完工 —— pane 建在了仍隐藏的容器里，靠 flush 的 refitAll 按真实宽度重建。
@@ -1652,7 +1794,17 @@ get: () => spec.dst[spec.key],
             const files = (byDir.get(prefix) || []).sort((a, b) => a.path.localeCompare(b.path));
             return out.concat(files);
         };
-        return build(TREE, CONTENT_ROOT);
+        const out = build(TREE, CONTENT_ROOT);
+        // 虚拟目录：采集会话。磁盘上没有 content/CapSessions/，节点全由 view.captures 现生成
+        //（与 Devices 同一套思路：身份是路径，内容在视图状态里）。排在 Devices 后面。
+        if (!out.some((nd) => nd.path === DIR_CAPS)) {
+            const kids = capsOf().map((c) => ({
+                kind: 'file', name: c.id, path: capKeyOf(c.id), title: c.label, stages: [],
+            }));
+            const at = out.findIndex((nd) => nd.path === DIR_DEVICES);
+            out.splice(at >= 0 ? at + 1 : 0, 0, { kind: 'dir', path: DIR_CAPS, children: kids });
+        }
+        return out;
     }
 
     // ---------- 中心面板：视图注册表 + 多标签（open({ file, panel, viewer })） ----------
@@ -1664,7 +1816,7 @@ get: () => spec.dst[spec.key],
     // 每条标签 = 一个 pane：自己一块 DOM、自己一批画布、自己一个"在途渲染"代号（token）。
     // 非活跃的 pane 留在 DOM 里但 hidden —— 内容与滚动位置都不丢，画布也一起挂 hidden（主循环跳过，不空算）。
     const HOME_DIR = DIR_TPL;                // 默认落地：出厂预设目录（content/Modules/）
-    const VIEWS = ['dsplistview', 'dspview', 'fnview', 'bufview', 'srcview', 'dspeditview', 'devicelistview', 'caplistview', 'declistview']; // 白名单：view 名不认识就按 file 形态重推
+    const VIEWS = ['dsplistview', 'dspview', 'fnview', 'bufview', 'srcview', 'dspeditview', 'devicelistview', 'caplistview', 'declistview', 'capview']; // 白名单：view 名不认识就按 file 形态重推
     // 画布高（列表卡片预览 / 单文件大图）已随视图搬去 content/Views/_chartpane.js —— 布局尺寸归视图自己。
     const treeSel = new Set();               // 树里选中的路径集合（Shift/Ctrl 多选，纯 UI 状态、不进存档）
     let treeAnchor = '';                     // 范围选择的锚点（最近一次普通 / Ctrl 点击的那一行）
@@ -1746,6 +1898,7 @@ get: () => spec.dst[spec.key],
     SLOT.right.groups.push(newGroup([]));   // 右栏起手是空的（没有存档就没人可编辑；有存档时 restorePanels 填）
     // 空 file = 回默认落地目录（Modules 列表）；以 / 结尾 = 目录列表；.cmpv = 对比视图（同样用卡片列表）；否则 = 单文件链路视图
     function viewerOf(file) {
+        if (isCapKey(file)) return 'capview';        // 采集会话：虚拟节点，没有扩展名可查
         // 三层，逐层让路：**provider 自己认领的 → 目录描述符 → 扩展名注册表**。
         // 顺序有讲究：provider（算子/缓冲等虚拟叶子、源码文件本体）是代码事实，压过一切；
         // 目录没有扩展名，只能靠 .dirlist 声明；剩下的内容文件才轮到扩展名说话。
@@ -2235,6 +2388,14 @@ get: () => spec.dst[spec.key],
             isDirty: () => false,
             confirmClose: () => true,
         },
+        capview: {
+            // 采集会话：content/Views/capview.js 注册。虚拟节点 content/CapSessions/<id>
+            //（目录那个 key 显示会话清单，单个会话显示编辑卡）。
+            mount: (p) => mountView(p, 'capview'),
+            destroy: (p) => unmountView(p),
+            isDirty: () => false,
+            confirmClose: () => true,
+        },
         devicelistview: {
             // 音频输入设备清单：content/Views/devicelist.js 注册（content/.dirlist 里 Devices dir: devicelistview 指到这里）。
             // 切换设备走 POST /api/capture，服务端就地换采集流 —— 面板不用刷新，/stream 也跟着换源。
@@ -2634,7 +2795,8 @@ get: () => spec.dst[spec.key],
         // 其余一律问 Resources.has：它按 key 的形态分派 —— 虚拟叶子查注册表、内容文件查磁盘清单、
         // 源码文件（无片段、没删）恒真（文件删了视图里也只是读不到，不炸）。三种判据合成一句。
         // noPane 的资源（快照）根本不该成为标签，留着一条就是一条打不开的死标签。
-        const keep = (k) => (k.endsWith('/') ? dirOpenable(k) : (openable(k) && Resources.has(k)));
+        // 采集会话是虚拟节点：Resources.has 查不到它（磁盘上没有），但它照样该能留在标签里。
+        const keep = (k) => (k.endsWith('/') ? dirOpenable(k) : (isCapKey(k) || (openable(k) && Resources.has(k))));
         let changed = false;
         for (const g of center.groups) {
             const left = g.tabs.filter(keep);
@@ -2796,6 +2958,9 @@ get: () => spec.dst[spec.key],
                 }
             };
             walk(TREE);
+            // 虚拟目录的视图声明：磁盘上没有 content/CapSessions/，.dirlist 里写不了，
+            // 在这里补一条（与 .dirlist 的 dir: 同一个效果：目录可打开、用 capview 渲染）。
+            DIR_META.set(DIR_CAPS, { viewtype: 'capview' });
         } catch (e) { TREE.length = 0; FILES.length = 0; DIR_META.clear(); }
     }
     // 把 content/My Modules/ 的文件装进本次会话的工作副本 DOC.charts。
@@ -3591,6 +3756,14 @@ get: () => spec.dst[spec.key],
                     [cur ? '正在采集此设备' : '切到此设备',
                         cur ? '已经绑在这个设备上了' : d.name,
                         () => switchDevice(idx), cur ? 'off' : ''],
+                    // dev → capSession：从这里新建就把设备一并绑好，省得再去卡里挑一次
+                    ['新建采集会话', `用 ${d.name} 建一个采集会话（虚拟节点，不落文件）`,
+                        () => {
+                            const c = newCapSession();
+                            updateCapSession(c.id, { device: idx, label: String(d.name).slice(0, 40) });
+                            buildTree();                       // 标签变了 → 树行名要跟着刷
+                            open({ file: capKeyOf(c.id) });
+                        }, ''],
                     ['复制设备名', d.name, () => copyText(d.name), ''],
                 ], at);
             }
@@ -3604,8 +3777,9 @@ get: () => spec.dst[spec.key],
     // 只读目录（非「我的模块」）下的文件行压暗一档（.tpl），提示"要改就克隆一份"。
     function buildTreeNode(nd) {
         if (nd.kind === 'file') {
-            // 树里一律显示文件名（不带 title）：标题是内容属性，改名不该让树行跟着变
-            return treeFileRow(nd.path, nd.name, 'file' + (isDspFile(nd.path) ? '' : ' tpl'));
+            // 树里一律显示文件名（不带 title）：标题是内容属性，改名不该让树行跟着变。
+            // 采集会话是虚拟节点（不是 .json 文件），但它**可写可改**，别跟着模板一起压暗。
+            return treeFileRow(nd.path, nd.name, 'file' + (isDspFile(nd.path) || isCapKey(nd.path) ? '' : ' tpl'));
         }
         if (nd.kind === 'src') {
             // 算子源码文件（实体）：可展开，下面是虚拟算子叶子
@@ -3777,6 +3951,14 @@ get: () => spec.dst[spec.key],
             }
             if (batch.length) return batch;
         }
+        // 采集会话（虚拟节点）：只有"打开"和"删除会话"——它不是文件，改名/复制/存盘都没有意义
+        if (isCapKey(file)) {
+            const cid = capIdOf(file);
+            return [
+                ['打开', `打开 ${cid} 的采集会话`, () => open({ file }), ''],
+                ['删除会话', '删掉这个会话（不动设备、不动别的会话）', () => deleteCapSession(cid), 'danger'],
+            ];
+        }
         // 目录不再给"打开列表"：左键已经把"打开 + 展开/收起"处理完了，右键只留管理动作。
         // 文件行把两个动作**显式分开**：
         //   打开 = 点这一行的默认动作（「我的模块」→ 编辑器、中栏；模板没有"可编辑的打开"，不给这项）
@@ -3819,6 +4001,12 @@ get: () => spec.dst[spec.key],
     }
     // 「我的模块」目录行：**就地输入文件名**新建（Enter 创建 / Esc 取消，重名与非法字符当场标红）。
     // 名字由用户在树里取，不再用自动编号 —— 自动编号只剩"没给名字"的兜底（Ctrl+N 那条线）。
+    // 「采集会话」目录行：新建一个虚拟会话节点（不落文件，状态进 $appState.json）
+    FOLDER(DIR_CAPS).newFile = () => ({
+        title: '新建采集会话',
+        hint: '新建一个采集会话（虚拟节点：选设备、勾选并行派生；缓冲区 id 自动生成）',
+        onClick: () => { const c = newCapSession(); open({ file: capKeyOf(c.id) }); },
+    });
     FOLDER(DIR_DSP).newFile = (item) => ({
         title: '新建 DSP',
         hint: `在 ${item.dir} 下新建：就地输文件名（Enter 创建 / Esc 取消），随后在右栏改标题与级联`,
@@ -4842,6 +5030,17 @@ get: () => spec.dst[spec.key],
 
         // ---- 算子注册表（级联卡的算子铭牌要读 label/kind/description） ----
         ops: () => OPS,
+
+        // ---- 采集会话（虚拟节点 content/CapSessions/）----
+        // 视图只读这份门面：会话状态在 view.captures，设备清单在 DEVICES（运行时枚举）。
+        caps: {
+            list: capsOf, get: capOf, create: newCapSession, remove: deleteCapSession,
+            update: updateCapSession, running: capRunning, activate: activateCapSession,
+            derives: CAP_DERIVES, bufferId: capBufferId, keyOf: capKeyOf, idOf: capIdOf,
+        },
+        devices: () => DEVICES.list,
+        deviceState: () => ({ kind: DEVICES.kind, current: DEVICES.current }),
+        switchDevice,
 
         // ---- 条目级动作（我的模块：保存 / 编辑 / 克隆 / 删除；模板：从模板新建） ----
         saveDspFile,
