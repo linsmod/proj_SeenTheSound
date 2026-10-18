@@ -39,14 +39,14 @@
 
     /* 条目底部那条 = 参数条 + 播放按钮（画面在上、控件在下）。
      * 参数改的是内存里这一条链：模板是只读文件（要固化就「从模板新建」）；
-     * 我的图直接改到 DOC 那一格上（文件就是它自己的存档），按「保存」才落盘。 */
+     * 我的模块直接改到 DOC 那一格上（文件就是它自己的存档），按「保存」才落盘。 */
     B.chartFoot = function (host, t, ch) {
         const h = H();
         const foot = document.createElement('div'); foot.className = 'foot';
         const pbar = document.createElement('div'); pbar.className = 'pbar';
         pbar.title = h.isDspFile(t.file)
             ? '改的是这一条的参数，按「保存」才写回文件'
-            : '调的是内存里的预览参数，不写回 content/Templates/ 里的文件';
+            : '调的是内存里的预览参数，不写回 content/Modules/ 里的文件';
         // 参数条上的点击不该冒泡成"打开这条"（卡片整体可点 = 打开链路视图）
         pbar.addEventListener('click', (ev) => ev.stopPropagation());
         const prow = document.createElement('div'); prow.className = 'prow';

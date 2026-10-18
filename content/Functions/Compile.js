@@ -568,7 +568,7 @@ function compileProcessor(insts, path, opts) {
 }
 
 /* ---------- 从「旧 card 结构」编译：{ stages:[{id,on,p}] } ----------
- * 这是改造现有 cards 的唯一入口 —— 一份 Templates/My dsps 的 JSON 进来，
+ * 这是改造现有 cards 的唯一入口 —— 一份 Modules/My Modules 的 JSON 进来，
  * 出去的 processor 就能直接塞进 DSP_ARR。
  */
 function compileChart(card, path, opts) {

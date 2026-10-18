@@ -63,8 +63,8 @@ python server.py
 | `GET /api/item?path=content/…json` | 按完整相对路径取单个 DSP 文件条目 |
 | `GET/POST/DELETE /api/shots/<name>.png` | 画布快照：GET 取图 / POST 存图（体内 `data:image/png;base64,…`）/ DELETE 删除，落在 `content/Snapshots/` |
 | `GET /api/doc` · `POST /api/doc` | 读取 / 整份写回 `content/ViewState/$dsp-lab.json`（图表 + 视图状态） |
-| `GET /api/templates` · `GET /api/templates/<name>` | 列出 / 读取 `content/Templates/` 下的只读预设 |
-| `GET /api/dsps` · `POST /api/dsps[/<name>]` · `DELETE /api/dsps/<name>` | 列出 / 新建 / 写回 / 删除 `content/My dsps/` 下的「我的图」 |
+| `GET /api/templates` · `GET /api/templates/<name>` | 列出 / 读取 `content/Modules/` 下的只读预设 |
+| `GET /api/dsps` · `POST /api/dsps[/<name>]` · `DELETE /api/dsps/<name>` | 列出 / 新建 / 写回 / 删除 `content/My Modules/` 下的「我的模块」 |
 | `POST /api/cmpv` · `DELETE /api/cmpv/<name>` | 新建 / 删除对比视图 `content/Compares/<name>.cmpv`（内容为所选 DSP 的路径列表） |
 | `GET /stream` | SSE 频谱推流（60fps）：`s` 字节频谱、`gate` 门控矩阵、`freqs`/`bpo`（CQT）或 `binHz`（FFT）、`fps`/`rfps`/`err` |
 | `GET /set_smoothing?v=0.6` | EMA 平滑系数（0~0.95） |
@@ -80,8 +80,8 @@ mySoundZoneGrid/
 ├── dsp-lab.html            # DSP 实验室页（/dsp-lab）：content/ 目录树 + 卡片列表 + 链路视图 + 右栏编辑器
 ├── server.py               # Flask 后端：麦克风采集 → FFT/CQT → 门控 → SSE + content/ 读写接口
 ├── content/                # 内容根：DSP 页左栏文件树就是它的目录结构（只列 .json）
-│   ├── Templates/          # 出厂预设（只读）
-│   ├── My dsps/            # 我的图（可读写，一个 id 一个 .json）
+│   ├── Modules/          # 出厂预设（只读）
+│   ├── My Modules/            # 我的模块（可读写，一个 id 一个 .json）
 │   ├── Snapshots/          # 画布快照 PNG（暂停时落盘，恢复播放时删除）
 │   ├── ViewState/          # $dsp-lab.json：DSP 页的图表 + 视图状态
 │   ├── Compares/           # 对比视图（.cmpv）：只记要比哪几条 DSP，打开时按卡片列表渲染

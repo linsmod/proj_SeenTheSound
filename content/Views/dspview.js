@@ -7,8 +7,8 @@
  * 文件标题/说明、整条链的实时大图、每一级的算子铭牌（kind / 参数），底部是共享的参数条。
  *
  * 只读与否由文件所在目录决定（页面的规矩）：
- *   content/My dsps/   可改可存 → 保存 / 编辑 / 复制 / 删除
- *   content/Templates/ 只读     → 从模板新建
+ *   content/My Modules/   可改可存 → 保存 / 编辑 / 复制 / 删除
+ *   content/Modules/ 只读     → 从模板新建
  * 具体动作都走 dspHost 的条目级接口，视图本身不碰文档模型。
  *
  * 契约：mount(p) → 往 p.el 摆 DOM；画布走 dspHost.addChart 登记给页面主循环。
@@ -43,7 +43,7 @@
         return stbox;
     }
 
-    // 入口按钮一行：我的图给"保存/编辑/复制/删除"，模板只给"从模板新建"；末尾是"回列表 / 关闭"。
+    // 入口按钮一行：我的模块给"保存/编辑/复制/删除"，模板只给"从模板新建"；末尾是"回列表 / 关闭"。
     function entryTools(host, t, dir) {
         const h = H();
         const tools = document.createElement('div'); tools.className = 'vtools';
@@ -59,12 +59,12 @@
             mk('💾 保存', '把这一条（含调过的参数）写回 ' + t.file, () => h.saveDspFile(t), 'primary');
             mk('✎ 编辑', '在右栏编辑器里改标题 / 说明 / 级联', () => h.editDsp(id));
             mk('复制', '克隆成新的一条', () => h.cloneAsNew(id));
-            mk('删除', '从 content/My dsps/ 里删掉这一条', () => h.deleteChart(id), 'danger');
+            mk('删除', '从 content/My Modules/ 里删掉这一条', () => h.deleteChart(id), 'danger');
         } else {
-            mk('从模板新建', '按当前这份（含你调过的参数）克隆一份可编辑的「我的图」', () => h.newFromStagesFile(t), 'primary');
+            mk('从模板新建', '按当前这份（含你调过的参数）克隆一份可编辑的「我的模块」', () => h.newFromStagesFile(t), 'primary');
         }
         mk('← 列表', '回到 ' + dir + ' 的列表视图', () => h.open({ file: dir }));
-        mk('✕ 关闭', '回到默认目录列表（content/Templates/）', () => h.open({ file: '' }));
+        mk('✕ 关闭', '回到默认目录列表（content/Modules/）', () => h.open({ file: '' }));
         host.appendChild(tools);
         return tools;
     }

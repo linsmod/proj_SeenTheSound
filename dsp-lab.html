@@ -453,15 +453,15 @@
     // 抛 ReferenceError，整棵树都建不出来。挂出来之后"五张表都在 window 上"就是统一口径。
     window.OPS = OPS;
 
-    // ---------- 文档模型：一份可序列化 JSON = 视图状态 + 「我的图」的内存镜像 ----------
+    // ---------- 文档模型：一份可序列化 JSON = 视图状态 + 「我的模块」的内存镜像 ----------
     // { v, charts: [ {id, title, desc, stages:[{id,on,p,collapsed}]}], view }
-    //   id      = 文件名（'untitled'、'untitled-2'…），与 content/My dsps/<id>.json 一一对应
+    //   id      = 文件名（'untitled'、'untitled-2'…），与 content/My Modules/<id>.json 一一对应
     //   stages  按 id 查 OPS 注册表；非法 id / 越界参数在 sanitizeStages 里就地纠正
-    // 内容真相全在 content/ 下：Templates/ 只读预设、My dsps/ 我的图；DOC 只跟磁盘同步 + 存视图状态。
+    // 内容真相全在 content/ 下：Modules/ 只读预设、My Modules/ 我的模块；DOC 只跟磁盘同步 + 存视图状态。
     // lastSaved 是最近一次存进服务端的 JSON；两者不等 = 状态位报"未落盘"。
     const DOC_V = 1, LEGACY_BROWSER_KEY = 'matrixDoc';
     const MAX_STAGES = 8;                        // 与"加一级"上限一致
-    // 历史内置 id（旧文档里的 c1…c8 / lab / input）：加载时丢弃，也不当"我的图"处理
+    // 历史内置 id（旧文档里的 c1…c8 / lab / input）：加载时丢弃，也不当"我的模块"处理
     const BUILTIN_IDS = new Set(['input', 'lab', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']);
     const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
     function ordLabel(n) { return n >= 1 && n <= 20 ? CIRCLED[n - 1] : '(' + n + ')'; }
@@ -477,13 +477,13 @@
     /* ---- 文档模型：页面这一侧的**工作副本**，不是存档 ----
      *
      * 一条 DSP 有两副面孔：
-     *   · 落盘的那一份   content/My dsps/<id>.json —— **唯一真相**，跨会话、跨浏览器、能用 git 看 diff
+     *   · 落盘的那一份   content/My Modules/<id>.json —— **唯一真相**，跨会话、跨浏览器、能用 git 看 diff
      *   · 内存里的这一份 DOC.charts —— 本次会话的工作副本，卡片上调参数 / 增删图都直接改它
      * 工作副本由 mergeDspsIntoDoc() 从文件装进来（启动、增删改之后），改完由 saveDoc 写回文件。
      * **DOC.charts 不再落盘** —— 早期版本把它也存进 $dsp-lab.json，于是每条链有两个文件两个真相。
      * 现在存档只管 view（开着哪些标签 / 展开哪些目录 / 暂停与快照 / 输入源 / 渲染方式）。
      *
-     * **没有临时草稿**：想试一条链就从 content/Templates/ 里「从模板新建」成一条「我的图」，
+     * **没有临时草稿**：想试一条链就从 content/Modules/ 里「从模板新建」成一条「我的模块」，
      * 那条链就有 id、有文件、能存能分享 —— 临时链与正式链两套东西只会让人分不清哪个才是真的。 */
     function defaultDoc() {
         return { v: DOC_V, charts: [], view: emptyView() };
@@ -494,11 +494,11 @@
     function contentJson(d) { return JSON.stringify(d.charts.map(entryJson)); }
     // 视图状态独立于内容：暂停名单 + 每块画布的画面快照（PNG 落盘在 content/Snapshots/，这里只记地址）+ 右栏开着哪些标签。
     // 放在根上而不是每格里 —— 只读的原始输入格与模板条目也归它管，而且它跟标题/级联这种"内容"不是一回事。
-    // 暂停/快照的 key 有两种：格子 id（input / c1… / untitled…）与文件路径（content/Templates/x.json 等），
+    // 暂停/快照的 key 有两种：格子 id（input / c1… / untitled…）与文件路径（content/Modules/x.json 等），
     // 模板条目也能暂停、也存快照，所以两种 key 都要在清洗时留下。
     // 两类条目都能暂停/存快照，key 就是各自的路径；清单是异步拉的，清洗那一刻可能还是空的
     // → 只能按形态认：content/ 下的 .json / .cmpv（文件）、content/ 下以 / 结尾的目录（收起状态）。
-    const DIR_TPL = 'content/Templates/', DIR_DSP = 'content/My dsps/', CMPV_DIR = 'content/Compares/';
+    const DIR_TPL = 'content/Modules/', DIR_DSP = 'content/My Modules/', CMPV_DIR = 'content/Compares/';
     const CONTENT_ROOT = 'content/';     // 内容根（= ROOT）：显示路径时省略这段前缀，content 本身不写出来
     const FILE_KEY_RE = /^content\/(?:[^/]+\/)*[^/]+\.(?:json|cmpv)$/;
     const DIR_KEY_RE = /^content\/(?:[^/]+\/)*$/;
@@ -517,14 +517,14 @@
     function isFileKey(k) { return typeof k === 'string' && FILE_KEY_RE.test(k); }
     function dirOf(file) { const i = file.lastIndexOf('/'); return i < 0 ? '' : file.slice(0, i + 1); }
     function stemOf(file) { const i = file.lastIndexOf('/'); const n = i < 0 ? file : file.slice(i + 1); return n.replace(/\.[^./]+$/, ''); }
-    // content/ = ROOT：显示路径时省掉这段前缀与结尾的斜杠（'content/Templates/' → 'Templates'）
+    // content/ = ROOT：显示路径时省掉这段前缀与结尾的斜杠（'content/Modules/' → 'Modules'）
     function relToRoot(path) {
         const p = path.indexOf(CONTENT_ROOT) === 0 ? path.slice(CONTENT_ROOT.length) : path;
         return p.replace(/\/+$/, '');
     }
     function isDspFile(file) { return dirOf(file) === DIR_DSP; }
     function isCmpvFile(file) { return typeof file === 'string' && file.endsWith('.cmpv'); }   // 对比视图
-    // 编辑器的 pane key 与其它视图**同一种东西**：content/ 下的路径（content/My dsps/<id>.json）。
+    // 编辑器的 pane key 与其它视图**同一种东西**：content/ 下的路径（content/My Modules/<id>.json）。
     // 以前它装的是裸 id，于是同一份 pane.key 在两个槽位里有两种含义 —— 存档、树选中态、重命名、
     // 标签摘除各自要翻译一遍，是那堆 if/else 的来源。现在只有一种含义。
     // 文档模型内部（DOC.charts / drafts）暂时还以 id 索引，所以留这两个翻译口。
@@ -572,7 +572,7 @@
         // isFileKey 留着（纯形态判定，不查清单）：存档里指向已被删掉的文件的标签宁可留着，
         // 视图里显示读不到也比刷新就把用户的标签清光强。
         const pathOk = (k) => typeof k === 'string' && (isFileKey(k) || Resources.has(k) || (DIR_KEY_RE.test(k) && k !== CONTENT_ROOT));
-        // 右栏白名单：标签归一后必须是 content/My dsps/ 下的路径（老存档里的裸 id 也认）。
+        // 右栏白名单：标签归一后必须是 content/My Modules/ 下的路径（老存档里的裸 id 也认）。
         // 真实存在与否交给 restoreRight —— 那时工作副本已经从磁盘装满了，entryOf 才说得上话。
         const idOk = (k) => typeof k === 'string' && (isDspFile(k) || isDspFile(editKeyOf(k)));
         const pIn = (raw.panels && typeof raw.panels === 'object') ? raw.panels : null;
@@ -635,7 +635,7 @@
         }
         return v;
     }
-    // 整份存档的入口校验。存档里现在**只有 view**（内容在 content/My dsps/*.json），
+    // 整份存档的入口校验。存档里现在**只有 view**（内容在 content/My Modules/*.json），
     // 所以这里不再解析 charts —— 老存档带的那份直接忽略，mergeDspsIntoDoc 会用文件把工作副本装满。
     // 非对象 → 判无效（退回默认）；view 缺省/不成对象 → 用出厂视图。
     function sanitizeDoc(raw) {
@@ -645,11 +645,11 @@
     }
     function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
     // ---------- 存档：走后端 /api/doc，落点是 content/ViewState/$dsp-lab.json ----------
-    // 这张存档只装**视图状态**；DSP 内容走 content/My dsps/*.json（每条一个文件）。
+    // 这张存档只装**视图状态**；DSP 内容走 content/My Modules/*.json（每条一个文件）。
     // 这里是异步的，所以页面先用出厂配置把 UI 立起来，拿到存档再整块重建。
     let DOC = defaultDoc();
     let lastSaved = entryDocJson(DOC);        // 视图状态的已存盘基线（存档里就这些）
-    let lastSavedContent = contentJson(DOC);  // 内容（DOC.charts）的已落盘基线 —— 对的是 content/My dsps/*.json
+    let lastSavedContent = contentJson(DOC);  // 内容（DOC.charts）的已落盘基线 —— 对的是 content/My Modules/*.json
     let storeState = 'load';              // load → ok | offline | error，用于状态位与提示
     let storeMsg = '';
     // 内容有没有落盘 = 工作副本与「上次写进文件的那份」不一致。
@@ -676,7 +676,7 @@
         }
         if (res.ok && body && body.exists === false) {
             // 服务端还没有存档：把浏览器里旧版本地存档顶上去（迁移只做一次），没有就用出厂配置。
-            // 老格式的 charts 里有链 —— 内容现在只落 content/My dsps/*.json，存档装不下它，
+            // 老格式的 charts 里有链 —— 内容现在只落 content/My Modules/*.json，存档装不下它，
             // 所以把它们单拎出来交给 adoptLegacyCharts() 建成文件（别静默丢掉用户的链）。
             const raw = parseMaybe(safeGet(LEGACY_BROWSER_KEY));
             const legacyCharts = (raw && Array.isArray(raw.charts)) ? raw.charts.filter((c) => c && typeof c === 'object') : [];
@@ -692,7 +692,7 @@
     function legacyOrDefault() {
         return sanitizeDoc(parseMaybe(safeGet(LEGACY_BROWSER_KEY))) || defaultDoc();
     }
-    // 老 localStorage 里的链 → content/My dsps/<id>.json（各 POST 一次）。
+    // 老 localStorage 里的链 → content/My Modules/<id>.json（各 POST 一次）。
     // 之后 loadTree() + mergeDspsIntoDoc() 会把它们当普通文件认领，这条路只管"先落到盘上"。
     async function adoptLegacyCharts(charts) {
         for (const c of charts) {
@@ -1267,7 +1267,7 @@ get: () => spec.dst[spec.key],
         if (b) {
             b.textContent = on ? '⟩ 收起右栏' : '⟨ 展开右栏';
             b.title = on ? '收起右栏（编辑器照样开着，回来还在）'
-                : (SLOT.right.tabs.length ? '展开右栏' : '右栏现在是空的 —— 展开后可以从「我的图」里挑一条来编辑');
+                : (SLOT.right.tabs.length ? '展开右栏' : '右栏现在是空的 —— 展开后可以从「我的模块」里挑一条来编辑');
             b.classList.toggle('off', !on);
         }
     }
@@ -1348,8 +1348,8 @@ get: () => spec.dst[spec.key],
     }
     // ---------- 左栏文件树：直接渲染 content/ 的目录结构 ----------
     // 树的唯一来源是磁盘（/api/tree）：目录节点可展开/收起，文件节点 = 一个 .json（只列 .json）。
-    //   content/Templates/ = 出厂预设，只读（右键「从模板新建」克隆成自己的图）
-    //   content/My dsps/   = 我的图，可读写（右键 编辑 / 保存 / 复制 / 删除）
+    //   content/Modules/ = 出厂预设，只读（右键「从模板新建」克隆成自己的图）
+    //   content/My Modules/   = 我的模块，可读写（右键 编辑 / 保存 / 复制 / 删除）
     //   其它目录           = 同样列出，按只读文件对待（预览 / 从它新建）
     const treeEl = document.getElementById('tree');
     // 树里每一行都是一个磁盘文件（目录行 / 文件行）—— 内容真相在磁盘，不在内存文档里。
@@ -1397,13 +1397,13 @@ get: () => spec.dst[spec.key],
 
     // ---------- 中心面板：视图注册表 + 多标签（open({ file, panel, viewer })） ----------
     // 中间区域是一块「多标签」面板，每条标签装什么由它自己的 view 决定：
-    //   content/Templates/xxx.json → dspview     单个文件的链路视图
-    //   content/Templates/         → dsplistview 某个目录的列表视图
+    //   content/Modules/xxx.json → dspview     单个文件的链路视图
+    //   content/Modules/         → dsplistview 某个目录的列表视图
     //   content/Compares/x.cmpv    → dsplistview 对比视图（把 .cmpv 里列的目标渲染成卡片列表）
     // 标签的身份 = key（content/ 下的路径）；同 key 只开一条，重复打开 = 激活它。
     // 每条标签 = 一个 pane：自己一块 DOM、自己一批画布、自己一个"在途渲染"代号（token）。
     // 非活跃的 pane 留在 DOM 里但 hidden —— 内容与滚动位置都不丢，画布也一起挂 hidden（主循环跳过，不空算）。
-    const HOME_DIR = DIR_TPL;                // 默认落地：出厂预设目录（content/Templates/）
+    const HOME_DIR = DIR_TPL;                // 默认落地：出厂预设目录（content/Modules/）
     const VIEWS = ['dsplistview', 'dspview', 'fnview', 'bufview', 'srcview', 'dspeditview']; // 白名单：view 名不认识就按 file 形态重推
     // 画布高（列表卡片预览 / 单文件大图）已随视图搬去 content/Views/_chartpane.js —— 布局尺寸归视图自己。
     const treeSel = new Set();               // 树里选中的路径集合（Shift/Ctrl 多选，纯 UI 状态、不进存档）
@@ -1476,7 +1476,7 @@ get: () => spec.dst[spec.key],
     const newGroup = (tabs) => ({ tabs: tabs || [], active: (tabs && tabs[0]) || '', size: 1, el: null, tabsEl: null, bodyEl: null, render: null });
     SLOT.mid.groups.push(newGroup([HOME_DIR]));
     SLOT.right.groups.push(newGroup([]));   // 右栏起手是空的（没有存档就没人可编辑；有存档时 restorePanels 填）
-    // 空 file = 回默认落地目录（Templates 列表）；以 / 结尾 = 目录列表；.cmpv = 对比视图（同样用卡片列表）；否则 = 单文件链路视图
+    // 空 file = 回默认落地目录（Modules 列表）；以 / 结尾 = 目录列表；.cmpv = 对比视图（同样用卡片列表）；否则 = 单文件链路视图
     function viewerOf(file) {
         // 虚拟叶子 / 源码文件本体：viewFor 认得 fnview、srcview（认不出就是空串，落到下面的 file: 策略）
         const v = Resources.viewFor(file);
@@ -2406,7 +2406,7 @@ get: () => spec.dst[spec.key],
         layoutGroups(S);
     }
     // 条目的 stages：过一遍 sanitizeStages 再进管道（磁盘文件是手写的，非法 id / 越界参数在这里纠正）。
-    // 我的图直接指向 DOC 里同一格 —— 预览与右栏编辑器看的是同一批对象，改哪边都是同一条链。
+    // 我的模块直接指向 DOC 里同一格 —— 预览与右栏编辑器看的是同一批对象，改哪边都是同一条链。
     function stagesOfItem(t) {
         const e = isDspFile(t.file) ? entryOf(stemOf(t.file)) : null;
         if (e) return e.stages;
@@ -2463,7 +2463,7 @@ get: () => spec.dst[spec.key],
             walk(TREE);
         } catch (e) { TREE.length = 0; FILES.length = 0; DIR_META.clear(); }
     }
-    // 把 content/My dsps/ 的文件装进本次会话的工作副本 DOC.charts。
+    // 把 content/My Modules/ 的文件装进本次会话的工作副本 DOC.charts。
     // **文件是唯一真相**：每一条都按文件重写（内存里改过、没存的参数在这里一并被覆盖掉，
     // 这就是"刷新即回到磁盘上那份"的保证）；文件里没有的条目 = 已经在别处删掉了 → 摘掉。
     // 每次增删改之后都调它，所以它也是"重新读盘"的唯一入口。
@@ -2488,7 +2488,7 @@ get: () => spec.dst[spec.key],
         buildTree();                        // 左栏树按最新的磁盘清单重建
         syncEditors(true); applyView(); refreshDirty();
     }
-    // 「从模板新建」：把这份文件的链克隆成一条我的图（模板文件本身不动）。
+    // 「从模板新建」：把这份文件的链克隆成一条我的模块（模板文件本身不动）。
     // 不记 from —— 创建出来就是独立一条，与来源再无关系。
     function newFromStagesFile(t) {
         const stages = stagesOfItem(t).map(cloneStage);
@@ -2496,7 +2496,7 @@ get: () => spec.dst[spec.key],
         const dup = DOC.charts.some((c) => c.title === title);
         addUserChart({ title: title + (dup ? ' 副本' : ''), desc: t.desc || '', stages });
     }
-    // ---- 我的图的文件读写：一个 id 一个文件（content/My dsps/<id>.json） ----
+    // ---- 我的模块的文件读写：一个 id 一个文件（content/My Modules/<id>.json） ----
     async function postDsp(url, method, body) {
         try {
             const res = await fetch(url, {
@@ -2574,7 +2574,7 @@ get: () => spec.dst[spec.key],
         if (!e) return;
         await putDsp(id, { title: e.title, desc: e.desc, stages: e.stages });
     }
-    // 保存：把每一条我的图各自写回 content/My dsps/<id>.json —— **内容只有这一条路**。
+    // 保存：把每一条我的模块各自写回 content/My Modules/<id>.json —— **内容只有这一条路**。
     // 存档 $dsp-lab.json 只收视图状态（saveDocToServer），两条路各写各的，不存在双写。
     async function saveAllDspFiles() {
         for (const c of DOC.charts) {
@@ -2650,8 +2650,8 @@ get: () => spec.dst[spec.key],
     }
     function treeSelPaths() { return [...treeSel]; }
     // ---------- 就地重命名：行内变输入框，回车提交 / Esc 取消（F2 或右键菜单触发） ----------
-    // 只对可写文件开放：「我的图」（content/My dsps/*.json）与对比视图（content/Compares/*.cmpv）。
-    // 只读预设 Templates 不给改 —— 它是出厂内容，"要改就从模板新建"。
+    // 只对可写文件开放：「我的模块」（content/My Modules/*.json）与对比视图（content/Compares/*.cmpv）。
+    // 只读预设 Modules 不给改 —— 它是出厂内容，"要改就从模板新建"。
     function canRename(file) { return isDspFile(file) || isCmpvFile(file); }
     function startRename(file) {
         const n = treeFileNodes.get(file);
@@ -2692,7 +2692,7 @@ get: () => spec.dst[spec.key],
         if (!item) { buildTree(); return; }      // 失败：重建树把行恢复原样
         renameLocal(oldPath, item);
     }
-    // 改名后把各处"指向旧路径"的状态搬到新路径（我的图的 id = 文件名，所以 DOC 条目也要跟着改）
+    // 改名后把各处"指向旧路径"的状态搬到新路径（我的模块的 id = 文件名，所以 DOC 条目也要跟着改）
     function renameLocal(oldPath, item) {
         const newPath = item.file;
         const oldStem = stemOf(oldPath), newStem = stemOf(newPath);
@@ -2853,7 +2853,7 @@ get: () => spec.dst[spec.key],
     }
     // 一个树节点 → 一行：文件节点直接一行；目录节点 = 目录行 + .kids 内容容器（递归子节点）。
     // 空目录（没有子目录也没有 .json）不建内容容器，也就没有展开/收起可言。
-    // 只读目录（非「我的图」）下的文件行压暗一档（.tpl），提示"要改就克隆一份"。
+    // 只读目录（非「我的模块」）下的文件行压暗一档（.tpl），提示"要改就克隆一份"。
     function buildTreeNode(nd) {
         if (nd.kind === 'file') {
             // 树里一律显示文件名（不带 title）：标题是内容属性，改名不该让树行跟着变
@@ -2993,9 +2993,9 @@ get: () => spec.dst[spec.key],
         return out;
     }
     // 右键菜单：目录行只有管理动作（打开走左键）；文件行按目录给不同的动作
-    //   只读文件（content/Templates/ 等）→ 从模板新建（只能克隆出自己的一条）
-    //   我的图（content/My dsps/）        → 编辑 / 复制 / 删除（自己的文件，可改可删）
-    //   两种行都还能由上面的 FOLDER / FILE 注册表再挂项（如「我的图」目录行上的「新建 DSP」）
+    //   只读文件（content/Modules/ 等）→ 从模板新建（只能克隆出自己的一条）
+    //   我的模块（content/My Modules/）        → 编辑 / 复制 / 删除（自己的文件，可改可删）
+    //   两种行都还能由上面的 FOLDER / FILE 注册表再挂项（如「我的模块」目录行上的「新建 DSP」）
     function fileMenuItems(file) {
         const t = itemOf(file);
         const isDir = file.endsWith('/');
@@ -3010,12 +3010,12 @@ get: () => spec.dst[spec.key],
             batch.push([`复制 ${paths.length} 条路径`, '把这批选中的路径逐行复制（按字典序排好，方便直接贴到终端/编辑器）',
                 () => copyText(paths.slice().sort().join('\n')), '']);
             if (dspPaths.length >= 2) batch.push([`创建对比视图（${dspPaths.length} 项）`, '把这些 DSP 写进 content/Compares/ 下的一份 .cmpv，用来并排对比', () => createCompare(dspPaths), '']);
-            if (ids.length || cmpvs.length) {   // 「我的图」与对比视图都在这一项里删，各自的删法不同
+            if (ids.length || cmpvs.length) {   // 「我的模块」与对比视图都在这一项里删，各自的删法不同
                 const what = [];
-                if (ids.length) what.push(`${ids.length} 条「我的图」`);
+                if (ids.length) what.push(`${ids.length} 条「我的模块」`);
                 if (cmpvs.length) what.push(`${cmpvs.length} 份对比视图`);
                 batch.push([`删除选中的 ${ids.length + cmpvs.length} 项`,
-                    `删掉 ${what.join(' + ')}：我的图连文件一起删，对比视图只删自己（被引用的 DSP 不动）`,
+                    `删掉 ${what.join(' + ')}：我的模块连文件一起删，对比视图只删自己（被引用的 DSP 不动）`,
                     () => deleteTreeSelection(ids, cmpvs), 'danger']);
             }
             if (batch.length) return batch;
@@ -3025,7 +3025,7 @@ get: () => spec.dst[spec.key],
             cmpv ? `打开 ${file}（卡片列表对比）` : `打开 ${file} 的链路视图（dspview）`,
             () => open({ file }), '']];
         // 复制路径紧跟在「打开」后面：目录与文件都有，复制的是 content/ 起的完整相对路径
-        // （与 /api/item?path= 的入参、Templates/My dsps 里的引用同一个写法）
+        // （与 /api/item?path= 的入参、Modules/My Modules 里的引用同一个写法）
         items.push(['复制路径', `${file} —— 相对项目根的完整路径`, () => copyText(file), '']);
         const extra = contributedItems(isDir ? 'folder' : 'file', file);   // 注册进来的项夹在「打开」与内置管理动作之间
         const own = [];
@@ -3040,13 +3040,13 @@ get: () => spec.dst[spec.key],
             own.push(['保存', '把这一条写回文件', () => saveDspFile(t), '']);
             own.push(['重命名', '就地改名（回车提交，Esc 取消）', () => startRename(file), '']);
             own.push(['复制', '克隆成新的一条', () => cloneAsNew(id), '']);
-            own.push(['删除', '从 content/My dsps/ 里删掉这一条', () => deleteChart(id), 'danger']);
+            own.push(['删除', '从 content/My Modules/ 里删掉这一条', () => deleteChart(id), 'danger']);
         } else {
-            own.push(['从模板新建', '把这份模板克隆成一份可编辑的「我的图」', () => newFromStagesFile(t), '']);
+            own.push(['从模板新建', '把这份模板克隆成一份可编辑的「我的模块」', () => newFromStagesFile(t), '']);
         }
         return items.concat(extra, own);
     }
-    // 「我的图」目录行：新建一份空的「我的图」（内容 = 一条空链，标题随后在右栏改）
+    // 「我的模块」目录行：新建一份空的「我的模块」（内容 = 一条空链，标题随后在右栏改）
     // 命名跟对比视图同一套：untitled、untitled-2…（文件名即 id，也即树里显示的那一行）
     FOLDER(DIR_DSP).newFile = (item) => ({
         title: '新建 DSP',
@@ -3201,7 +3201,6 @@ get: () => spec.dst[spec.key],
                 drawPausedBadge(ch);           // 快照是干净的最后一帧，角标叠在它上面
             };
             img.src = u;
-            ch.shotPainted = true;
             return true;
         }
         drawPausedBadge(ch);                    // 没有快照（刚暂停还没落盘 / 存档里丢了）也照样提示
@@ -3316,7 +3315,7 @@ get: () => spec.dst[spec.key],
     // 收起态缺省：只展开末级，其余中间级全部收起。已有明确布尔值的一律沿用（尊重用户改过的）。
     // 输入级(k=0)不属于"级"，它的收起态不落盘、随会话保留在卡片 class 上。
     // ---------- 右栏编辑器 dspEditorView：一份关联草稿，保存才写回 ----------
-    // 编辑目标只有一种：「我的图」（content/My dsps/<id>.json）。
+    // 编辑目标只有一种：「我的模块」（content/My Modules/<id>.json）。
     // 草稿按 id 存在 drafts 里，保存后写回 DOC + 落盘文件；切换不清，切走切回两边改动各自留着。
     // DRAFT   只是"当前目标那一份草稿"的引用，省得别处到处按 id 取。
     // 「保存」= 把草稿深拷贝回各自 DOC 条目 + 落盘；标签栏 ✕ = 关掉那个标签（脏的先问保存/丢弃/取消）。
@@ -3403,7 +3402,7 @@ get: () => spec.dst[spec.key],
     window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !modalEl.hidden) closeModal(undefined); });
     function entryOf(id) { return DOC.charts.find((c) => c.id === id) || null; }
     function ordOf(id) { return id; }   // 直接显示文件名（id）
-    // "有没有东西还没落盘" = 内容（写进 content/My dsps/*.json 的）或视图状态（写进 $dsp-lab.json 的）任一未存。
+    // "有没有东西还没落盘" = 内容（写进 content/My Modules/*.json 的）或视图状态（写进 $dsp-lab.json 的）任一未存。
     // 两边基线各记各的，失败也各退各的 —— 但对用户是同一盏灯。
     function archiveDirty() { return contentDirty() || entryDocJson(DOC) !== lastSaved; }
     function pendingIds() { const out = []; for (const id of drafts.keys()) if (draftDirty(id)) out.push(id); return out; }
@@ -3435,7 +3434,7 @@ get: () => spec.dst[spec.key],
     // 打开 / 切到某一条来编辑 —— 见 editorOpen（编辑器是个普通视图，右栏只是它的默认落点）。
     // 视图状态落盘：panels/paused/shots/expanded/input/render → content/ViewState/$dsp-lab.json。
     //
-    // 为什么可以无条件顺手写：这张存档**只有 view 这一半**。内容走 content/My dsps/*.json，
+    // 为什么可以无条件顺手写：这张存档**只有 view 这一半**。内容走 content/My Modules/*.json，
     // 根本不经这条路径 —— 于是"带着未保存的调参切标签"再也不会把内容一起交出去，
     // 早期"存档脏就静默丢弃面板状态"那个 bug 随双写一起消失了。
     // 收敛条件 = "view 不再变"（在途期间又变了就补一次），与内容脏不脏无关。
@@ -3523,7 +3522,7 @@ get: () => spec.dst[spec.key],
             drafts.clear();                                // 写回后草稿与成品同形，没必要留着
             syncEditors(true);
         }
-        // 两边的基线各走各的：内容写 content/My dsps/*.json（saveAllDspFiles），视图写 $dsp-lab.json。
+        // 两边的基线各走各的：内容写 content/My Modules/*.json（saveAllDspFiles），视图写 $dsp-lab.json。
         // 都先乐观置为已存（界面立刻干净），失败各退各的 —— 一边失败不该把另一边也报成没存。
         const prevView = lastSaved, prevContent = lastSavedContent;
         // 这次请求实际带出去的内容（JSON.stringify 是在发请求那一刻同步做的）。
@@ -3549,7 +3548,7 @@ get: () => spec.dst[spec.key],
         while (used('untitled-' + i)) i++;
         return 'untitled-' + i;
     }
-    // 复制：把来源深克隆一份成新的「我的图」，并跳到该副本接着编辑。来源那一份不动。
+    // 复制：把来源深克隆一份成新的「我的模块」，并跳到该副本接着编辑。来源那一份不动。
     // srcId 缺省 = 用当前草稿（"把右栏这条链固化成一张图"）。
     function cloneAsNew(srcId) {
         const src = srcId ? entryOf(srcId) : DRAFT;
@@ -3560,8 +3559,8 @@ get: () => spec.dst[spec.key],
             stages: src.stages,
         });
     }
-    // 落一份新的我的图：深克隆 → 与来源没有任何共享引用。
-    // 同步在 content/My dsps/<id>.json 建文件；文件建好后跳到那一条（新建完总得看到它）。
+    // 落一份新的我的模块：深克隆 → 与来源没有任何共享引用。
+    // 同步在 content/My Modules/<id>.json 建文件；文件建好后跳到那一条（新建完总得看到它）。
     function addUserChart(spec) {
         const id = newChartId();
         const e = { id, title: spec.title, desc: spec.desc, stages: spec.stages.map(cloneStage) };
@@ -3583,7 +3582,7 @@ get: () => spec.dst[spec.key],
         const lostDraft = draftDirty(id) ? '\n（这一条还有未保存的草稿，会一起丢掉）' : '';
         const ok = await ask({
             title: `删除「${e.title}」？`,
-            body: `会连 content/My dsps/${id}.json 一起删掉。` + lostDraft,
+            body: `会连 content/My Modules/${id}.json 一起删掉。` + lostDraft,
             buttons: [
                 { text: '删除', cls: 'danger', value: true },
                 { text: '取消', value: false },
@@ -3593,13 +3592,13 @@ get: () => spec.dst[spec.key],
         removeChart(id);
         if (lostDraft) await ask({ title: '已删除', body: '该条未保存的草稿一并丢弃' + lostDraft, buttons: [{ text: '知道了', cls: 'primary', value: true }] });
     }
-    // 批量删除（树里多选后走这条）：只弹一次确认，我的图与对比视图各按自己的删法逐条删，最后清空选择
+    // 批量删除（树里多选后走这条）：只弹一次确认，我的模块与对比视图各按自己的删法逐条删，最后清空选择
     async function deleteTreeSelection(ids, cmpvs) {
         const list = ids.filter((id) => DOC.charts.some((c) => c.id === id));
         const cmps = cmpvs.filter(isCmpvFile);
         if (!list.length && !cmps.length) return;
         const body = [
-            list.length ? '会连 content/My dsps/ 下对应的 .json 一起删掉，未保存的草稿也一并丢弃。' : '',
+            list.length ? '会连 content/My Modules/ 下对应的 .json 一起删掉，未保存的草稿也一并丢弃。' : '',
             cmps.length ? '对比视图只删这份视图本身，被引用的 DSP 文件不动。' : '',
         ].filter(Boolean).join('\n');
         const ok = await ask({
@@ -3627,7 +3626,7 @@ get: () => spec.dst[spec.key],
         const key = editKeyOf(id);
         if (SLOT.right.panes.has(key)) centerClose(key, SLOT.right);
         if (center.panes.has(key)) centerClose(key);
-        if (!center.tabs.length) open({ file: DIR_DSP });                                    // 关空了 → 落回「我的图」目录
+        if (!center.tabs.length) open({ file: DIR_DSP });                                    // 关空了 → 落回「我的模块」目录
         postDsp('/api/dsps/' + encodeURIComponent(id + '.json'), 'DELETE');
         buildTree();
         syncEditors(true); refreshDirty();
@@ -3791,12 +3790,12 @@ get: () => spec.dst[spec.key],
         // ---- 算子注册表（级联卡的算子铭牌要读 label/kind/description） ----
         ops: () => OPS,
 
-        // ---- 条目级动作（我的图：保存 / 编辑 / 克隆 / 删除；模板：从模板新建） ----
+        // ---- 条目级动作（我的模块：保存 / 编辑 / 克隆 / 删除；模板：从模板新建） ----
         saveDspFile,
         editDsp: (id) => editorOpen(id),
         cloneAsNew, deleteChart, newFromStagesFile,
 
-        // ---- 成品侧联动：我的图的参数是直接改 DOC 那一格的 → 状态位要报"未落盘" ----
+        // ---- 成品侧联动：我的模块的参数是直接改 DOC 那一格的 → 状态位要报"未落盘" ----
         paramsChanged: (t) => { if (isDspFile(t.file)) refreshDirty(); },
         centerInvalidate,
 
@@ -3864,16 +3863,16 @@ get: () => spec.dst[spec.key],
             const ok = await saveDocToServer(true);   // 老 localStorage 只有 view 能进存档；链由下面落成文件
             if (ok) adoptDoc(migrate);
         }
-        if (legacyCharts.length) await adoptLegacyCharts(legacyCharts);   // 老链 → content/My dsps/*.json
-        await loadTree();          // content/ 的目录树 + .json 清单（树 / 模板 / 我的图一次拉回）
-        mergeDspsIntoDoc();        // 文件为准 → 装进工作副本（内容真相只有 content/My dsps/*.json）
-        renderCenter();            // 挂上内容面板当前活跃的那条标签（没存档时就是 Templates 目录列表）
+        if (legacyCharts.length) await adoptLegacyCharts(legacyCharts);   // 老链 → content/My Modules/*.json
+        await loadTree();          // content/ 的目录树 + .json 清单（树 / 模板 / 我的模块一次拉回）
+        mergeDspsIntoDoc();        // 文件为准 → 装进工作副本（内容真相只有 content/My Modules/*.json）
+        renderCenter();            // 挂上内容面板当前活跃的那条标签（没存档时就是 Modules 目录列表）
         refreshDirty();
     })();
     // ---------- 新处理核心自检：旧 computeChart vs 新 compileChart + DSPRun ----------
     // 只读：不碰任何画布、不改 DOC。口径与 content/Functions/_equiv.js 完全一致
     // （整窗 CHART_N 帧、末端 clamp(0,1) 后落进 Float32 再逐点比）。
-    // 覆盖两批：「我的图」（DOC.charts）+ content/Templates/ 的只读预设。
+    // 覆盖两批：「我的模块」（DOC.charts）+ content/Modules/ 的只读预设。
     // 模板不在 DOC 里，得单独列一遍 —— 但它们恰好把 8 个算子的组合都覆盖了，是最好的用例。
     // 控制台敲 dspSelfTest() 随时重跑；页面加载后约 6 秒自动跑一次（那时已收满一整窗）。
     function selfTestChart(ch) {
@@ -3954,7 +3953,7 @@ get: () => spec.dst[spec.key],
             });
         };
 
-        for (const ch of DOC.charts) run(ch.id, '我的图', ch);
+        for (const ch of DOC.charts) run(ch.id, '我的模块', ch);
 
         if (withTpl) {
             // 模板来自磁盘（只读）。$schema.json 是 schema 文档不是处理链（服务端给它的是空 stages），跳过。
@@ -4027,7 +4026,7 @@ get: () => spec.dst[spec.key],
         if (!quiet && liveRows.length) console.table(liveRows);
 
         if (!n) {
-            if (!quiet) console.info('[selftest] 没有可比对的对象（既没「我的图」也没模板）');
+            if (!quiet) console.info('[selftest] 没有可比对的对象（既没「我的模块」也没模板）');
             return { ok: true, rows, total: 0, bad: 0, livePct, liveN, liveBad };
         }
         if (!quiet) console.table(rows);
@@ -4046,7 +4045,7 @@ get: () => spec.dst[spec.key],
         window.dspSelfTest();
     }, 6000);
 
-    // 调试入口：控制台里 open({ file: 'content/Templates/inv+zscore.json' }) 可直接切视图
+    // 调试入口：控制台里 open({ file: 'content/Modules/inv+zscore.json' }) 可直接切视图
     window.dspLabOpen = open;
     requestAnimationFrame(loop);
 })();

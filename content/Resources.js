@@ -5,12 +5,12 @@
  *
  * 为什么有这一层：左栏那棵树是**资源管理器**，不是文件管理器。
  * 树里的节点有三种来源，磁盘只是其中一种：
- *   · 实体文件   content/My dsps/x.json、content/Functions/Lowpass.js
+ *   · 实体文件   content/My Modules/x.json、content/Functions/Lowpass.js
  *   · 实体+片段  content/Functions/Lowpass.js#lowpass（模块在磁盘上，'#lowpass' 不是）
  *   · 纯虚拟     OPS 里的算子、ChartRenderers 里的渲染器（磁盘上根本没有对应文件）
  * 所以**路径不是通用身份**，只是 file: 这个 scheme 的一个字段。全站改用一种 uri：
  *
- *   file:content/My dsps/untitled.json      磁盘内容
+ *   file:content/My Modules/untitled.json      磁盘内容
  *   fn:Lowpass.js#lowpass                   算子（实体文件 + 片段）
  *   fn:Lowpass.js                           算子源码文件本体（只读源码）
  *   ctl:NumberBox   buf:sfm.matrix
@@ -51,7 +51,7 @@
     // 拿已经投影过的名字再投影一次必须还是同一个名字，否则每过一轮就多挂一层后缀。
     const SLUG_RE = /[^A-Za-z0-9._-]+/g;
     // 投影前先剥掉这一类资源自己挂过的后缀。快照挂 .png（旁挂数据是 .png → .json），
-    // 于是 'content/My dsps/x.json' 与 'content_My_dsps_x.json.png' 投影出同一个名字，
+    // 于是 'content/My Modules/x.json' 与 'content_My_dsps_x.json.png' 投影出同一个名字，
     // 反复投影不再增长。键里本来带的 .json 是身份的一部分，这里一并剥掉换取干净且稳定的名字。
     const DERIVED_SUFFIX_RE = /\.(?:png|json)$/i;
     // 快照的落点：路由前缀 + 文件名白名单（与 server.py 的 SHOT_NAME_RE 同口径）
@@ -138,7 +138,7 @@
      * （…untitled-3.json → …json.png → …json.json.json → …json.json.json.json）。
      *
      * fileNameOf 只对 **derived**（衍生资源：身份是某个 key，字节另存）有意义：
-     *   快照 shot:content/My dsps/x.json → content_My_dsps_x.png
+     *   快照 shot:content/My Modules/x.json → content_My_dsps_x.png
      * 普通内容（file:）的身份就是磁盘路径，fileNameOf 缺省返回 ''（"没有第二份磁盘表示"）。
      * 投影必须幂等：同一个 key 无论投影几次都得到同一个名字。 */
     R.fileNameOf = function (key) {

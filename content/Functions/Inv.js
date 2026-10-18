@@ -4,7 +4,7 @@
  * Inv —— 单个函数的迁移样板（一个函数一个文件）
  *
  * 编译器（Compile.js）只读这几样：
- *   id            唯一名；Templates / My dsps 里 stages[].id 就是它
+ *   id            唯一名；Modules / My Modules 里 stages[].id 就是它
  *   kind          调用约定：'scalar' | 'vector' | 'plain' | 'sink'
  *   io            { in, out } 形状契约：'num[]' / 'vec12' / 'pcm' / 'scalar' / 'any'
  *   f             函数本体，签名由 kind 决定

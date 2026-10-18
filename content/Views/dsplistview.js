@@ -137,7 +137,7 @@
             if (!src.items.length) {
                 empty(host, src.targets ? '这份对比里还没有目标'
                     : (h.dirOf(p.key) + ' 下还没有文件'
-                        + (h.dirOf(p.key) === h.DIR_DSP ? '（右键这一行「新建 DSP」，或在 content/Templates/ 的某一行上右键「从模板新建」）' : '')));
+                        + (h.dirOf(p.key) === h.DIR_DSP ? '（右键这一行「新建 DSP」，或在 content/Modules/ 的某一行上右键「从模板新建」）' : '')));
                 return;
             }
             // 对比列表全都缺失时只给一句提示，不铺一屏占位卡

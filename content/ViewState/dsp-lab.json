@@ -175,19 +175,19 @@
     "shots": {},
     "expanded": [
       "content/Snapshots/",
-      "content/Templates/",
-      "content/My dsps/"
+      "content/Modules/",
+      "content/My Modules/"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/Templates/",
+              "content/Modules/",
               "content/Buffers/",
               "content/Compares/",
-              "content/My dsps/",
-              "content/My dsps/InputSwitch.json"
+              "content/My Modules/",
+              "content/My Modules/InputSwitch.json"
             ],
             "active": "content/Buffers/",
             "size": 1

@@ -2,29 +2,29 @@
   "v": 1,
   "view": {
     "paused": [
-      "content/My dsps/untitled-6.json",
-      "content/My dsps/untitled-7.json",
-      "content/My dsps/untitled-8.json",
-      "content/My dsps/untitled.json",
-      "content/My dsps/untitled-5.json",
+      "content/My Modules/untitled-6.json",
+      "content/My Modules/untitled-7.json",
+      "content/My Modules/untitled-8.json",
+      "content/My Modules/untitled.json",
+      "content/My Modules/untitled-5.json",
       "content/Snapshots/content_My_dsps_untitled-3.json.json",
-      "content/My dsps/untitled-4.json",
-      "content/My dsps/untitled-9.json",
-      "content/Templates/input.json",
-      "content/Templates/inv+log+rescale.json",
-      "content/Templates/inv+pow+rescale.json",
-      "content/Templates/inv+rank.json",
-      "content/Templates/inv+rescale+log01.json",
-      "content/Templates/inv+rescale+pow.json",
-      "content/Templates/inv+rescale+tanh.json",
-      "content/Templates/inv+rescale.json",
-      "content/Templates/inv+zscore.json",
-      "content/Templates/inv.json",
+      "content/My Modules/untitled-4.json",
+      "content/My Modules/untitled-9.json",
+      "content/Modules/input.json",
+      "content/Modules/inv+log+rescale.json",
+      "content/Modules/inv+pow+rescale.json",
+      "content/Modules/inv+rank.json",
+      "content/Modules/inv+rescale+log01.json",
+      "content/Modules/inv+rescale+pow.json",
+      "content/Modules/inv+rescale+tanh.json",
+      "content/Modules/inv+rescale.json",
+      "content/Modules/inv+zscore.json",
+      "content/Modules/inv.json",
       "content/ViewState/dsp-lab.json",
-      "content/My dsps/InputSwitch.json"
+      "content/My Modules/InputSwitch.json"
     ],
     "shots": {
-      "content/My dsps/InputSwitch.json": "/api/shots/content_My_dsps_InputSwitch.png"
+      "content/My Modules/InputSwitch.json": "/api/shots/content_My_dsps_InputSwitch.png"
     },
     "expanded": [
       "content/Favorates/",
@@ -43,37 +43,42 @@
       "content/Buffers/spec.fft.js",
       "content/Buffers/spec.raw.js",
       "content/Buffers/wave.pcm.js",
-      "content/Views/textview.js",
       "content/Snapshots/",
-      "content/ViewState/"
+      "content/ViewState/",
+      "content/Views/",
+      "content/Views/bufview.js",
+      "content/Views/dspeditview.js"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/My dsps/InputSwitch.json",
-              "content/My dsps/untitled-11.json",
-              "content/My dsps/untitled-2.json",
-              "content/My dsps/untitled-10.json",
+              "content/My Modules/InputSwitch.json",
+              "content/My Modules/untitled-11.json",
+              "content/My Modules/untitled-2.json",
+              "content/My Modules/untitled-10.json",
               "content/Compares/untitled.cmpv",
               "content/Buffers/",
               "content/Buffers/gate.grid.js#gate.grid",
               "content/Buffers/gate.grid.js",
-              "content/My dsps/untitled-4.json",
-              "content/My dsps/untitled-5.json",
-              "content/My dsps/untitled-3.json",
-              "content/My dsps/untitled-6.json",
-              "content/My dsps/untitled.json",
-              "content/My dsps/untitled-9.json",
+              "content/My Modules/untitled-4.json",
+              "content/My Modules/untitled-5.json",
+              "content/My Modules/untitled-3.json",
+              "content/My Modules/untitled-6.json",
+              "content/My Modules/untitled.json",
+              "content/My Modules/untitled-9.json",
               "content/Compares/",
               "content/Views/bufview.js",
-              "content/Templates/",
+              "content/Modules/",
               "content/ViewState/dsp-lab.json",
               "content/UIControls/DropdownList.js",
-              "content/UIControls/RadioList.js"
+              "content/UIControls/RadioList.js",
+              "content/Views/textview.js#srcview",
+              "content/Views/dspeditview.js",
+              "content/Views/bufview.js#bufview"
             ],
-            "active": "content/My dsps/InputSwitch.json",
+            "active": "content/Buffers/",
             "size": 1
           }
         ],
@@ -91,12 +96,12 @@
       }
     },
     "render": {
-      "content/My dsps/InputSwitch.json": "table",
-      "content/My dsps/untitled-10.json": "bandwidth",
-      "content/My dsps/untitled-2.json": "wave",
-      "content/My dsps/untitled.json": "line",
-      "content/Templates/inv+log+rescale.json": "line",
-      "content/Templates/inv+pow+rescale.json": "line",
+      "content/My Modules/InputSwitch.json": "table",
+      "content/My Modules/untitled-10.json": "bandwidth",
+      "content/My Modules/untitled-2.json": "wave",
+      "content/My Modules/untitled.json": "line",
+      "content/Modules/inv+log+rescale.json": "line",
+      "content/Modules/inv+pow+rescale.json": "line",
       "content/ViewState/$dsp-lab.json": "bars"
     },
     "input": "sfm.matrix"

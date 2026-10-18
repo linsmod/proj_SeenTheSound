@@ -147,7 +147,7 @@ const sfmLines = makeSfmLines();
 // 两者旧路径都执行不了 → 跳过（不是失败）。少了这道过滤，rank/lowpass 会在旧路径上崩。
 const oldPathOk = (s) => !!(legacy.OPS[s.id] && legacy.OPS[s.id].f && !legacy.OPS[s.id].needsFs);
 
-const dir = path.join(ROOT, 'content/Templates');
+const dir = path.join(ROOT, 'content/Modules');
 const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json') && f !== '$schema.json').sort();
 
 let total = 0, badTotal = 0, skipped = 0;

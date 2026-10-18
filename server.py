@@ -656,7 +656,7 @@ def stream():
 
 # ---- Sound DSP 实验室页的视图状态存档：一张 JSON 落在 content/ViewState/ 里 ----
 # 这张存档**只管视图**：开着哪些标签 / 展开哪些目录 / 暂停与快照 / 输入源 / 渲染方式。
-# 一条 DSP 的内容不在这里 —— 它的身份与链都在 content/My dsps/<id>.json，那个文件是唯一真相。
+# 一条 DSP 的内容不在这里 —— 它的身份与链都在 content/My Modules/<id>.json，那个文件是唯一真相。
 # （早期版本这张 JSON 还存一份 charts，等于每条链有两个文件、两个真相；页面启动时反正会用
 #   文件覆盖它，留着只是给 git 多一份噪音。现在读写两侧都只认 view。）
 # 落盘用"先写临时文件再改名"的原子替换：写到一半断电不会留下半个坏 JSON。
@@ -665,7 +665,7 @@ DOC_V = 1
 
 
 def _doc_view_only(doc):
-    """把任意一份存档收敛成 {v, view}：charts 一律丢掉（内容在 content/My dsps/ 下）。
+    """把任意一份存档收敛成 {v, view}：charts 一律丢掉（内容在 content/My Modules/ 下）。
 
     老存档（带 charts）也走这里，所以升级后第一次写盘就自动瘦身，不用手工清理。
     """
@@ -729,7 +729,7 @@ def api_sources():
 def api_doc_get():
     """读视图状态存档。不存在返回 exists:false（前端退回出厂配置），损坏则返回 500 而不是空文档。
 
-    只回 view：内容真相全在 content/My dsps/*.json（见 _doc_view_only）。
+    只回 view：内容真相全在 content/My Modules/*.json（见 _doc_view_only）。
     老存档里的 charts 一并丢掉 —— 页面启动时本来就会用文件覆盖它，留在存档里只是第二份真相。
     """
     try:
@@ -750,7 +750,7 @@ def api_doc_get():
 def api_doc_post():
     """整份覆盖写回（内容只有视图状态这一块）。前端已做清洗，这里只兜住非法体与超大体积。
 
-    请求体是 {view:{…}}：没有 charts 字段 —— 一条 DSP 的身份与内容由 content/My dsps/<id>.json
+    请求体是 {view:{…}}：没有 charts 字段 —— 一条 DSP 的身份与内容由 content/My Modules/<id>.json
     自己负责，这条存档只管"上次看到哪儿了"。
     """
     body = request.get_json(silent=True)
@@ -771,25 +771,25 @@ def api_doc_post():
 
 
 # ---- 内容根：content/ 下的全部 DSP 文件与视图状态 ----
-#   content/Templates/  出厂预设，只读（要改由前端「从模板新建」克隆成自己的图）
-#   content/My dsps/    我的图，可读写（新建 / 改名 / 改链 / 删除）
+#   content/Modules/  出厂预设，只读（要改由前端「从模板新建」克隆成自己的图）
+#   content/My Modules/    我的模块，可读写（新建 / 改名 / 改链 / 删除）
 #   content/Snapshots/  画布快照 PNG（暂停时落盘，恢复播放时删掉）
 #   content/ViewState/  $dsp-lab.json（页面文档：图表 + 视图状态）
 # 前端左栏的树直接扫 content/ 生成（/api/tree），只列 .json；目录结构即磁盘结构。
 CONTENT_DIR = os.path.join(HERE, "content")
 CONTENT_PREFIX = "content/"
-TPL_DIR = os.path.join(CONTENT_DIR, "Templates")
-TPL_PREFIX = "content/Templates/"
-DSP_DIR = os.path.join(CONTENT_DIR, "My dsps")
-DSP_PREFIX = "content/My dsps/"
+TPL_DIR = os.path.join(CONTENT_DIR, "Modules")
+TPL_PREFIX = "content/Modules/"
+DSP_DIR = os.path.join(CONTENT_DIR, "My Modules")
+DSP_PREFIX = "content/My Modules/"
 SHOT_DIR = os.path.join(CONTENT_DIR, "Snapshots")
 SHOT_PREFIX = "content/Snapshots/"
 CMPV_DIR = os.path.join(CONTENT_DIR, "Compares")
 CMPV_PREFIX = "content/Compares/"
 ITEM_EXTS = (".json", ".cmpv")       # 树 / 列表里认的内容文件：DSP 链 + 对比视图
-# 我的图的文件名 = 图的 id（untitled、untitled-2…，与对比视图同一套命名）：身份稳定，改标题不必改名，也不会撞中文名/空格
+# 我的模块的文件名 = 图的 id（untitled、untitled-2…，与对比视图同一套命名）：身份稳定，改标题不必改名，也不会撞中文名/空格
 DSP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-# 历史内置 id（input / lab / c1–c8）：旧文档里出现过，不该被当成"我的图"迁移成文件。
+# 历史内置 id（input / lab / c1–c8）：旧文档里出现过，不该被当成"我的模块"迁移成文件。
 # 新版已废弃这些内置条目（内容真相全在 content/ 下），这里只作迁移时的排除名单。
 BUILTIN_IDS = {"input", "lab"} | {f"c{i}" for i in range(1, 9)}
 
@@ -870,9 +870,9 @@ def _dsp_write(name, body):
 
 
 def _dsp_migrate_once():
-    """升级路径：把老存档 content/ViewState/$dsp-lab.json 里的用户图搬成 content/My dsps/*.json。
+    """升级路径：把老存档 content/ViewState/$dsp-lab.json 里的用户图搬成 content/My Modules/*.json。
 
-    只在「我的图」目录里一个 .json 都没有时跑一次 —— 那说明用户是从"存档里有链"的老版本升上来的，
+    只在「我的模块」目录里一个 .json 都没有时跑一次 —— 那说明用户是从"存档里有链"的老版本升上来的，
     链还只存在于存档里，得先搬到文件上。搬完（或目录本来就有文件）就什么都不做：
     此后存档不再存 charts，文件是唯一真相。
     """
@@ -1365,7 +1365,7 @@ def api_shot(name):
 
 @app.route("/api/templates")
 def api_templates():
-    """列出 content/Templates/ 下全部 .json（带 title/desc/stages，列表视图不必再逐个取）。"""
+    """列出 content/Modules/ 下全部 .json（带 title/desc/stages，列表视图不必再逐个取）。"""
     return jsonify({"dir": TPL_PREFIX, "items": _dir_list(TPL_DIR, TPL_PREFIX)})
 
 
@@ -1380,7 +1380,7 @@ def api_template_one(name):
 
 @app.route("/api/dsps")
 def api_dsps():
-    """列出 content/My dsps/ 下全部 .json（= 我的图）。首次调用会顺带做一次迁移。"""
+    """列出 content/My Modules/ 下全部 .json（= 我的模块）。首次调用会顺带做一次迁移。"""
     _dsp_migrate_once()
     return jsonify({"dir": DSP_PREFIX, "items": _dir_list(DSP_DIR, DSP_PREFIX)})
 
@@ -1395,7 +1395,7 @@ def api_dsp_one(name):
 
 @app.route("/api/dsps", methods=["POST"])
 def api_dsp_create():
-    """新建一条我的图：name 即图的 id（untitled、untitled-2…），已存在返回 409。"""
+    """新建一条我的模块：name 即图的 id（untitled、untitled-2…），已存在返回 409。"""
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return jsonify({"error": "请求体必须是对象"}), 400
