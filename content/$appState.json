@@ -43,28 +43,20 @@
       "content/Buffers/spec.raw.js",
       "content/Buffers/wave.pcm.js",
       "content/Views/bufview.js",
-      "content/Views/dspeditview.js"
+      "content/Views/dspeditview.js",
+      "content/Captures/",
+      "content/Buffers/"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/Compares/untitled.cmpv",
-              "content/Buffers/",
-              "content/Buffers/gate.grid.js#gate.grid",
-              "content/Buffers/gate.grid.js",
-              "content/Compares/",
-              "content/Views/bufview.js",
-              "content/UIControls/DropdownList.js",
-              "content/UIControls/RadioList.js",
-              "content/Views/textview.js#srcview",
-              "content/Views/dspeditview.js",
-              "content/Views/bufview.js#bufview",
-              "content/My Modules/",
-              "content/Devices/"
+              "content/Captures/",
+              "content/Captures/tone440.cap",
+              "content/Captures/mic.cap"
             ],
-            "active": "content/Devices/",
+            "active": "content/Captures/tone440.cap",
             "size": 1
           }
         ],

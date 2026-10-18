@@ -5,7 +5,7 @@
 #   设备 → 采样/解码 → 缓冲(样本域↔帧域的接缝) → 算子 → 模块链 → 对比
 # 每对里"My"在前：那是用户自己动手的地方，出厂那份排在后面当参照。
 Devices
-Samplers
+Captures
 Decoders
 Buffers
 Functions

@@ -370,6 +370,7 @@
 <script src="/content/Views/bufview.js"></script>
 <script src="/content/Views/textview.js"></script>
 <script src="/content/Views/devicelist.js"></script>
+<script src="/content/Views/caplist.js"></script>
 <!-- 资源注册表：把上面五个注册表收成一份声明式寻址层（file:/fn:/ctl:/buf:/view:/rdr:）。
      必须最后载 —— 它要在五张表都就位后再声明各自的 scheme 与来源目录。 -->
 <script src="/content/Resources.js"></script>
@@ -1405,7 +1406,7 @@ get: () => spec.dst[spec.key],
     // 每条标签 = 一个 pane：自己一块 DOM、自己一批画布、自己一个"在途渲染"代号（token）。
     // 非活跃的 pane 留在 DOM 里但 hidden —— 内容与滚动位置都不丢，画布也一起挂 hidden（主循环跳过，不空算）。
     const HOME_DIR = DIR_TPL;                // 默认落地：出厂预设目录（content/Modules/）
-    const VIEWS = ['dsplistview', 'dspview', 'fnview', 'bufview', 'srcview', 'dspeditview', 'devicelistview']; // 白名单：view 名不认识就按 file 形态重推
+    const VIEWS = ['dsplistview', 'dspview', 'fnview', 'bufview', 'srcview', 'dspeditview', 'devicelistview', 'caplistview']; // 白名单：view 名不认识就按 file 形态重推
     // 画布高（列表卡片预览 / 单文件大图）已随视图搬去 content/Views/_chartpane.js —— 布局尺寸归视图自己。
     const treeSel = new Set();               // 树里选中的路径集合（Shift/Ctrl 多选，纯 UI 状态、不进存档）
     let treeAnchor = '';                     // 范围选择的锚点（最近一次普通 / Ctrl 点击的那一行）
@@ -1923,6 +1924,14 @@ get: () => spec.dst[spec.key],
         srcview: {
             // 默认文本视图：content/Views/textview.js 注册（没有绑视图的源码文件的兜底）
             mount: (p) => mountView(p, 'srcview'),
+            destroy: (p) => unmountView(p),
+            isDirty: () => false,
+            confirmClose: () => true,
+        },
+        caplistview: {
+            // 采集配置清单：content/Views/caplist.js 注册（目录 content/Captures/ 的 $treeNode.json 指到这里）。
+            // "启用"走 POST /api/capture/load，服务端就地换采集流 —— 面板不用刷新，/stream 也跟着换源。
+            mount: (p) => mountView(p, 'caplistview'),
             destroy: (p) => unmountView(p),
             isDirty: () => false,
             confirmClose: () => true,

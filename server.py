@@ -131,6 +131,7 @@ class Capture:
         self.lock = threading.Lock()
         self.tone = tone
         self.device = device
+        self.gain = 1.0          # 采集配置里的输入增益（线性倍数）。改了不必重开流，下一帧就生效
         self.ok = False
         self.err = ""
         self._stream = None
@@ -148,6 +149,7 @@ class Capture:
                 blocksize=1024, device=device, callback=self._cb)
             self._stream.start()
             self.device = device
+            self.tone = None
             self.ok = True
             self.err = ""
             return True
@@ -156,25 +158,44 @@ class Capture:
             self.err = f"{type(e).__name__}: {e}"
             return False
 
-    def switch(self, device):
-        """热切换输入设备：只换底下那条流，**Capture 这个对象本身不动**。返回 (成功?, 错误串)。
-
-        刻意不"新建一个 Capture"：/stream 上已经在跑的 SSE 循环握的是同一个 CAP 引用，
-        换对象的话页面已经打开的那些流会一直吃旧设备的音频，非得重开页面不可。
-        就地换流则所有在跑的流下一帧就跟着切过去了。
-        """
-        if self.tone is not None:
-            return False, "当前是内置测试音（--tone），没有真实设备可切"
-        if device is not None and device == self.device and self.ok:
-            return True, ""                              # 已经绑在这个设备上，别白开一条
-        old = self._stream
+    def _close(self):
+        old, self._stream = self._stream, None
         if old is not None:
             try:
                 old.stop()
                 old.close()
             except Exception:
                 pass
-            self._stream = None
+
+    def apply(self, device, gain=None):
+        """把一份采集配置（content/Captures/*.cap 或 /api/capture 的一次性请求）**应用到这个对象上**。
+
+        刻意不"新建一个 Capture"：/stream 上已经在跑的 SSE 循环握的是同一个 CAP 引用，
+        换对象的话页面已经打开的那些流会一直吃旧源的音频，非得重开页面不可。
+        就地换流则所有在跑的流下一帧就跟着切过去了。
+
+        device: None/"default" = 系统默认输入；int = 设备索引；"tone:<hz>" = 内置测试音
+                （测试音不需要设备，所以进程用 --tone 起也能被这里切回真实麦克风，反之亦然）。
+        gain:   线性倍数；None = 不改。**采样率/声道不在这里改** —— fs 是进程级决定，
+                它同时决定环形缓冲长度、CQT bin 数和前端所有缓冲的历史长度，换它等于重启。
+
+        返回 (成功?, 错误串)。
+        """
+        if gain is not None:
+            self.gain = gain
+        want_tone = isinstance(device, str) and device.startswith("tone:")
+        if want_tone:
+            self._close()
+            self.tone = float(device[5:] or 440)
+            self.device = None
+            self.ok = True
+            self.err = ""
+            return True, ""
+        if self.tone is not None:
+            self.tone = None
+        if device is not None and device == self.device and self.ok:
+            return True, ""                              # 已经绑在这个设备上，别白开一条
+        self._close()
         return self._open(device), ("" if self.ok else self.err)
 
     def _cb(self, indata, frames, time_info, status):
@@ -192,19 +213,28 @@ class Capture:
             self.pos += n
 
     def latest(self, n):
-        """取最近 n 个样本（不足前面补零）"""
+        """取最近 n 个样本（不足前面补零），并施加采集配置的 gain。
+
+        gain 统一在**这里**施加，不在回调里 —— 环形缓冲存原始样本，gain 是读出时的参数。
+        放读出点有两个实在的好处：
+          ① 测试音和真实设备走**同一条**施加路径。只在 _cb 里做的话，tone 源会完全无视 gain，
+             一切换源电平就悄悄跳变 —— 这种坑最难查，因为"配置文件写着 gain=1，一半的时候却不生效"。
+          ② 改 gain 不用重开流：下一帧自然按新的算。
+        """
         if self.tone is not None:
             # 恒幅正弦 + 极小噪声：验证"信号本身不衰减时显示是否衰减"
             t = (self.pos + np.arange(n)) / self.fs
             x = 0.3 * np.sin(2 * np.pi * self.tone * t) + 1e-4 * np.random.randn(n)
             self.pos += n
-            return x.astype(np.float32)
+            return (x * self.gain).astype(np.float32)
         i = (self.pos - n) % self.fs
         with self.lock:
             if i + n <= self.fs:
-                return self.ring[i:i + n].copy()
-            # 跨回绕点：第一段 ring[i:] 有 fs-i 个，第二段补足剩余 n-(fs-i) 个
-            return np.concatenate([self.ring[i:], self.ring[:i + n - self.fs]])
+                x = self.ring[i:i + n].copy()
+            else:
+                # 跨回绕点：第一段 ring[i:] 有 fs-i 个，第二段补足剩余 n-(fs-i) 个
+                x = np.concatenate([self.ring[i:], self.ring[:i + n - self.fs]])
+        return (x * self.gain).astype(np.float32) if self.gain != 1.0 else x
 
 
 class Spectrum:
@@ -817,9 +847,97 @@ def _devices():
         "ok": True, "devices": out,
         "current": getattr(cap, "device", None),
         "tone": getattr(cap, "tone", None),
+        "gain": getattr(cap, "gain", 1.0),
         "err": getattr(cap, "err", ""),
         "fs": getattr(cap, "fs", None),
     }
+
+
+# ---- 采集配置（content/Captures/*.cap）：一份可命名、可版本管理的「这样采」 ----
+# 里面只放**采信配置**，不放运行时状态：当前绑着哪个设备是进程内唯一对象 CAP 的事，
+# 落成文件就等于留一份会过期的快照（插拔一下就骗人了）。所以 config 描述意图，CAP 描述现状。
+CAP_DIR = os.path.join(HERE, "content", "Captures")   # 同 SRC_DIRS 的拼法：HERE 在文件头，CONTENT_DIR 还没定义
+CAP_PREFIX = "content/Captures/"
+CAP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+GAIN_MIN, GAIN_MAX = 1e-6, 1e4
+
+
+def _cap_source(device):
+    """把 .cap 里的 device 字段认成 Capture.apply 认的三种写法；不合法返回 (None, 错误串)。"""
+    if device is None or (isinstance(device, str) and device.strip().lower() in ("", "default")):
+        return None, ""                                   # 系统默认输入
+    if isinstance(device, bool):
+        return None, "device 不能是布尔"
+    if isinstance(device, int):
+        return (device, "") if device >= 0 else (None, "device 索引不能是负数")
+    if isinstance(device, str):
+        s = device.strip()
+        if s.lower().startswith("tone:"):
+            try:
+                hz = float(s[5:]) if s[5:].strip() else 440.0
+            except ValueError:
+                return None, f"tone: 后面要跟一个频率数字（收到 {s[5:]!r}）"
+            return ("tone:%g" % hz, "") if 0 < hz < 40000 else (None, "测试音频率要在 0–40000 Hz 之间")
+    return None, 'device 只能是 整数索引 / "default" / "tone:<Hz>"'
+
+
+def _cap_config(cfg):
+    """一份 .cap → (device, gain, 错误串)。字段只认这几个，未知字段不报错（留给后面加东西）。"""
+    if not isinstance(cfg, dict):
+        return None, None, "配置必须是一个 JSON 对象"
+    dev, err = _cap_source(cfg.get("device"))
+    if err:
+        return None, None, err
+    gain = cfg.get("gain", 1.0)
+    if isinstance(gain, bool) or not isinstance(gain, (int, float)):
+        return None, None, "gain 必须是数字（线性倍数）"
+    gain = float(gain)
+    if not (GAIN_MIN <= gain <= GAIN_MAX):
+        return None, None, f"gain 要在 {GAIN_MIN:g}–{GAIN_MAX:g} 之间（收到 {gain:g}）"
+    return dev, gain, ""
+
+
+@app.route("/api/capture/load", methods=["POST"])
+def api_capture_load():
+    """把一份采集配置应用到**正在跑的**采集会话上：body { cap: "<名字或 content/Captures/x.cap>" }。
+
+    与 /api/capture 走的是同一条路径（CAP.apply），区别只是参数从哪来：
+    一个是这次请求里现给的，一个是落盘那份可命名、可复用的配置。
+    应用的是同一个对象 → /stream 上已经在跑的 SSE 下一帧就跟着换源，页面不用刷新。
+    """
+    cap = globals().get("CAP")
+    if cap is None:
+        return jsonify({"error": "采集会话还没起来"}), 503
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("cap"), str) or not body["cap"].strip():
+        return jsonify({"error": '请求体必须是 {"cap": "<名字>"}'}), 400
+
+    name = body["cap"].strip().replace("\\", "/")
+    name = name[len(CAP_PREFIX):] if name.startswith(CAP_PREFIX) else name
+    name = name[:-4] if name.lower().endswith(".cap") else name
+    if "/" in name or "\\" in name or not CAP_NAME_RE.match(name):
+        return jsonify({"error": "名字不合法（只能是字母/数字/下划线/短横线）"}), 400
+    p = os.path.join(CAP_DIR, name + ".cap")
+    if os.path.dirname(os.path.abspath(p)) != os.path.abspath(CAP_DIR):
+        return jsonify({"error": "路径越界"}), 400
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+    except FileNotFoundError:
+        return jsonify({"error": f"没有这份配置：{name}.cap"}), 404
+    except (OSError, json.JSONDecodeError) as e:
+        return jsonify({"error": f"读不了 {name}.cap：{e}"}), 400
+    dev, gain, err = _cap_config(cfg)
+    if err:
+        return jsonify({"error": f"{name}.cap：{err}"}), 400
+    try:
+        ok, err = cap.apply(dev, gain)
+    except Exception as e:
+        return jsonify({"error": f"应用失败：{e}"}), 500
+    if not ok:
+        return jsonify({"error": err or "应用失败"}), 400
+    return jsonify({"ok": True, "cap": name, "device": cap.device, "tone": cap.tone,
+                    "gain": cap.gain, "fs": cap.fs})
 
 
 @app.route("/api/devices")
@@ -841,16 +959,21 @@ def api_capture():
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or "device" not in body:
         return jsonify({"error": '请求体必须是 {"device": <索引> | null}'}), 400
-    dev = body.get("device")
-    if dev is not None and (isinstance(dev, bool) or not isinstance(dev, int) or dev < 0):
-        return jsonify({"error": "device 必须是设备索引整数，null 表示系统默认"}), 400
+    dev, err = _cap_source(body.get("device"))          # 和 .cap 走同一套写法：整数 / "default" / "tone:<Hz>"
+    if err:
+        return jsonify({"error": err}), 400
+    gain = body.get("gain")
+    if gain is not None and (isinstance(gain, bool) or not isinstance(gain, (int, float))
+                             or not (GAIN_MIN <= float(gain) <= GAIN_MAX)):
+        return jsonify({"error": f"gain 要是 {GAIN_MIN:g}–{GAIN_MAX:g} 之间的数字"}), 400
     try:
-        ok, err = cap.switch(dev)
+        ok, err = cap.apply(dev, float(gain) if gain is not None else None)
     except Exception as e:
         return jsonify({"error": f"切换失败：{e}"}), 500
     if not ok:
         return jsonify({"error": err or "切换失败"}), 400
-    return jsonify({"ok": True, "device": cap.device, "fs": cap.fs})
+    return jsonify({"ok": True, "device": cap.device, "tone": cap.tone,
+                    "gain": cap.gain, "fs": cap.fs})
 
 
 @app.route("/api/doc", methods=["GET"])
@@ -936,11 +1059,13 @@ EXT_TYPES = {
     ".json": {"kind": "dsp", "view": "dspview", "parse": "json", "inTree": True, "srcDir": False},
     ".cmpv": {"kind": "cmpv", "view": "dsplistview", "parse": "json", "inTree": True, "srcDir": False},
     ".js": {"kind": "src", "view": "srcview", "parse": "text", "inTree": True, "srcDir": True},
-    # ↓ Devices / Samplers / Decoders 的位置先占好：链路机制（查表进树 / /api/raw 取字节 /
-    #   kind 透给前端）已通，文件与专属视图还没落地。落地时通常只需把 view 填成
+    # ↓ Devices / Captures / Decoders 的位置先占好：链路机制（查表进树 / /api/raw 取字节 /
+    #   kind 透给前端）已通，专属视图还没全落地。落地时通常只需把 view 填成
     #   content/Views/ 里已注册的 view 名；留空则自动退化成文本渲染，不会点不开。
+    #   注意 kind 用的是采集域自己的词（capture），不是"sampler"—— 音频里 sampler 通常指
+    #   MPC/软音源那种**回放**采样乐器，与这里的实时采集会话不是一回事，叫错会误导一大片。
     ".sad": {"kind": "device", "view": "", "parse": "text", "inTree": True, "srcDir": False},
-    ".smp": {"kind": "sampler", "view": "", "parse": "json", "inTree": True, "srcDir": False},
+    ".cap": {"kind": "capture", "view": "caplistview", "parse": "json", "inTree": True, "srcDir": False},
     ".dec": {"kind": "decoder", "view": "", "parse": "json", "inTree": True, "srcDir": False},
     ".png": {"kind": "shot", "view": "", "parse": "text", "inTree": False, "srcDir": False},
 }
@@ -1134,7 +1259,7 @@ DIRLIST_MARK = ".dirlist"  # 目录里的排序表：列在前的子目录排前
 #   · 目录列表视图：没有对应扩展名的，只有目录能声明（dsplistview 同时也是 .cmpv 的文件视图）。
 # 至于 fnview / dspeditview：它们的 key 分别是 '路径#算子id' 和条目 id，**不是目录**，
 # 所以不放进目录列表视图 —— content/Functions/$treeNode.json 那条声明本身就是写错了口径。
-DIR_LIST_VIEWS = ("dsplistview", "bufview", "devicelistview")
+DIR_LIST_VIEWS = ("dsplistview", "bufview", "devicelistview", "caplistview")
 VIEW_NAMES = tuple(sorted({t["view"] for t in EXT_TYPES.values() if t.get("view")} | set(DIR_LIST_VIEWS)))
 # 已提醒过的"目录描述符 viewtype 不认识"，避免每次 /api/tree 都刷一遍同样的警告
 _WARNED_TREENODE = set()
