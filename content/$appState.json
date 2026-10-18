@@ -42,10 +42,9 @@
       "content/Buffers/spec.fft.js",
       "content/Buffers/spec.raw.js",
       "content/Buffers/wave.pcm.js",
-      "content/Snapshots/",
       "content/Views/bufview.js",
       "content/Views/dspeditview.js",
-      "content/My dsps/"
+      "content/My Moduels/"
     ],
     "panels": {
       "center": {
@@ -89,8 +88,7 @@
       "content/My Modules/InputSwitch.json": "table",
       "content/My Modules/untitled-10.json": "bandwidth",
       "content/My Modules/untitled-2.json": "wave",
-      "content/My Modules/untitled.json": "line",
-      "content/$app.json": "bars"
+      "content/My Modules/untitled.json": "line"
     },
     "input": "sfm.matrix"
   }
