@@ -27,24 +27,15 @@
 
     /* ---- 实时电平：一个页面一条 SSE，多个视图实例共享（引用计数，最后一个实例走才断） ---- */
     let levelES = null;
-    const INSTANCES = new Set();       // mount 中的视图实例（各带 refs: index → {wrap,bar,txt}）
+    const INSTANCES = new Set();       // mount 中的视图实例（各带 refs: index → LevelBar 控件实例）
 
-    // 表格单元格里的一格电平条：宽度按 [-60, 0] dBFS 线性映射，颜色分三档
-    function paintCell(ref, d) {
-        if (!d || d.db == null) {
-            ref.txt.textContent = '—';
-            ref.bar.style.width = '0%';
-            ref.bar.className = 'lvl-bar';
-            ref.wrap.title = (d && d.err) ? '打不开这条设备的监视流：' + d.err : '还没有数据（服务端 10Hz 广播）';
-            return;
-        }
-        const db = d.db, pk = d.peakDb;
-        const frac = Math.max(0, Math.min(1, (db + 60) / 60));
-        ref.bar.style.width = (frac * 100).toFixed(1) + '%';
-        ref.bar.className = 'lvl-bar' + (db > -6 ? ' hot' : (db > -18 ? ' warm' : ''));
-        ref.txt.textContent = db.toFixed(1) + ' dB';
-        ref.wrap.title = 'RMS ' + db.toFixed(1) + ' dBFS，峰值 ' + (pk == null ? '—' : pk.toFixed(1) + ' dBFS')
-            + '\n来自 /api/levels/stream（旁路监视流，线性域现算）';
+    // 电平格 = 注册控件 LevelBar（content/UIControls/LevelBar.js）：绘制与配色阈值都在控件里，
+    // 视图只负责喂数据。控件没载入时退回纯文本，别让那一格空掉。
+    const LVLBAR = (window.UIControls && UIControls.WIDGETS && UIControls.WIDGETS.LevelBar) || null;
+    function mkLevelCell() {
+        if (LVLBAR) return LVLBAR({ label: '实时电平', control: { minDb: -60, maxDb: 0 } }, {});
+        const span = document.createElement('span');
+        return { el: span, set: (d) => { span.textContent = (d && d.db != null) ? d.db + ' dB' : '—'; } };
     }
 
     function ensureLevels() {
@@ -56,7 +47,7 @@
             for (const inst of INSTANCES) {
                 for (const d of snap.devices) {
                     const ref = inst.refs.get(d.index);
-                    if (ref) paintCell(ref, d);
+                    if (ref) ref.set(d);
                 }
             }
         };
@@ -77,19 +68,6 @@
             inst.refresh();
         }
     });
-
-    // 样式只注一次：这是视图文件，不该反过来要求页面 CSS 记得我
-    (function injectCss() {
-        if (document.getElementById('lvl-css')) return;
-        const st = document.createElement('style');
-        st.id = 'lvl-css';
-        st.textContent = '.lvl{position:relative;min-width:120px;height:16px;background:rgba(255,255,255,.06);'
-            + 'border-radius:3px;overflow:hidden;display:flex;align-items:center}'
-            + '.lvl-bar{position:absolute;left:0;top:0;bottom:0;width:0;background:#3f8f5f;transition:width .12s linear}'
-            + '.lvl-bar.warm{background:#b0893f}.lvl-bar.hot{background:#b04f3f}'
-            + '.lvl-txt{position:relative;z-index:1;font:10px/16px monospace;padding:0 6px;color:#cfe0f5;white-space:nowrap}';
-        document.head.appendChild(st);
-    })();
 
     async function load() {
         try {
@@ -225,17 +203,11 @@
                     put(d.hostapi || '—', 'mono');
                     put(d.maxIn, 'mono');
                     put(d.defaultRate ? (d.defaultRate + ' Hz') : '—', 'mono');
-                    // 实时电平格：SSE 帧按 index 找到这里；先画一个"还没数据"的初值
-                    const lv = document.createElement('div');
-                    lv.className = 'lvl';
-                    const bar = document.createElement('div'); bar.className = 'lvl-bar';
-                    const txt = document.createElement('span'); txt.className = 'lvl-txt';
-                    lv.append(bar, txt);
+                    // 实时电平格 = LevelBar 控件：SSE 帧按 index 找到这里 set() 进去；初值空态
+                    const ref = mkLevelCell();
                     const lvtd = tr.insertCell();
-                    lvtd.appendChild(lv);
-                    const ref = { wrap: lv, bar, txt };
+                    lvtd.appendChild(ref.el);
                     inst.refs.set(d.index, ref);
-                    paintCell(ref, null);
                     const td = tr.insertCell();
                     const b = btn(on ? '当前' : '切到它', on ? '已经绑在这个设备上' : '把采集会话换到这个设备');
                     b.disabled = !!on;
