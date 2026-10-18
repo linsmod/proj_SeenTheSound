@@ -180,17 +180,28 @@
           {
             "tabs": [
               "content/Templates/",
-              "content/Buffers/"
+              "content/Buffers/",
+              "content/Compares/",
+              "content/My dsps/",
+              "content/My dsps/InputSwitch.json"
             ],
-            "active": "content/Buffers/",
+            "active": "content/My dsps/",
             "size": 1
           }
         ],
         "focus": 0
       },
       "right": {
-        "tabs": [],
-        "active": ""
+        "groups": [
+          {
+            "tabs": [
+              "InputSwitch"
+            ],
+            "active": "InputSwitch",
+            "size": 1
+          }
+        ],
+        "focus": 0
       }
     },
     "render": {},

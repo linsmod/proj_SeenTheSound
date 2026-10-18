@@ -3,7 +3,7 @@
 /* ============================================================
  * dspeditview —— 编辑器视图：一份关联草稿的标题 / 说明 / 级联 / 逐级出图，保存才写回
  *
- * **它不是"右栏专属视图"**：p.key 是一条 DOC 条目的 id（自由探索草稿用 SCRATCH_ID），
+ * **它不是"右栏专属视图"**：p.key 是一条 DOC 条目的 id，
  * 打开方式与其它视图完全一样 —— open({ file: id, viewer: 'dspeditview', slot })，slot 可以是
  * 右栏（默认落点）也可以是中栏。它只是**默认**被放在右栏，因为右栏窄、正适合密集的表单与级联卡。
  *
@@ -75,16 +75,6 @@
             const dirtyEl = document.createElement('span'); dirtyEl.className = 'dirty';
             etop.appendChild(dirtyEl);
 
-            const idle = document.createElement('div'); idle.className = 'idle';
-            idle.appendChild(document.createTextNode('左栏点文件行、或双击中间卡片 → 在这里编辑那一条'));
-            idle.appendChild(document.createElement('br'));
-            const scratchBtn = document.createElement('button');
-            scratchBtn.type = 'button'; scratchBtn.className = 'lbtn primary';
-            scratchBtn.textContent = '＋ 自由探索';
-            scratchBtn.title = '临时拼一条链试效果：不落盘，按「保存」会另存为一条「我的图」';
-            scratchBtn.addEventListener('click', () => E().openScratch());
-            idle.appendChild(scratchBtn);
-
             const erow = document.createElement('div'); erow.className = 'erow';
             const ordEl = document.createElement('span'); ordEl.className = 'ord';
             const titleEl = document.createElement('input');
@@ -97,7 +87,6 @@
             descEl.addEventListener('input', () => { const d = E().draft(p.key); if (!d) return; d.desc = descEl.value.slice(0, 400); E().dirty(); });
             titleEl.addEventListener('input', () => { const d = E().draft(p.key); if (!d) return; d.title = titleEl.value.slice(0, 60); E().dirty(); });
 
-            const rohint = document.createElement('div'); rohint.className = 'rohint';
             const pipe = document.createElement('div'); pipe.className = 'pipe';
             const cv = document.createElement('canvas'); cv.className = 'mx';
 
@@ -109,7 +98,7 @@
                 tools.appendChild(b);
                 return b;
             };
-            const saveBtn = mkBtn('💾 保存', '把所有格子待写回的草稿一次性写回中间卡片，并存到服务端 content/ViewState/$dsp-lab.json', () => E().save(), 'primary');
+            mkBtn('💾 保存', '把所有格子待写回的草稿一次性写回中间卡片，并存到服务端 content/ViewState/$dsp-lab.json', () => E().save(), 'primary');
             const addBtn = mkBtn('+ 加一级', '在链尾追加一级（上限 8 级，12 音级 × 250 点远超够用）', () => addStage(p, inst), 'edit-only');
             mkBtn('清空', '清空级联 = 不做任何变换（保存后该格将与 0 号输入同图）', () => {
                 const d = E().draft(p.key); if (!d) return;
@@ -117,7 +106,7 @@
             }, 'edit-only');
 
             const charts = document.createElement('div'); charts.className = 'lcharts';
-            body.append(etop, idle, erow, descEl, rohint, pipe, cv, tools, charts);
+            body.append(etop, erow, descEl, pipe, cv, tools, charts);
             host.appendChild(body);
 
             /* ---- 运行时 ---- */
@@ -145,7 +134,7 @@
                 // 只画第 1..N 级（第 0 级是原始输入，不在这里重复出图）
                 for (let k = 1; k <= last; k++) {
                     const st = S[k - 1];
-                    const collapsed = !!st.collapsed;    // 缺省见页面的 labDefaultCollapse：只展开末级
+                    const collapsed = !!st.collapsed;    // 存档里 collapsed 是 true 才收起；缺省（undefined）= 展开
                     const card = document.createElement('div');
                     card.className = 'lcard' + (collapsed ? ' collapsed' : '');
 
@@ -261,10 +250,6 @@
              * 页面侧的 refreshDirty / saveDoc 等都通过 dspHost.edit 回调本函数。 */
             function sync(rebuild) {
                 const d = E().draft(p.key);
-                const scratch = d && d.id === E().scratchId();
-                host.classList.toggle('idle', !d);
-                // 自由探索草稿：提示它不落盘（按「保存」会另存为一条「我的图」）
-                rohint.textContent = scratch ? '自由探索：临时链，不落盘 —— 按「保存」会另存为一条「我的图」。' : '';
                 pipe.textContent = d ? h.pipeSummary({ stages: d.stages }) : '';
                 out.hidden = !d;                 // 空态时画布不参与绘制（display:none 画了也白画）
                 if (d) {
@@ -273,7 +258,6 @@
                     if (document.activeElement !== titleEl) titleEl.value = d.title;
                     if (document.activeElement !== descEl) descEl.value = d.desc;
                 }
-                saveBtn.hidden = false;           // 自由探索也允许保存（= 另存为我的图）
                 E().dirty();
                 if (rebuild) rebuildCards();
                 else label();

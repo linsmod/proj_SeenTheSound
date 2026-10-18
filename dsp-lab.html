@@ -209,14 +209,7 @@
     .isrc { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #8fa2c8; }
     .isrc select { background: #0e1630; color: #cbeeff; border: 1px solid rgba(255,255,255,0.15); border-radius: 5px; font-size: 12px; padding: 2px 4px; max-width: 170px; }
     .isrc select:focus { outline: 1px solid rgba(74,224,255,0.45); }
-    /* 空态：没有打开任何编辑目标时只留提示块（含「自由探索」入口），其余控件全部收起 */
-    .dspedit .idle { display: none; padding: 22px 12px; font-size: 12px; line-height: 1.8; color: #5a6c94; text-align: center; }
-    .dspedit.idle .idle { display: block; }
-    .dspedit.idle .erow, .dspedit.idle .dsc, .dspedit.idle .pipe, .dspedit.idle .mx, .dspedit.idle .ltools, .dspedit.idle .lcharts { display: none; }
-    .dspedit .idle button { margin-top: 10px; }
-    /* 自由探索提示：DRAFT 是自由草稿时显示一条说明（没内容时整块收起） */
-    .dspedit .rohint { flex: none; margin: 2px 0 4px; padding: 4px 6px; background: #17223f; border-left: 2px solid #4ae0ff; border-radius: 4px; font-size: 11px; line-height: 1.6; color: #9fb0d6; }
-    .dspedit .rohint:empty { display: none; }
+    /* 空态：这一条还没挂上编辑目标时只留提示块，其余控件全部收起 */
     .dspedit .erow { flex: none; display: flex; gap: 4px; align-items: center; margin-bottom: 4px; }
     .dspedit .erow .ord { flex: none; color: #4ae0ff; font-size: 14px; font-weight: 700; }
     .dspedit input.ttl { flex: 1 1 auto; min-width: 0; box-sizing: border-box; background: #0a1022; color: #e8eefc; border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; font-size: 13px; font-weight: 700; padding: 2px 4px; }
@@ -466,18 +459,10 @@
             stages: e.stages.map((s) => ({ id: s.id, on: s.on, p: sortObj(s.p), collapsed: !!s.collapsed })),
         });
     }
-    // 「自由探索」草稿（dspEditorView 的默认内容）：反相 → 幂 → 重缩放 → log(0~1)，演示三种 kind 的位置差异。
-    // 它**不是** DOC 条目、不落盘：只是右栏编辑器里的一条临时链，按「保存」才另存为一条「我的图」。
-    // 声明放在这里而不是编辑器段：初始化时就可能用到，放到后面会撞 TDZ
-    const SCRATCH_ID = '@scratch';
-    const SCRATCH_STAGES = [{ id: 'inv', on: true, p: {} }, { id: 'pow', on: true, p: {} }, { id: 'rescale', on: true, p: {} }, { id: 'log01', on: true, p: {} }];
-    function defaultScratchEntry() {
-        return {
-            id: SCRATCH_ID, title: '自由探索 · 级联',
-            desc: '随手拼一条链看效果；不落盘 —— 按「保存」会另存为一条「我的图」',
-            stages: labDefaultCollapse((sanitizeStages(SCRATCH_STAGES) || []).map((s) => ({ ...s }))),
-        };
-    }
+    // 出厂文档：内容真相在磁盘（charts 由 mergeDspsIntoDoc() 从 content/My dsps/ 填），
+    // 视图里只留"开着哪些标签 / 暂停 / 快照"这类状态。
+    // **没有临时草稿**：想试一条链就从 content/Templates/ 里「从模板新建」成一条「我的图」，
+    // 那条链就有 id、有文件、能存能分享 —— 临时链与正式链两套东西只会让人分不清哪个才是真的。
     function defaultDoc() {
         return {
             v: DOC_V,
@@ -2189,6 +2174,9 @@ get: () => spec.dst[spec.key],
         updateSlotEmpty(S);
     }
     function updateSlotEmpty(S) {
+        // 只有中栏给空态提示。右栏空着就空着：编辑器是"按标签打开的视图"，
+        // 没有标签 = 没什么可显示，塞一句"请先从模板新建"只是噪音。
+        if (S !== center) return;
         const host = S.hostEl;
         if (!host) return;
         const hint = host.querySelector('.pane-empty');
@@ -2196,18 +2184,7 @@ get: () => spec.dst[spec.key],
         if (hint) return;
         const d = document.createElement('div');
         d.className = 'tpl-empty pane-empty';
-        if (S === SLOT.right) {
-            d.textContent = '左栏点文件行、或双击中间卡片 → 在这里编辑那一条';
-            const b = document.createElement('button');
-            b.type = 'button'; b.className = 'lbtn primary';
-            b.textContent = '＋ 自由探索';
-            b.title = '临时拼一条链试效果：不落盘，按「保存」会另存为一条「我的图」';
-            b.style.marginTop = '10px';
-            b.addEventListener('click', () => editorOpen(SCRATCH_ID));
-            d.appendChild(b);
-        } else {
-            d.textContent = '左栏点文件行 / 目录行即可在这里打开 —— 可以同时开多条标签';
-        }
+        d.textContent = '左栏点文件行 / 目录行即可在这里打开 —— 可以同时开多条标签';
         host.appendChild(d);
     }
     // 标签全关掉后的空态提示（中间区域不至于一片空白）
@@ -3191,20 +3168,12 @@ get: () => spec.dst[spec.key],
     }
     // 收起态缺省：只展开末级，其余中间级全部收起。已有明确布尔值的一律沿用（尊重用户改过的）。
     // 输入级(k=0)不属于"级"，它的收起态不落盘、随会话保留在卡片 class 上。
-    function labDefaultCollapse(list) {
-        const last = list.length - 1;
-        list.forEach((s, i) => { if (typeof s.collapsed !== 'boolean') s.collapsed = i !== last; });
-        return list;
-    }
-
     // ---------- 右栏编辑器 dspEditorView：一份关联草稿，保存才写回 ----------
-    // 编辑目标有两种：
-    //   · 「我的图」（content/My dsps/<id>.json）—— 草稿按 id 存在 drafts 里，保存后写回 DOC + 落盘文件
-    //   · 自由探索草稿（SCRATCH_ID）—— 不落盘；按「保存」会另存为一条新的「我的图」
-    // drafts  id → { d: 目标深拷贝, base: 克隆那一刻的快照 JSON }。按需建、切换不清，改动各自留着。
-    // DRAFT   只是"当前目标那一份草稿"的引用，省得逐级卡/输入框到处按 id 取。
+    // 编辑目标只有一种：「我的图」（content/My dsps/<id>.json）。
+    // 草稿按 id 存在 drafts 里，保存后写回 DOC + 落盘文件；切换不清，切走切回两边改动各自留着。
+    // DRAFT   只是"当前目标那一份草稿"的引用，省得别处到处按 id 取。
     // 「保存」= 把草稿深拷贝回各自 DOC 条目 + 落盘；标签栏 ✕ = 关掉那个标签（脏的先问保存/丢弃/取消）。
-    // 与中间面板共用 OPS / computeChart / buildParams，同一条执行路径 —— 右栏只是"另一个编辑入口"。
+    // 与中间面板共用 OPS / buildParams / dspHost，同一条执行路径 —— 右栏只是"另一个编辑入口"。
     // 标签标题取"草稿上的"（有草稿就是正在编辑的标题，跟输入框同步），没草稿才落回条目本身
     function tabTitle(id) {
         const r = drafts.get(id);
@@ -3214,14 +3183,13 @@ get: () => spec.dst[spec.key],
     // 右栏标签条：与内容面板共用同一套 makeTabStrip（右上 ✕ / 中键关闭 / 脏点 / 顺位激活都在那里）
     // 右栏 = 槽位 SLOT.right：标签条与 pane 全部由槽位机制生成（groupTabsOf / layoutGroups），
     // 这里只声明它那一条的**口径**：标题取草稿、脏点看草稿、关之前问人（VIEW_IMPL 里那对钩子）。
-    // 标签 = DOC 条目 id（自由探索草稿是 SCRATCH_ID），不是文件路径 —— 所以 editorOpen 显式给 viewer。
+    // 标签 = DOC 条目 id，不是文件路径 —— 所以 editorOpen 显式给 viewer。
     SLOT.right.strip = {
         title: tabTitle,
         dirty: draftDirty,
         icon: () => '✎',
-        hint: (id) => (id === SCRATCH_ID ? '自由探索（不落盘）' : id),
+        hint: (id) => id,
         reveal: (id) => {
-            if (id === SCRATCH_ID) return;                  // 自由草稿没有落盘文件，无处可定位
             const file = DIR_DSP + id + '.json';
             setTreeSel([file]); treeAnchor = file; revealInTree(file);
         },
@@ -3288,13 +3256,8 @@ get: () => spec.dst[spec.key],
     }
     modalEl.addEventListener('click', (ev) => { if (ev.target === modalEl) closeModal(undefined); });   // 点遮罩 = 取消
     window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !modalEl.hidden) closeModal(undefined); });
-    // SCRATCH：自由探索草稿（dspEditorView 的默认内容）—— 不是 DOC 条目、不落盘
-    const SCRATCH = defaultScratchEntry();
-    function entryOf(id) {
-        if (id === SCRATCH_ID) return SCRATCH;
-        return DOC.charts.find((c) => c.id === id) || null;
-    }
-    function ordOf(id) { return id === SCRATCH_ID ? '自由' : id; }   // 直接显示文件名（id）
+    function entryOf(id) { return DOC.charts.find((c) => c.id === id) || null; }
+    function ordOf(id) { return id; }   // 直接显示文件名（id）
     function archiveDirty() { return entryDocJson(DOC) !== lastSaved; }   // 成品侧：参数调参 / 增删格还没存进服务端
     function pendingIds() { const out = []; for (const id of drafts.keys()) if (draftDirty(id)) out.push(id); return out; }
     // 未保存提示按格归属：只报"当前这一格"的草稿状态。
@@ -3355,7 +3318,7 @@ get: () => spec.dst[spec.key],
         if (!v.panels) v.panels = emptyPanels();
         // 两个槽位同一种形状（{ groups, focus }）—— right 只是标签是条目 id、且不记自由草稿
         v.panels.center = slotArchive(center);
-        v.panels.right = slotArchive(SLOT.right, (g) => g.tabs.filter((x) => x !== SCRATCH_ID));
+        v.panels.right = slotArchive(SLOT.right);
     }
     function slotArchive(S, mapTabs) {
         return {
@@ -3391,7 +3354,7 @@ get: () => spec.dst[spec.key],
         if (!id || !entryOf(id) || !draftDirty(id)) return true;
         const pick = await ask({
             title: `${ordOf(id)} 未保存`,
-            body: `「${tabTitle(id)}」还有没保存的改动。\n保存 = 写回并落盘（自由探索会另存为一条「我的图」）；丢弃 = 只丢掉这份草稿。`
+            body: `「${tabTitle(id)}」还有没保存的改动。\n保存 = 写回并落盘；丢弃 = 只丢掉这份草稿。`
                 + (archiveDirty() ? '\n另外还有改动没落盘（参数调整 / 增删图），保存会一并写盘。' : ''),
             buttons: [
                 { text: '保存并关闭', cls: 'primary', value: 'save' },
@@ -3405,20 +3368,10 @@ get: () => spec.dst[spec.key],
     }
     // 关标签只有一个入口：标签条上那个 ✕（关的是那一条本身，语义比"关当前"更准）。
     // 提交：把待写回的草稿深拷贝回各自 DOC 条目，再整份存到服务端。
-    // 自由探索草稿先另存为一条「我的图」（会建文件并跳到它）。存盘失败不吞：lastSaved 保持旧值 → 状态位继续报"未落盘"。
+    // 存盘失败不吞：lastSaved 保持旧值 → 状态位继续报"未落盘"。
     async function saveDoc(commitDrafts) {
         const commit = commitDrafts !== false;      // 播放控制触发的存盘只写视图状态，不动草稿
         if (commit) {
-            if (drafts.has(SCRATCH_ID)) {           // 自由探索 → 另存为一条「我的图」
-                const r = drafts.get(SCRATCH_ID);
-                drafts.delete(SCRATCH_ID);
-                const S = SLOT.right;                    // 这份草稿变成新条目了，自由标签让位
-                for (const g of S.groups) {
-                    const i = g.tabs.indexOf(SCRATCH_ID);   // （addUserChart 会把新条目开成标签）
-                    if (i >= 0) { centerClose(SCRATCH_ID, S); break; }
-                }
-                addUserChart({ title: r.d.title, desc: r.d.desc, stages: r.d.stages.map(cloneStage) });
-            }
             for (const [id, r] of drafts) {
                 const e = entryOf(id);
                 if (!e) continue;                   // 条目已被删 → 没有可写回的地方
@@ -3452,7 +3405,7 @@ get: () => spec.dst[spec.key],
         return 'untitled-' + i;
     }
     // 复制：把来源深克隆一份成新的「我的图」，并跳到该副本接着编辑。来源那一份不动。
-    // srcId 缺省 = 用当前草稿（"把右栏这条链固化成一张图"）；自由探索草稿也能这样固化。
+    // srcId 缺省 = 用当前草稿（"把右栏这条链固化成一张图"）。
     function cloneAsNew(srcId) {
         const src = srcId ? entryOf(srcId) : DRAFT;
         if (!src) return;
@@ -3702,9 +3655,8 @@ get: () => spec.dst[spec.key],
         edit: {
             draft: (id) => draftOf(id),
             dirty: () => refreshDirty(),                 // 状态位 / 脏点重算
-            ordOf, scratchId: () => SCRATCH_ID, maxStages: () => MAX_STAGES,
+            ordOf, maxStages: () => MAX_STAGES,
             save: () => saveDoc(),
-            openScratch: () => editorOpen(SCRATCH_ID),
             ask,                                        // 页面自绘模态（追加一级 / 关标签问人共用）
         },
     };
