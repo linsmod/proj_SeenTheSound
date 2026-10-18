@@ -65,6 +65,14 @@
             if (ch.pipeEl) ch.pipeEl.textContent = h.pipeSummary(ch);   // 大图没有摘要行了（与级联卡重复）；列表卡还有
             h.paramsChanged(t);
         }, () => ({ input: h.frameInput(ch.stages) }));
+        // 管线分段耗时（⑤链 / ⑥端到端）：页面主循环 2Hz 节流写这块文本；
+        // 隐藏/暂停的图主循环不画 → 不会出现假数据。挂 ch 上（ch.pperf），视图自己不更新它。
+        // 放参数条（pbar 会换行）而不是按钮行（prow 定宽可能被卡片裁掉），窄卡也看得见。
+        const perf = document.createElement('span');
+        perf.className = 'pperf';
+        perf.style.cssText = 'margin-left:auto;font:10px monospace;color:#7f92bd;white-space:nowrap;';
+        pbar.appendChild(perf);
+        ch.pperf = perf;
         h.renderPlayBtn(ch);
         return foot;
     };

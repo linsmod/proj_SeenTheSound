@@ -41,7 +41,8 @@
       "content/Views/dspeditview.js",
       "content/UIControls/",
       "content/Devices/",
-      "content/Captures/"
+      "content/Captures/",
+      "content/My Modules/"
     ],
     "panels": {
       "center": {
@@ -56,11 +57,13 @@
               "content/Buffers/spec.fft.js",
               "content/Buffers/spec.raw.js",
               "content/Buffers/wave.pcm.js",
-              "content/Devices/",
               "content/My Modules/",
-              "content/Functions/DbLevel.js"
+              "content/Functions/DbLevel.js",
+              "content/Modules/input.json",
+              "content/My Modules/db-level.json",
+              "content/Devices/"
             ],
-            "active": "content/Devices/",
+            "active": "content/My Modules/",
             "size": 1
           }
         ],

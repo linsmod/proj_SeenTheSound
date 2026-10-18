@@ -6,7 +6,8 @@
  * 与参数控件（NumberBox / DropdownList…）的差别只有一条：**没有 get/commit 契约** ——
  * 它不采集用户输入，读数由宿主推进来。工厂返回的实例上有：
  *
- *   set(snapshot)   snapshot = { db, peakDb, err }（/api/levels/stream 的单设备条目）
+ *   set(snapshot)   snapshot = { db, peakDb, err, t }（/api/levels/stream 的单设备条目；
+ *                   t = 快照出生时刻 epoch ms，给了就顺带显示数据龄）
  *                   或 null（空态：显示 —）。条宽按 [minDb, maxDb] 线性映射，
  *                   颜色按 warmDb/hotDb 分三档；tooltip 带峰值口径与数据来源。
  *   refresh()       清回空态（显示件没有"回读"可言，给调用方一个明确的复位口）。
@@ -60,13 +61,18 @@
                 return;
             }
             const db = d.db, pk = d.peakDb;
+            // 数据龄 = 快照出生（d.t，服务端 epoch ms）→ 本格上屏。控件只算"给我的快照多老了"，
+            // 不关心它从哪来。时钟域：跨机部署时 Date.now 与服务端时钟有偏移，龄值只能当参考。
+            const age = (d.t != null) ? Math.max(0, Date.now() - d.t) : null;
             const frac = Math.max(0, Math.min(1, (db - min) / (max - min)));
             bar.style.width = (frac * 100).toFixed(1) + '%';
             bar.className = 'lvl-bar' + (db > hot ? ' hot' : (db > warm ? ' warm' : ''));
-            txt.textContent = db.toFixed(digits) + ' dB';
+            txt.textContent = db.toFixed(digits) + ' dB'
+                + (age != null ? ' · ' + Math.round(age) + 'ms' : '');
             wrap.title = 'RMS ' + db.toFixed(digits) + ' dBFS，峰值 '
                 + (pk == null ? '—' : pk.toFixed(digits) + ' dBFS')
-                + '\n来自 /api/levels/stream（旁路监视流，线性域现算）';
+                + '\n来自 /api/levels/stream（旁路监视流，线性域现算）'
+                + (age != null ? `\n数据龄 ${Math.round(age)} ms（服务端打戳 → 本格上屏；同机部署时钟偏差≈0）` : '');
         };
         set(null);
 

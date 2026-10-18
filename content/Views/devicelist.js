@@ -47,7 +47,8 @@
             for (const inst of INSTANCES) {
                 for (const d of snap.devices) {
                     const ref = inst.refs.get(d.index);
-                    if (ref) ref.set(d);
+                    // t 在快照根上（一帧一个出生时刻），条目里没有 —— 合进去 LevelBar 才算得出数据龄
+                    if (ref) ref.set(d.t == null && snap.t != null ? Object.assign({ t: snap.t }, d) : d);
                 }
             }
         };

@@ -913,8 +913,10 @@
         ch.st.INPUT = inp;
         ch.st.PC_BINS = pcBins;                      // chroma-proj 等算子的音级映射（页面分拣口径，与缓冲共享）
         let r;
+        const tD = performance.now();                // ⑤ 本图这条链这一列的计算耗时（EMA）
         try { r = DSPRun(ch.st); }
-        catch (e) { ch.procErr = String((e && e.message) || e); return; }
+        catch (e) { ch.dspMs = ema(ch.dspMs, performance.now() - tD); ch.procErr = String((e && e.message) || e); return; }
+        ch.dspMs = ema(ch.dspMs, performance.now() - tD);
         if (ch.st.ERROR) { ch.procErr = ch.st.ERROR.key + ' ' + ch.st.ERROR.msg; return; }
         const out = ch.out;
         // 行数跟随链的实际输出（不是写死 12）：vec12 链 = 12 行；标量链（plain 返回数字）= 1 行；
@@ -1162,6 +1164,10 @@ get: () => spec.dst[spec.key],
         chartAccum = Math.min(chartAccum + dt, 1 / CHART_HZ * 4);   // 防切页回来突发补写
         while (chartAccum >= 1 / CHART_HZ) {
             chartAccum -= 1 / CHART_HZ;
+            // ④ 落格：这列的数据 = 最近一帧 SSE 的快照，把到达时刻记进 tsArr，绘制端按列反查。
+            // tick 计的是"到达 → 列节拍消费"的排队（SSE 30~60fps vs 列 50Hz，节奏不齐就在这里显形）。
+            tsArr[chartWrite] = lastMsgArr;
+            PIPE.tick = ema(PIPE.tick, lastMsgArr ? Date.now() - lastMsgArr : 0);
             // 各源自己的折叠/合成都在各自模块里（sfm 的写入时冻结也在）；页面只管节拍与对齐
             Buffers.writeColumn(chartWrite, bufEnv);
             chartWrite = (chartWrite + 1) % CHART_N;
@@ -1182,6 +1188,19 @@ get: () => spec.dst[spec.key],
         syncRingMap();
     }
     let gateOptOn = false;   // 顶栏选择器里 gate 项是否已放开（避免每条 SSE 消息都去查 DOM）
+    // ---------- 管线分段计时：服务器产帧 → 上屏，共 6 段 ----------
+    // ① 服务器产帧（server.py 打 epoch 毫秒戳）→ ② 传输（含浏览器排队）→ ③ 解码/随流分发
+    // → ④ 列节拍落格（updateBuffers 把"最近一帧"写进绝对列，tsArr 记到达时刻）
+    // → ⑤ DSP 链计算（runColumn，每图自己的 dspMs）→ ⑥ 绘制（drawChart 反查最新列的到达时刻
+    // = 端到端，每图自己的 e2eMs）。各段 EMA（α=0.1），显示在 statusEl（②③④）/ 图表脚（⑤⑥）
+    // / LevelBar（数据龄，走 /api/levels/stream 那条旁路，快照自带 t 戳）。
+    // 时钟域：① 是服务器 time.time()，客户端对比用 Date.now() —— 同机部署偏差 ≈0；跨机部署
+    // "传输"段会叠上时钟偏移、只能当参考；段内耗时（③⑤⑥）用 performance.now 自测，不受影响。
+    const PIPE = { transport: null, parse: null, decode: null, tick: null };
+    const ema = (old, v) => (old == null ? v : old + 0.1 * (v - old));
+    const fmtMs = (v) => (v == null ? '—' : Math.round(v));
+    const tsArr = new Float64Array(CHART_N);     // tsArr[绝对列] = 该列数据的 SSE 帧到达时刻（epoch ms）
+    let lastMsgArr = 0;                          // 最近一帧的到达时刻（落格归属用）
     function connectSSE() {
         const es = new EventSource('/stream');
         // 连上 / 重连都广播一遍：采集绑定是服务器运行时状态（进程重启就回到默认），
@@ -1192,13 +1211,20 @@ get: () => spec.dst[spec.key],
             window.dispatchEvent(new Event('devices-changed'));
         };
         es.onmessage = (ev) => {
+            // ② 传输（Date.now - 产帧戳，跨时钟、同机才准）→ ③ parse / decode 两段（performance.now，自测）
+            const tArr = Date.now();
+            const t0 = performance.now();
             const msg = JSON.parse(ev.data);
+            PIPE.parse = ema(PIPE.parse, performance.now() - t0);
             if (msg.err) { statusEl.textContent = '❌ ' + msg.err; isRunning = false; return; }
+            if (msg.t) PIPE.transport = ema(PIPE.transport, tArr - msg.t);
+            const t1 = performance.now();
             const bin = atob(msg.s);
             if (!freqData || freqData.length !== bin.length) freqData = new Uint8Array(bin.length);
             for (let i = 0; i < bin.length; i++) freqData[i] = bin.charCodeAt(i);
             // gate / wave 等随流字段：声明了 onStream 的缓冲各自消费（gate 解码+置可用，wave 拼环）
             Buffers.onMessage(msg);
+            lastMsgArr = tArr;                        // ④ 落格归属：这帧的数据住在接下来写的那几列里
             // gate 可用性翻转 → 输入选择器里置灰的那项放开（有真数据才有选它的意义）
             const gb2 = Buffers.get('gate.grid');
             if (gb2 && gb2.avail && gb2.avail() && !gateOptOn) { gateOptOn = true; enableGateOption(); }
@@ -1209,7 +1235,9 @@ get: () => spec.dst[spec.key],
                 if (!binFreqs || binFreqs.length !== bin.length) binFreqs = new Float64Array(bin.length);
                 for (let i = 0; i < bin.length; i++) binFreqs[i] = (i + 0.5) * msg.binHz;
             }
-            statusEl.textContent = `${(msg.kind || 'fft').toUpperCase()} · ${binFreqs.length}bin · ${msg.fps}fps`;
+            PIPE.decode = ema(PIPE.decode, performance.now() - t1);
+            statusEl.textContent = `${(msg.kind || 'fft').toUpperCase()} · ${binFreqs.length}bin · ${msg.fps}fps`
+                + ` · 传${fmtMs(PIPE.transport)} 解${fmtMs(PIPE.decode)} 格${fmtMs(PIPE.tick)}ms`;
         };
         es.onerror = () => { isRunning = false; statusEl.textContent = '⚠️ 断开，重连中…'; };
     }
@@ -3881,6 +3909,13 @@ get: () => spec.dst[spec.key],
         };
     }
     function drawChart(ch) {
+        // ⑥ 端到端：画布上最新一列 = ch.lastIdx 的前一列（lastIdx 指向"下一个要写的列"），
+        // 它的到达时刻在 tsArr 里 —— now - 到达 = 这帧从服务器到上屏的总耗时（EMA）。
+        // 隐藏/暂停的图主循环直接跳过，不产出无意义的"延迟"；恢复后整窗补算，数值自然回落。
+        if (ch.lastIdx != null) {
+            const tArr = tsArr[(ch.lastIdx + CHART_N - 1) % CHART_N];
+            if (tArr) ch.e2eMs = ema(ch.e2eMs, Date.now() - tArr);
+        }
         ChartRenderers.get(ch.render).draw(ch.ctx, makeView(ch));
     }
     // 渲染方式持久化：per-chart 进存档（view.render[key]），与 paused / shots 同一套生命周期
@@ -3973,6 +4008,11 @@ get: () => spec.dst[spec.key],
                 prepChart(ch);
                 stepChart(ch);
                 drawChart(ch);
+                // ⑤⑥ 上屏：图表脚右侧一块等宽小字，2Hz 节流（每帧写 DOM 是白烧）
+                if (ch.pperf && ts - (ch._perfAt || 0) > 500) {
+                    ch._perfAt = ts;
+                    ch.pperf.textContent = `链${fmtMs(ch.dspMs)}ms · 端到端${fmtMs(ch.e2eMs)}ms`;
+                }
             } catch (e) {
                 const msg = String((e && e.message) || e);
                 if (ch.errMsg !== msg) { ch.errMsg = msg; console.warn('[chart] 渲染出错：' + msg); }

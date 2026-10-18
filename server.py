@@ -669,6 +669,9 @@ def sse_stream(cap, spec):
             "fps": FPS,
             "rfps": len(stamps),
             "err": cap.err,
+            # 产帧时刻（epoch ms）：页面管线分段计时的 ① 段起点（dsp-lab.html PIPE）。
+            # 用 time.time() 而非 perf_counter —— 只有 epoch 时钟能和浏览器 Date.now() 对上。
+            "t": round(time.time() * 1000),
         }
 
         # ---- 逐格 onset 门控 ----
@@ -1081,7 +1084,7 @@ class LevelsMonitor:
                         self.thread = None
                     return
                 continue
-            snap = {"ok": True, "devices": []}
+            snap = {"ok": True, "t": round(time.time() * 1000), "devices": []}   # t = 快照出生时刻（LevelBar 显示数据龄）
             with self.lock:
                 # 打不开的设备也要在快照里占一行（db=null + err）：缺席 = 页面上那格
                 # 永远停在"还没有数据"，用户不知道是没声还是流没起来。
