@@ -25,7 +25,7 @@
     const E = () => window.dspHost.edit;
     const OUT_C_H = 132;      // 输出图画布高（与中栏卡片一致）
     const CARD_C_H = 132;     // 逐级卡里那张画布的高
-    const LIVE = [];          // 已挂载的实例（与 bufview 同一套：每帧挨个问要不要画）
+    const LIVE = [];          // 已挂载的实例（与 capview 同一套：每帧挨个问要不要画）
 
     // 算子选择触发器：OpPicker（GroupedMenu 的算子特例）—— 弹出部分是分组菜单而不是
     // 原生 <select> 的系统层。分组名 / ◇⧉ 前缀 / 行内提示都由页面的 window.dspOps hook 给，

@@ -307,16 +307,9 @@
     .dspview .stages { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .dspview .st { padding: 3px 8px; background: #0a1022; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; font-size: 11px; color: #8fa2c8; font-family: Consolas, monospace; }
     .dspview .st.off { opacity: 0.45; text-decoration: line-through; }
-    /* fnview / bufview / srcview：各自立户的视图（不再蹭 .dspview 的类），盒型一致、芯片样式共用 */
+    /* fnview / srcview：各自立户的视图（不再蹭 .dspview 的类），盒型一致、芯片样式共用 */
     .fnview { background: #0e1630; border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; padding: 8px 10px 10px; }
-    /* bufview：与目录列表（.dsplist）同一种"格子"观感 —— 一格一块缓冲，盒子由 .tcard 自己画 */
-    .bufview { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; align-content: start; }
-    .bufview .tcard { box-sizing: border-box; display: flex; flex-direction: column; background: #0e1630; border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; padding: 6px 8px 8px; }
-    .bufview .tcard:hover { border-color: rgba(74,224,255,0.45); }
-    .bufview .ttitle { font-size: 13px; font-weight: 700; color: #bcc8e8; margin: 2px 0; }
-    .bufview .tdesc { margin-top: 4px; font-size: 11px; line-height: 1.6; color: #8fa2c8; }
-    .bufview .cmpv-head { grid-column: 1 / -1; }          /* 说明条横跨整行 */
-    .bufview .tcard.wide { grid-column: 1 / -1; }         /* 波形：占满一行（它是旁路整体，不该挤成半格） */
+    /* bufview 已撤：Buffers 退成纯脚本目录，缓冲的 id 与图都在 CapSessions 的会话卡里（capview） */
     /* capview：同一套格子；会话卡里是表单行（设备 / 增益 / 并行派生） */
     .capview { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; align-content: start; }
     .capview .cmpv-head { grid-column: 1 / -1; }
@@ -340,8 +333,8 @@
     .capview .cap-buf canvas.mx { width: 100%; display: block; border-radius: 4px; background: #070c1a; }
     .capview .badge { flex: none; padding: 1px 6px; border-radius: 8px; font-size: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #8fa2c8; }
     .capview .badge.on { background: rgba(74,224,255,0.16); color: #9fe8ff; border-color: rgba(74,224,255,0.4); }
-    .fnview .st, .bufview .st, .srcview .st { padding: 3px 8px; background: #0a1022; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; font-size: 11px; color: #8fa2c8; font-family: Consolas, monospace; }
-    .fnview .vtools, .bufview .vtools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .fnview .st, .srcview .st { padding: 3px 8px; background: #0a1022; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; font-size: 11px; color: #8fa2c8; font-family: Consolas, monospace; }
+    .fnview .vtools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     /* srcview：自己就是滚动容器（横竖滚动条都贴 tab 视口边缘，不再内外两层各管一轴） */
     .srcview { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
     /* 编辑器视图（dspeditview）：与其它视图一样是一块 pane —— 样式挂视图类名，不挂"右栏"，
@@ -429,7 +422,6 @@
 <script src="/content/Views/dsplistview.js"></script>
 <script src="/content/Views/dspview.js"></script>
 <script src="/content/Views/dspeditview.js"></script>
-<script src="/content/Views/bufview.js"></script>
 <script src="/content/Views/textview.js"></script>
 <script src="/content/Views/devicelist.js"></script>
 <script src="/content/Views/capview.js"></script>
@@ -1529,10 +1521,22 @@ get: () => spec.dst[spec.key],
      * 与 content/Captures/*.cap 的分工：
      *   .cap      = "这样采"的**配置模板**（可命名、可版本管理，套用到当前那一路）
      *   session   = "正在这么采"的**运行时实例**（自己的派生开关 + 自动生成的 buffer 命名空间）
-     * 落点跟设备同一条思路：不落文件，身份是路径，内容在 $appState.json 的 view.captures。 */
+     * 落点跟设备同一条思路：不落文件，身份是路径，内容在 $appState.json 的 view.captures。
+     *
+     * **capSession0 是默认会话**：它代表"页面当前这一路采集"，不是用户手工加的第 0 条。
+     * 少了它，一开始就没有"哪条会话在跑"这个主格，缓冲也无主可归（谁在写这四块环？）。
+     * 所以 emptyView 之后第一次读就把默认那条造出来；删掉最后一条 = 回到默认，不是"没有会话"
+     * —— 删除按钮对最后一条本来就是灰的，见 fileMenuItems。 */
+    function defaultCap() {
+        return {
+            id: 'capSession0', label: '采集会话 0', device: 'default', gain: 1,
+            derives: { fft: true, matrix: true, gate: true, wave: true },
+        };
+    }
     function capsOf() {
         const v = viewOf();
         if (!Array.isArray(v.captures)) v.captures = [];
+        if (!v.captures.length) v.captures.push(defaultCap());
         return v.captures;
     }
     function capOf(id) { return capsOf().find((c) => c.id === id) || null; }
@@ -1558,6 +1562,9 @@ get: () => spec.dst[spec.key],
         const caps = capsOf();
         const i = caps.findIndex((c) => c.id === id);
         if (i < 0) return;
+        // 最后一条是默认会话（capSession0）：它代表"当前这一路采集"，删掉它页面就没有主格了，
+        // 而 capsOf() 下一次照样会把它造回来 —— 与其装作删掉，不如直接拦住并说清原因。
+        if (caps.length <= 1) { flashTip('默认会话删不掉：它是"当前这一路采集"的表示'); return; }
         caps.splice(i, 1);
         viewAutoSave();
         const key = capKeyOf(id);
@@ -1602,13 +1609,22 @@ get: () => spec.dst[spec.key],
     ];
     const capBufferId = (capId, buf) => `${capId}/${buf}`;
     // "正在跑"是**派生**的，不是存下来的状态：服务端目前只有一路采集，
-    // 所以只有 device 与当前采集源一致的那个 session 才真有数据，其余是 standby。
+    // 所以最多只有一条会话 running，其余是 standby。
+    // 挑法：明确绑了当前设备的优先，其次才是"系统默认"那条；同档内只认**第一条** ——
+    // 两条同时 running 就是在骗人（服务端根本没有第二路流）。
     function capRunning(c) {
         if (!c) return false;
-        const cur = DEVICES.kind === 'device' ? DEVICES.current : null;
-        if (c.device === 'default') return DEVICES.kind === 'device' && cur == null;
-        if (typeof c.device === 'number') return DEVICES.kind === 'device' && cur === c.device;
-        return DEVICES.kind !== 'device';                  // tone:… 由测试音源提供
+        const list = capsOf();
+        if (DEVICES.kind === 'device') {
+            const cur = DEVICES.current;
+            // 系统默认最终会绑到某台真设备（/api/devices 回报的是**真实索引**，不是 null），
+            // 所以别拿 cur == null 去认它 —— 那样默认会话永远不亮。
+            const explicit = list.find((o) => typeof o.device === 'number' && o.device === cur);
+            if (explicit) return explicit === c;
+            return list.find((o) => o.device === 'default') === c;
+        }
+        // 测试音 / 文件源：device 位存的是 'tone:…' 之类，同样只认第一条
+        return list.find((o) => typeof o.device === 'string' && o.device !== 'default') === c;
     }
     /* 请求制显示：tag 进队，微任务里统一决策一次并清空。
      * 异步是为了一批意图只决策一次（一次任务里连点几下 ⇝ 一次 apply），且决策时触发它的
@@ -1816,7 +1832,7 @@ get: () => spec.dst[spec.key],
     // 每条标签 = 一个 pane：自己一块 DOM、自己一批画布、自己一个"在途渲染"代号（token）。
     // 非活跃的 pane 留在 DOM 里但 hidden —— 内容与滚动位置都不丢，画布也一起挂 hidden（主循环跳过，不空算）。
     const HOME_DIR = DIR_TPL;                // 默认落地：出厂预设目录（content/Modules/）
-    const VIEWS = ['dsplistview', 'dspview', 'fnview', 'bufview', 'srcview', 'dspeditview', 'devicelistview', 'caplistview', 'declistview', 'capview']; // 白名单：view 名不认识就按 file 形态重推
+    const VIEWS = ['dsplistview', 'dspview', 'fnview', 'srcview', 'dspeditview', 'devicelistview', 'caplistview', 'declistview', 'capview']; // 白名单：view 名不认识就按 file 形态重推
     // 画布高（列表卡片预览 / 单文件大图）已随视图搬去 content/Views/_chartpane.js —— 布局尺寸归视图自己。
     const treeSel = new Set();               // 树里选中的路径集合（Shift/Ctrl 多选，纯 UI 状态、不进存档）
     let treeAnchor = '';                     // 范围选择的锚点（最近一次普通 / Ctrl 点击的那一行）
@@ -1905,7 +1921,7 @@ get: () => spec.dst[spec.key],
         const v = Resources.viewFor(file);
         if (v) return v;
         if (file && file.endsWith('/')) {
-            // 目录的视图由 .dirlist 的 dir: 声明决定（content/Buffers/ = bufview）；没声明 → 列表
+            // 目录的视图由 .dirlist 的 dir: 声明决定（content/Devices/ = devicelistview）；没声明 → 纯文件夹
             return dirViewOf(file) || 'dsplistview';
         }
         // 内容文件：查扩展名（服务端 /api/exts 的镜像）。
@@ -2287,7 +2303,7 @@ get: () => spec.dst[spec.key],
         S = S || p.slot || center;
         for (const ch of p.charts) { const i = charts.indexOf(ch); if (i >= 0) charts.splice(i, 1); }
         p.charts.length = 0;
-        // 视图自己的生命周期钩子（bufview 等从 Views 注册表挂载的）：摘实例，tick 不再画它
+        // 视图自己的生命周期钩子（从 Views 注册表挂载的那些）：摘实例，tick 不再画它
         const impl = viewImplOf(p.view);
         if (impl.destroy) impl.destroy(p);
         p.token = ++S.mark;
@@ -2315,7 +2331,7 @@ get: () => spec.dst[spec.key],
         for (const ch of p.charts) ch.hidden = !on;
     }
     // view 名 → 样式类名（路由用；每个视图各有立户的样式类，不蹭 .dspview）
-    const VIEW_CLASS = { dsplistview: 'dsplist', dspview: 'dspview', fnview: 'fnview', bufview: 'bufview', srcview: 'srcview', dspeditview: 'dspedit' };
+    const VIEW_CLASS = { dsplistview: 'dsplist', dspview: 'dspview', fnview: 'fnview', srcview: 'srcview', dspeditview: 'dspedit' };
     // ---------- View 注册表 ----------
     // 面板不再认识具体视图名，只认这张表。一个 view 就是"怎么把 viewState 画进 pane"：
     //   mount(p)         往 p.el 里建 DOM（画布必须走 addPaneChart(p, ch)，否则不会被注销）
@@ -2355,13 +2371,6 @@ get: () => spec.dst[spec.key],
         fnview: {
             // 算子元数据视图：key = content/Functions/X.js#opId，虚拟叶子挂在实体源码文件下
             mount: (p) => renderFnView(p),
-            isDirty: () => false,
-            confirmClose: () => true,
-        },
-        bufview: {
-            // 缓冲机制视图：content/Views/bufview.js 注册（content/.dirlist 里 Buffers dir: bufview 指到这里）
-            mount: (p) => mountView(p, 'bufview'),
-            destroy: (p) => unmountView(p),
             isDirty: () => false,
             confirmClose: () => true,
         },
@@ -2414,7 +2423,7 @@ get: () => spec.dst[spec.key],
         catch (err) { console.warn('[view:' + id + '] mount 失败', err); p._vi = null; }
     }
     function unmountView(p) {
-        // 视图 id = 这条 pane 的 view 名（dsplistview / dspview / bufview / srcview 都同名注册；
+        // 视图 id = 这条 pane 的 view 名（dsplistview / dspview / capview / srcview 都同名注册；
         // fnview 是页面内建的，不在注册表里 → V 为 null，跳过即可）
         const V = window.Views && Views.get(p.view);
         if (V && V.destroy && p._vi) { try { V.destroy(p, p._vi); } catch (err) { console.warn('[view] destroy 失败', err); } }
@@ -3954,9 +3963,12 @@ get: () => spec.dst[spec.key],
         // 采集会话（虚拟节点）：只有"打开"和"删除会话"——它不是文件，改名/复制/存盘都没有意义
         if (isCapKey(file)) {
             const cid = capIdOf(file);
+            const last = capsOf().length <= 1;             // 只剩它 = 默认会话，删不掉
             return [
                 ['打开', `打开 ${cid} 的采集会话`, () => open({ file }), ''],
-                ['删除会话', '删掉这个会话（不动设备、不动别的会话）', () => deleteCapSession(cid), 'danger'],
+                ['删除会话', last ? '默认会话删不掉：它是"当前这一路采集"的表示'
+                    : '删掉这个会话（不动设备、不动别的会话）',
+                    () => deleteCapSession(cid), last ? 'off' : 'danger'],
             ];
         }
         // 目录不再给"打开列表"：左键已经把"打开 + 展开/收起"处理完了，右键只留管理动作。
@@ -5076,7 +5088,7 @@ get: () => spec.dst[spec.key],
             updateBuffers(dt);
         }
         sfmFillLines();
-        if (window.Views) Views.tick();   // 机制视图（bufview 等）：跟随节拍的仪表自己判断可见性
+        if (window.Views) Views.tick();   // 机制视图（capview 等）：跟随节拍的仪表自己判断可见性
         // hidden = 右栏里收起的级：画布 display:none，画了也看不见，白算白画
         // paused = 用户按了暂停：冻结在这最后一帧上，连推进都省了
         // 正常状态下每帧每格只推进 0~1 列（chartWrite 20ms 才动一次），不是重算整窗

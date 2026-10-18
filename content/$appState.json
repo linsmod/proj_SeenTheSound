@@ -42,7 +42,6 @@
       "content/Functions/Log.js",
       "content/Functions/Id.js",
       "content/Functions/TopK.js",
-      "content/Views/bufview.js",
       "content/Views/dspeditview.js",
       "content/My Modules/",
       "content/Devices/",
@@ -62,15 +61,15 @@
               "content/Modules/inv.json",
               "content/Modules/inv+log+rescale.json",
               "content/Captures/",
-              "content/Buffers/",
               "content/Devices/",
               "content/Decoders/",
               "content/Buffers/wave.pcm.js",
               "content/CapSessions/",
               "content/Buffers/gate.grid.js",
-              "content/CapSessions/capSession0"
+              "content/CapSessions/capSession0",
+              "content/Buffers/sfm.matrix.js"
             ],
-            "active": "content/CapSessions/capSession0",
+            "active": "content/CapSessions/",
             "size": 1
           }
         ],

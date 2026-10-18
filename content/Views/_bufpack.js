@@ -4,9 +4,10 @@
  * _bufpack —— 视图共用的「缓冲 → 图表 view」打包（content/Views/ 内部件，**不注册视图**）
  *
  * 为什么要有这一层：缓冲的"画法"不在缓冲里，而在渲染器（ChartRenderers）里 ——
- * 渲染器只吃一种形状（out/ringMap/chartCount/rows/cols/colors/notes/dims），
- * 数据面（bufview）和采集会话卡（capview 的派生缓冲）都要喂同一种东西。
- * 于是打包只写一份，两边都调它：**加一种画法不用改两个视图**。
+ * 渲染器只吃一种形状（out/ringMap/chartCount/rows/cols/colors/notes/dims）。
+ * 现在画缓冲的地方只有会话卡（capview 的派生缓冲）；打包仍单独放这儿，
+ * 是因为"缓冲 → 图表 view"是**缓冲的契约**，不是某个视图的实现细节：
+ * 以后缓冲真按会话分叉、或再出现第二个画它的地方，接上就行，不用把这段抄一遍。
  *
  * 用法：const P = window.DSPBufPack;（页面在 Views.js 之后、各视图之前载入本文件）
  *   P.fit(cv)                 量宽建位图（宿主门面缺席也能退化工作）

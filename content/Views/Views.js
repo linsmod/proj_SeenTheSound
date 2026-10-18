@@ -8,14 +8,14 @@
  * 逐个搬进来。注册表约定与 VIEW_IMPL 同形，另加两个生命周期钩子：
  *
  *   registerView({
- *     id: 'bufview',
+ *     id: 'capview',
  *     mount(p)   → 实例（存进 p._vi）；建 DOM、登记画布
  *     tick(inst) 每帧（页面主循环调用）→ 实例自己判断 el.hidden / isConnected 决定画不画
  *     destroy(p, inst) → 释放（从画册摘除；DOM 由 paneDetach 统一清）
  *   })
  *
  * 页面接线（dsp-lab.html）：viewerOf 对目录键读 DIR_META.viewtype；
- * VIEW_IMPL.bufview = Views.get('bufview')；主循环里 Views.tick()。
+ * 目录的 .dirlist 里写 "dir: <viewtype>" 指到这里；主循环里 Views.tick()。
  * ============================================================ */
 
 (function () {

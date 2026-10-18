@@ -178,12 +178,15 @@
         const host = p.el;
         host.textContent = '';
 
-        const head = el('div', 'cmpv-head', '采集会话：dev → capSession → 并行派生（缓冲区 id 自动生成）。');
+        const head = el('div', 'cmpv-head',
+            '采集会话：dev → capSession → 并行派生。每块缓冲的 id 是 <会话>/<基缓冲>（如 capSession0/spec.fft），'
+            + '勾选哪项就派生哪块；图形在会话卡里直接画。');
         host.appendChild(head);
 
         const list = h.caps.list();
         if (!list.length) {
-            host.appendChild(el('div', 'tpl-empty', '还没有采集会话。右键左栏 CapSessions 目录「新建采集会话」。'));
+            // 正常情况下到不了这儿：capsOf() 至少会造出默认会话 capSession0。
+            host.appendChild(el('div', 'tpl-empty', '会话表读不到（宿主门面缺席？）。默认会话 capSession0 应当总是存在。'));
             return;
         }
         for (const c of list) {
@@ -194,6 +197,12 @@
             cardEl.appendChild(headRow);
             const on = h.caps.derives.filter((d) => c.derives[d.key] !== false).map((d) => d.label);
             cardEl.appendChild(el('div', 'tdesc', `设备 ${deviceText(c)} · 增益 ${c.gain} · 派生 ${on.length ? on.join(' / ') : '（全关）'}`));
+            // 派生的 buffer id 就列在卡里 —— 缓冲有主，这张清单就是"谁在写哪几块"。
+            // Buffers 目录本身退成纯脚本目录（那几块基缓冲的实现），不再另开总览视图。
+            for (const d of h.caps.derives) {
+                if (c.derives[d.key] === false) continue;
+                cardEl.appendChild(el('div', 'cap-id', h.caps.bufferId(c.id, d.buffer)));
+            }
             cardEl.title = '点击打开这个会话';
             cardEl.addEventListener('click', () => h.open({ file: h.caps.keyOf(c.id) }));
             host.appendChild(cardEl);
@@ -215,7 +224,7 @@
             return {};
         },
 
-        // 派生缓冲的图每帧跟一次数据面：与 bufview 同一个打包、同一个渲染器，
+        // 派生缓冲的图每帧跟一次数据面：打包走 _bufpack、画交 ChartRenderers，
         // 所以会话卡里看到的和「数据面」里看到的必然一致（同一块环、同一套画法）。
         tick() {
             const env = window.dspEnv;

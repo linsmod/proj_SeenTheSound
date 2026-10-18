@@ -14,7 +14,7 @@
  *   fn:Lowpass.js#lowpass                   算子（实体文件 + 片段）
  *   fn:Lowpass.js                           算子源码文件本体（只读源码）
  *   ctl:NumberBox   buf:sfm.matrix
- *   view:bufview    rdr:line                纯虚拟
+ *   view:dsplistview rdr:line               纯虚拟
  *
  * 五个注册表（Functions / UIControls / Buffers / Views / Renderers）原来各写一份
  * "我住在哪个 .js"（srcFile）、页面再把同一份目录名单手抄进 SRC_DIRS 与服务端的
