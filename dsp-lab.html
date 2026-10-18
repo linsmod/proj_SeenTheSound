@@ -369,6 +369,9 @@
 <script src="/content/Views/dspeditview.js"></script>
 <script src="/content/Views/bufview.js"></script>
 <script src="/content/Views/textview.js"></script>
+<!-- 资源注册表：把上面五个注册表收成一份声明式寻址层（file:/fn:/ctl:/buf:/view:/rdr:）。
+     必须最后载 —— 它要在五张表都就位后再声明各自的 scheme 与来源目录。 -->
+<script src="/content/Resources.js"></script>
 <script>
 (function () {
     'use strict';
@@ -1406,6 +1409,22 @@ get: () => spec.dst[spec.key],
     const FILES = [];                        // 摊平后的 .json 条目（itemOf / itemsOf 的索引）
     const fileCache = new Map();             // file → 条目（单文件接口取回的、树清单里没有的）
     const treeFileNodes = new Map();         // file → { row, tn }，给 syncTreeFiles 就地刷选中态与标题
+    // file: 这个 provider 由**页面**注册（不是 Resources.js）：只有页面手里有 FILES / TREE / DIR_META。
+    // 内容面板怎么开（目录读 $treeNode 的 viewtype、.json 走 dspview/.cmpv 走 dsplistview）是页面策略，不进通用层。
+    const treeHasDir = (path) => {
+        for (const nd of TREE) {
+            if (nd.path !== path) continue;
+            for (const c of nd.children || []) if (c.kind === 'dir' && c.path === path) return true;
+        }
+        return false;
+    };
+    Resources.register({
+        scheme: 'file', label: '内容',
+        list: () => FILES.map((it) => ({ id: it.file, label: it.title || it.name, srcFile: '' })),
+        get: (path) => itemOf(path) || fileCache.get(path) || null,
+        // 实体路径 = 文件或目录：文件看清单（含树清单之外的单个取回），目录看树上还在不在
+        exists: (path) => (path.endsWith('/') ? treeHasDir(path) : !!itemOf(path) || fileCache.has(path)),
+    });
     const midGroupsEl = document.getElementById('midGroups');
     // ---------- 槽位 = 面板容器（左 / 中 / 右是同一类东西）----------
     // 一个槽位 = 若干「组」（VSCode 的 editor group）+ 一张 pane 表。每组一条标签条 + 一块 pane 容器。

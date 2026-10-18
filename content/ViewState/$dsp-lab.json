@@ -168,28 +168,42 @@
           }
         }
       ]
+    },
+    {
+      "id": "untitled-11",
+      "title": "输入源接入 副本",
+      "desc": "",
+      "stages": [
+        {
+          "id": "input",
+          "on": true,
+          "p": {
+            "src": "spec.fft"
+          }
+        }
+      ]
     }
   ],
   "view": {
     "paused": [
-      "content/My dsps/untitled-4.json",
       "content/My dsps/untitled-6.json",
       "content/My dsps/untitled-7.json",
       "content/My dsps/untitled-8.json",
       "content/My dsps/untitled-9.json",
       "content/My dsps/untitled.json",
       "content/My dsps/untitled-5.json",
-      "content/Snapshots/content_My_dsps_untitled-3.json.json"
+      "content/Snapshots/content_My_dsps_untitled-3.json.json",
+      "content/My dsps/untitled-4.json"
     ],
     "shots": {
-      "content/My dsps/untitled-4.json": "/api/shots/content_My_dsps_untitled-4.json.png",
       "content/My dsps/untitled-5.json": "/api/shots/content_My_dsps_untitled-5.json.png",
       "content/My dsps/untitled-6.json": "/api/shots/content_My_dsps_untitled-6.json.png",
       "content/My dsps/untitled-7.json": "/api/shots/content_My_dsps_untitled-7.json.png",
       "content/My dsps/untitled-8.json": "/api/shots/content_My_dsps_untitled-8.json.png",
       "content/My dsps/untitled-9.json": "/api/shots/content_My_dsps_untitled-9.json.png",
       "content/My dsps/untitled.json": "/api/shots/content_My_dsps_untitled.json.png",
-      "content/Snapshots/content_My_dsps_untitled-3.json.json": "/api/shots/content_Snapshots_content_My_dsps_untitled-3.json.json.png"
+      "content/Snapshots/content_My_dsps_untitled-3.json.json": "/api/shots/content_Snapshots_content_My_dsps_untitled-3.json.json.png",
+      "content/My dsps/untitled-4.json": "/api/shots/content_My_dsps_untitled-4.json.png"
     },
     "expanded": [
       "content/Favorates/",
@@ -214,7 +228,8 @@
       "content/ViewState/",
       "content/Compares/",
       "content/Renderers/",
-      "content/My dsps/"
+      "content/My dsps/",
+      "content/Buffers/"
     ],
     "panels": {
       "center": {
@@ -236,9 +251,19 @@
               "content/My dsps/InputSwitch.json",
               "content/My dsps/untitled-11.json",
               "content/My dsps/untitled-2.json",
-              "content/My dsps/untitled-10.json"
+              "content/My dsps/untitled-10.json",
+              "content/Compares/untitled.cmpv",
+              "content/Buffers/",
+              "content/Buffers/gate.grid.js#gate.grid",
+              "content/Buffers/gate.grid.js",
+              "content/My dsps/untitled-4.json",
+              "content/My dsps/untitled-5.json",
+              "content/My dsps/untitled-3.json",
+              "content/My dsps/untitled-6.json",
+              "content/My dsps/untitled.json",
+              "content/My dsps/untitled-9.json"
             ],
-            "active": "content/My dsps/untitled-2.json",
+            "active": "content/My dsps/untitled-9.json",
             "size": 1
           }
         ],
@@ -247,10 +272,8 @@
       "right": {
         "groups": [
           {
-            "tabs": [
-              "untitled-11"
-            ],
-            "active": "untitled-11",
+            "tabs": [],
+            "active": "",
             "size": 1
           }
         ],

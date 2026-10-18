@@ -654,6 +654,21 @@ def view_module(name):
     return resp
 
 
+# content/ 根下的独立模块（不进任何代码子目录）：资源注册表本身。
+# 走白名单而不是"content/*.js 全放行" —— content/ 下还有 .hidden、用户的 .json，
+# 这里只开列出来的这几份代码。其余代码目录各自一条路由（见上），同样是只放行 .js。
+ROOT_MODULES = {"Resources.js"}
+
+
+@app.route("/content/<name>")
+def root_module(name):
+    if name not in ROOT_MODULES:
+        return jsonify({"ok": False, "error": "not a public root module"}), 404
+    resp = send_from_directory(CONTENT_DIR, name, mimetype="text/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 @app.route("/stream")
 def stream():
     return Response(sse_stream(CAP, SPEC),

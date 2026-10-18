@@ -10,6 +10,9 @@ Buffers/Buffers.js
 Views/Views.js
 Renderers/Renderers.js
 
+# 资源寻址层本身（页面基础设施，不是"内容"）
+Resources.js
+
 # _ 开头 = 自测件 / 内部实现（_smoke、_equiv、_chartpane）：不是给人看的模块
 _*.js
 

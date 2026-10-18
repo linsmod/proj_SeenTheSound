@@ -1,0 +1,212 @@
+'use strict';
+
+/* ============================================================
+ * Resources —— 资源注册表（内容真相的统一身份层）
+ *
+ * 为什么有这一层：左栏那棵树是**资源管理器**，不是文件管理器。
+ * 树里的节点有三种来源，磁盘只是其中一种：
+ *   · 实体文件   content/My dsps/x.json、content/Functions/Lowpass.js
+ *   · 实体+片段  content/Functions/Lowpass.js#lowpass（模块在磁盘上，'#lowpass' 不是）
+ *   · 纯虚拟     OPS 里的算子、ChartRenderers 里的渲染器（磁盘上根本没有对应文件）
+ * 所以**路径不是通用身份**，只是 file: 这个 scheme 的一个字段。全站改用一种 uri：
+ *
+ *   file:content/My dsps/untitled.json      磁盘内容
+ *   fn:Lowpass.js#lowpass                   算子（实体文件 + 片段）
+ *   fn:Lowpass.js                           算子源码文件本体（只读源码）
+ *   ctl:NumberBox   buf:sfm.matrix
+ *   view:bufview    rdr:line                纯虚拟
+ *
+ * 五个注册表（Functions / UIControls / Buffers / Views / Renderers）原来各写一份
+ * "我住在哪个 .js"（srcFile）、页面再把同一份目录名单手抄进 SRC_DIRS 与服务端的
+ * SRC_TREE_DIRS，把归属查找手抄进 mergedTree.srcChildren —— 同一套抽象抄了五遍。
+ * 这里把"一个资源从哪来、叫什么、住在哪、开什么视图"收成一份声明式注册：
+ *
+ *   Resources.register({
+ *     scheme: 'fn', label: '算子', srcDir: 'content/Functions/',
+ *     list: () => Object.values(OPS),      // → [{ id, label, srcFile }…]
+ *     get: (id) => OPS[id] || null,       // 注册表本体，给元数据视图用
+ *     entityView: 'srcview',               // .js 文件本体：只读源码
+ *     memberView: 'fnview',                #片段：算子元数据视图
+ *   })
+ *
+ * 与各注册表的分工：**它们只管注册**（registerFunction / registerControl /
+ * registerBuffer / registerView / ChartRenderers.register，还各自记 srcFile）；
+ * 本层只管**怎么寻址、怎么归属、怎么落到一个视图**，不碰任何注册表内部结构。
+ * 所以想加第六类资源（着色器 / 布局 / 数据集…），写一个 register 就行，
+ * 不用再往页面或服务端加名单。
+ *
+ * 依赖：必须在五个注册表都载入之后 <script> 引入（各 list() 都是惰性闭包，
+ * 但 scheme 声明要能立刻对上 srcDir）。dsp-lab.html 在 Views 那批之后引本文件。
+ * ============================================================ */
+
+(function () {
+    const R = (window.Resources = window.Resources || {});
+
+    const PROVIDERS = new Map();
+    // uri 前缀：'<scheme>:' 开头才算显式 scheme，其余一律当 file:（老写法的裸路径还能用）
+    const SCHEME_RE = /^([a-z][a-z0-9+.-]*):/;
+    const DEFAULT_SCHEME = 'file';
+
+    /* ---------- 注册 ---------- */
+
+    R.register = function (def) {
+        if (!def || !def.scheme) throw new Error('Resources.register: 需要 scheme');
+        if (PROVIDERS.has(def.scheme)) throw new Error('Resources.register: scheme 重复注册 ' + def.scheme);
+        PROVIDERS.set(def.scheme, {
+            scheme: def.scheme,
+            label: def.label || def.scheme,
+            srcDir: def.srcDir || '',          // '' = 纯虚拟，不挂在任何 .js 下
+            list: typeof def.list === 'function' ? def.list : (() => []),
+            get: typeof def.get === 'function' ? def.get : (() => null),
+            exists: typeof def.exists === 'function' ? def.exists : null,   // 只问"实体路径"（无片段）
+            entityView: def.entityView || '',  // .js 本体开什么视图
+            memberView: def.memberView || '',  // 带 # 片段的虚拟叶子开什么视图
+        });
+        return def.scheme;
+    };
+
+    R.schemes = () => Array.from(PROVIDERS.keys());
+    R.providers = () => Array.from(PROVIDERS.values());
+    R.provider = (scheme) => PROVIDERS.get(scheme) || null;
+
+    /* ---------- uri 寻址 ----------
+     * parse 走"第一个冒号"，且要求冒号前是已注册 scheme —— 否则整串当 file 路径。
+     * 这样 content/ 开头的裸路径（存档里的老写法）解析结果与显式写法完全一致。 */
+
+    R.parse = function (key) {
+        if (typeof key !== 'string' || !key) return null;
+        const m = SCHEME_RE.exec(key);
+        if (m && PROVIDERS.has(m[1])) {
+            const rest = key.slice(m[0].length);
+            const h = rest.indexOf('#');
+            const frag = h > 0 ? rest.slice(h + 1) : '';
+            return { scheme: m[1], path: h > 0 ? rest.slice(0, h) : rest, fragment: frag };
+        }
+        const h = key.indexOf('#');
+        return {
+            scheme: DEFAULT_SCHEME,
+            path: h > 0 ? key.slice(0, h) : key,
+            fragment: h > 0 ? key.slice(h + 1) : '',
+        };
+    };
+
+    R.format = function (res) {
+        if (!res || !res.scheme) return '';
+        const base = res.scheme + ':' + (res.path || '');
+        return res.fragment ? base + '#' + res.fragment : base;
+    };
+
+    // 页面里最常见的一种 uri：文件 + 可选片段（'Lowpass.js' / 'Lowpass.js#lowpass'）
+    R.uri = (scheme, path, fragment) => R.format({ scheme, path, fragment });
+
+    /* ---------- 解析 ----------
+     * resolve 是全站**唯一**的取内容入口，也是"归一化"这条契约的落点：
+     * 返回值里的 raw / srcFile / label 一律有值，调用方不需要再写 `&& x.stages` 这种兜底。
+     *
+     * 实体 vs 片段是同一把钥匙的两个朝向：**path 认实体（磁盘上那个东西），
+     * fragment 认它内部的一个成员（注册表里的那一条）**。所以 get() 的入参是 path 或 fragment，
+     * 由 provider 自己解释；fn 的 get 收算子 id、file 的 get 收路径，形状一样。
+     * 认不出的 uri 返回 null（而不是半成品）—— 让调用方走"打不开"的分支。 */
+
+    R.resolve = function (key) {
+        const res = R.parse(key);
+        if (!res) return null;
+        const prov = R.provider(res.scheme);
+        const base = { key, scheme: res.scheme, path: res.path, fragment: res.fragment };
+        if (!prov) return Object.assign(base, { kind: 'unknown', id: res.path, label: res.path, srcFile: '', raw: null });
+        const name = res.fragment || res.path;
+        const raw = prov.get(name) || null;
+        if (res.fragment && !raw) return null;                // 虚拟叶子必须真的注册过
+        return Object.assign(base, {
+            kind: res.fragment ? 'member' : 'entity',
+            id: name,
+            label: raw ? (raw.label || raw.title || name) : name,
+            srcFile: (raw && raw.srcFile) || '',
+            raw,
+        });
+    };
+
+    R.has = function (key) {
+        const res = R.parse(key);
+        if (!res) return false;
+        const prov = R.provider(res.scheme);
+        if (!prov) return false;
+        if (res.fragment) return !!prov.get(res.fragment);    // 成员：在不在注册表里
+        return prov.exists ? !!prov.exists(res.path) : true;  // 实体：provider 自己说了算
+    };
+
+    // 这个 uri 该开哪个视图（fnview / srcview / …；file: 由页面自己按目录描述符决定）
+    R.viewFor = function (key) {
+        const res = R.parse(key);
+        if (!res) return '';
+        const prov = R.provider(res.scheme);
+        if (!prov) return '';
+        return res.fragment ? prov.memberView : prov.entityView;
+    };
+
+    /* ---------- 归属：把虚拟叶子挂到它的 .js 文件下 ----------
+     * 原来这段在 dsp-lab.html 的 mergedTree.srcChildren 里手抄了四遍
+     * （OPS / WIDGETS / Buffers / Views），现在遍历 provider 即可，加一种资源不用再抄一遍。
+     *
+     * 入参是**磁盘路径**（树节点的原样，content/Functions/Lowpass.js），不是 fn: 形式的 uri：
+     * 归属关系本来就是"实体文件拥有它的成员"，实体那边是 file:，成员那边才是 fn:/buf:/…
+     * 所以这里不按 scheme 找 provider，而是拿每个 provider 声明的 srcDir 去前缀匹配。 */
+
+    R.srcDirs = () => R.providers().filter((p) => p.srcDir).map((p) => p.srcDir);
+
+    R.childrenOf = function (srcPath) {
+        if (typeof srcPath !== 'string') return [];
+        const out = [];
+        for (const prov of R.providers()) {
+            if (!prov.srcDir || !srcPath.startsWith(prov.srcDir)) continue;
+            const name = srcPath.slice(prov.srcDir.length);
+            if (!name || name.indexOf('/') >= 0) continue;   // 注册表模块都是平铺的一个文件
+            for (const m of prov.list()) {
+                if (!m || !m.id || m.srcFile !== name) continue;
+                out.push({
+                    kind: 'op', id: m.id, scheme: prov.scheme,
+                    path: srcPath + '#' + m.id,
+                    label: m.label || m.id,
+                });
+            }
+        }
+        return out.sort((a, b) => a.id.localeCompare(b.id));
+    };
+
+    /* ---------- 五个注册表：原样塞进来（不碰它们的内部结构） ---------- */
+
+    R.register({
+        scheme: 'fn', label: '算子', srcDir: 'content/Functions/',
+        list: () => Object.keys(OPS).map((id) => ({ id, label: OPS[id].label, srcFile: OPS[id].srcFile })),
+        get: (id) => OPS[id] || null,
+        entityView: 'srcview', memberView: 'fnview',
+    });
+
+    R.register({
+        scheme: 'ctl', label: '控件', srcDir: 'content/UIControls/',
+        list: () => Object.keys(UIControls.WIDGETS).map((id) => ({ id, label: id, srcFile: UIControls.WIDGETS[id].srcFile })),
+        get: (id) => UIControls.WIDGETS[id] || null,
+        entityView: 'srcview',
+    });
+
+    R.register({
+        scheme: 'buf', label: '缓冲', srcDir: 'content/Buffers/',
+        list: () => Buffers.all().map((b) => ({ id: b.id, label: b.label, srcFile: b.srcFile })),
+        get: (id) => Buffers.get(id) || null,
+        entityView: 'srcview',
+    });
+
+    R.register({
+        scheme: 'view', label: '视图', srcDir: 'content/Views/',
+        list: () => Views.all().map((v) => ({ id: v.id, label: v.label, srcFile: v.srcFile })),
+        get: (id) => Views.get(id) || null,
+        entityView: 'srcview',
+    });
+
+    R.register({
+        scheme: 'rdr', label: '渲染器', srcDir: 'content/Renderers/',
+        list: () => Object.keys(ChartRenderers.map).map((id) => ({ id, label: ChartRenderers.map[id].label })),
+        get: (id) => ChartRenderers.map[id] || null,
+        entityView: 'srcview',
+    });
+})();
