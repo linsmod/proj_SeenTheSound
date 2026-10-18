@@ -617,8 +617,11 @@
         };
         if (raw.shots && typeof raw.shots === 'object') {
             for (const [k, url] of Object.entries(raw.shots)) {
-                // 只收本项目认得的 key + 指向 /api/shots/ 的地址：图本身在 content/Snapshots/，存档里不塞二进制
-                if (known(k) && typeof url === 'string' && url.startsWith('/api/shots/')) {
+                // 只收「本项目认得的画布 key」+ 这一类资源认可的地址。
+                // 两件事各问各的：key 用 known（暂停与快照是同一批画布），地址交给 shot: 自己判断
+                // （provider 的 accepts 是唯一权威，页面不硬编码 /api/shots/ 前缀）。
+                // 存档里不塞二进制：图本身在 content/Snapshots/。
+                if (known(k) && Resources.accepts(shotKeyOf(k), url)) {
                     v.shots[k] = url;
                 }
             }
@@ -738,6 +741,8 @@
         // right 同理，活跃的那个默认取第一个，一个都不剩就回空态。
         // charts 此刻还可能是空的（本文档的 charts 由 mergeDspsIntoDoc 从磁盘填）——那种情况下先原样收下，
         // 等 mergeDspsIntoDoc() 里的 pruneTabs() 拿真实条目清单清掉已删的那些。
+        // 快照索引接进资源层：shot: 的条目就是 view.shots 的那些 key（页面独有，所以页面来绑）。
+        Resources.bindShots(() => (DOC.view && DOC.view.shots) || {});
         const pv = (doc.view && doc.view.panels) || null;
         restoreCenter(pv && pv.center);
         restoreRight(pv && pv.right, (doc.view && doc.view.openedTabs) || null);
@@ -1483,6 +1488,12 @@ get: () => spec.dst[spec.key],
         if (isCmpvFile(file)) return 'dsplistview';
         return 'dspview';
     }
+    // 这一类资源能不能作为标签打开（快照 noPane：它被画到画布上，不是给人翻的）。
+    // 挡住它才谈得上"不同资源用不同策略" —— 否则 shot: 会一路掉进 dspview 去当内容文件取。
+    const openable = (key) => {
+        const p = Resources.provider((Resources.parse(key) || {}).scheme);
+        return !(p && p.noPane);
+    };
     function fileNameOf(file) { const i = file.lastIndexOf('/'); return i < 0 ? file : file.slice(i + 1); }
     // 这个目录里的 .json 条目（各目录结构相同，渲染代码完全共用）
     function itemsOf(dir) { return FILES.filter((t) => dirOf(t.file) === dir); }
@@ -2294,7 +2305,8 @@ get: () => spec.dst[spec.key],
         // 目录标签也要看它还有没有 $treeNode.json：描述符被删掉 = 它退回纯文件夹，标签一并摘掉
         // 其余一律问 Resources.has：它按 key 的形态分派 —— 虚拟叶子查注册表、内容文件查磁盘清单、
         // 源码文件（无片段、没删）恒真（文件删了视图里也只是读不到，不炸）。三种判据合成一句。
-        const keep = (k) => (k.endsWith('/') ? dirOpenable(k) : Resources.has(k));
+        // noPane 的资源（快照）根本不该成为标签，留着一条就是一条打不开的死标签。
+        const keep = (k) => (k.endsWith('/') ? dirOpenable(k) : (openable(k) && Resources.has(k)));
         let changed = false;
         for (const g of center.groups) {
             const left = g.tabs.filter(keep);
@@ -3100,10 +3112,12 @@ get: () => spec.dst[spec.key],
         for (const ch of charts) if (keyOf(ch) === key) out.push(ch);
         return out;                                  // 同一 key 可能有两块画布（列表小图 + 单文件大图）
     }
-    // 快照文件名 = key 里除 [A-Za-z0-9._-] 外的字符全换成 _，再挂 .png：
-    //   'c1' → c1.png；'content/Templates/inv+zscore.json' → content_Templates_inv_zscore.json.png
-    function shotFileOf(key) { return key.replace(/[^A-Za-z0-9._-]+/g, '_') + '.png'; }
-    function shotUrlOf(key) { return '/api/shots/' + encodeURIComponent(shotFileOf(key)); }
+    // 快照是一类**独立的资源**（shot:）：身份 = 画布的 key，磁盘表示由 provider 算。
+    // 这里只留三个薄封装 —— 名字与地址都问 Resources，页面不再自己拼文件名
+    // （以前拼出来的是 key + '.png'，不幂等：再投影一次就多一层后缀）。
+    const shotKeyOf = (key) => Resources.uri('shot', key);
+    function shotFileOf(key) { return Resources.fileNameOf(shotKeyOf(key)); }
+    function shotUrlOf(key) { return Resources.read(shotKeyOf(key)); }
     // 暂停那一刻：把画布导出 PNG 交给后端落到 content/Snapshots/，存档里只记地址（不再往 JSON 里塞 dataURL）
     function captureShot(ch) {
         const k = keyOf(ch);
@@ -3146,16 +3160,52 @@ get: () => spec.dst[spec.key],
     function dropShotFile(key) {
         fetch(shotUrlOf(key), { method: 'DELETE' }).catch(() => {});
     }
+    /* 暂停徽标：画在画布**里面**（左上角一块带底的小牌子），不另起 DOM。
+     * 画布上而不是外面，因为暂停的画布不再走 drawChart（主循环跳过 paused），
+     * 画面上只剩 paintShot 画回来的那张快照 —— 角标必须跟着快照一起重画，
+     * 否则从存档恢复 / 窗口缩放重建位图之后就没人再画它了。
+     * 坐标用逻辑像素：fitCanvas 已按 dpr 做好 setTransform，和渲染器同一套空间，
+     * 所以在任何缩放比与画布尺寸下位置一致。
+     * 不进快照文件：captureShot 先取 toDataURL，角标是之后才画的 —— 存的是干净的最后一帧。 */
+    function drawPausedBadge(ch) {
+        const ctx = ch.ctx;
+        if (!ctx || !ch.w) return;
+        const label = ch.w >= 150 ? '⏸ 已暂停' : '⏸';      // 窄画布只留符号，别糊住整条曲线
+        const x = 5, y = 5, h = 16, pad = 5;
+        ctx.save();
+        ctx.font = '10px sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        const bw = ctx.measureText(label).width + pad * 2;
+        ctx.fillStyle = 'rgba(8,14,30,0.82)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        // +0.5 让 1px 描边落在像素网格上（否则糊成两像素灰边）
+        if (ctx.roundRect) ctx.roundRect(x + 0.5, y + 0.5, bw, h, 4);
+        else ctx.rect(x + 0.5, y + 0.5, bw, h);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(203,238,255,0.95)';
+        ctx.fillText(label, x + pad, y + h / 2 + 0.5);
+        ctx.restore();
+    }
     function paintShot(ch) {
         const k = keyOf(ch);
         const u = k && DOC.view && DOC.view.shots[k];
-        if (!u) return false;
-        ch.ctx.clearRect(0, 0, ch.w, ch.h);
-        const img = new Image();
-        img.onload = () => { ch.ctx.drawImage(img, 0, 0, ch.w, ch.h); };
-        img.src = u;
-        ch.shotPainted = true;
-        return true;
+        if (u) {
+            ch.ctx.clearRect(0, 0, ch.w, ch.h);
+            const img = new Image();
+            img.onload = () => {
+                ch.ctx.drawImage(img, 0, 0, ch.w, ch.h);
+                drawPausedBadge(ch);           // 快照是干净的最后一帧，角标叠在它上面
+            };
+            img.src = u;
+            ch.shotPainted = true;
+            return true;
+        }
+        drawPausedBadge(ch);                    // 没有快照（刚暂停还没落盘 / 存档里丢了）也照样提示
+        return false;
     }
     // 同一 key 可能对应多块画布（列表小图 / 单文件大图 / 格子），一起冻结；快照各存各的
     // 右栏是编辑器，跟左栏的播发状态无关：它永远实时跑，不受这里的暂停影响
@@ -3168,7 +3218,8 @@ get: () => spec.dst[spec.key],
         else { delete v.shots[key]; dropShotFile(key); }   // 恢复播放 = 这张快照作废：删地址，并删掉磁盘上的 PNG
         for (const ch of chartsOfKey(key)) {
             ch.paused = on;
-            if (on) captureShot(ch);
+            // 先存快照再画角标：存的是干净的最后一帧，角标只活在屏幕上
+            if (on) { captureShot(ch); drawPausedBadge(ch); }
             renderPlayBtn(ch);
         }
         syncGlobalPlay();      // 单个暂停也影响"是不是全部暂停" → 全局按钮文案要跟着变

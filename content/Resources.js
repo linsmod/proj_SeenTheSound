@@ -43,15 +43,28 @@
     const R = (window.Resources = window.Resources || {});
 
     const PROVIDERS = new Map();
-    // uri 前缀：'<scheme>:' 开头才算显式 scheme，其余一律当 file:（老写法的裸路径还能用）
+    // uri 前缀：'<scheme>:' 开头才算显式 scheme，其余一律当 file:（老写法的裸写法还能用）
     const SCHEME_RE = /^([a-z][a-z0-9+.-]*):/;
     const DEFAULT_SCHEME = 'file';
+    // 磁盘表示的通用投影：key 里除 [A-Za-z0-9._-] 外的字符全换成 _。
+    // **幂等**是硬要求 —— 快照这类"由 key 推导出的衍生资源"，文件名必须是 key 的纯函数：
+    // 拿已经投影过的名字再投影一次必须还是同一个名字，否则每过一轮就多挂一层后缀。
+    const SLUG_RE = /[^A-Za-z0-9._-]+/g;
+    // 投影前先剥掉这一类资源自己挂过的后缀。快照挂 .png（旁挂数据是 .png → .json），
+    // 于是 'content/My dsps/x.json' 与 'content_My_dsps_x.json.png' 投影出同一个名字，
+    // 反复投影不再增长。键里本来带的 .json 是身份的一部分，这里一并剥掉换取干净且稳定的名字。
+    const DERIVED_SUFFIX_RE = /\.(?:png|json)$/i;
+    // 快照的落点：路由前缀 + 文件名白名单（与 server.py 的 SHOT_NAME_RE 同口径）
+    const SHOT_ROUTE = '/api/shots/';
+    const SHOT_URL_RE = /^\/api\/shots\/[A-Za-z0-9._-]+\.png$/;
+    const shotName = (key) => key.replace(DERIVED_SUFFIX_RE, '').replace(SLUG_RE, '_') + '.png';
 
     /* ---------- 注册 ---------- */
 
     R.register = function (def) {
         if (!def || !def.scheme) throw new Error('Resources.register: 需要 scheme');
         if (PROVIDERS.has(def.scheme)) throw new Error('Resources.register: scheme 重复注册 ' + def.scheme);
+        const isDerived = !!def.derived;      // 衍生资源：身份是 key，磁盘表示由 fileNameOf 算出来
         PROVIDERS.set(def.scheme, {
             scheme: def.scheme,
             label: def.label || def.scheme,
@@ -62,6 +75,11 @@
             entityView: def.entityView || '',  // .js 本体开什么视图
             memberView: def.memberView || '',  // 带 # 片段的虚拟叶子开什么视图
             suffix: def.suffix || '',          // 虚拟叶子的显示后缀（'（控件）'）；算子不用分所以留空
+            derived: isDerived,
+            noPane: !!def.noPane,            // 能否作为标签打开（快照被画到画布上，不是给人翻的）
+            fileNameOf: typeof def.fileNameOf === 'function' ? def.fileNameOf : null,
+            read: typeof def.read === 'function' ? def.read : null,
+            accepts: typeof def.accepts === 'function' ? def.accepts : null,   // 存档里那条地址还算不算数
         });
         return def.scheme;
     };
@@ -113,6 +131,45 @@
 
     // 页面里最常见的一种 uri：文件 + 可选片段（'Lowpass.js' / 'Lowpass.js#lowpass'）
     R.uri = (scheme, path, fragment) => R.format({ scheme, path, fragment });
+
+    /* ---------- 磁盘表示 ----------
+     * 一类资源的"落盘叫什么"是它自己的策略，不该散在调用点各拼一遍 ——
+     * 快照就吃过这个亏：文件名由 key 直接拼、不幂等，每过一轮多挂一层后缀
+     * （…untitled-3.json → …json.png → …json.json.json → …json.json.json.json）。
+     *
+     * fileNameOf 只对 **derived**（衍生资源：身份是某个 key，字节另存）有意义：
+     *   快照 shot:content/My dsps/x.json → content_My_dsps_x.png
+     * 普通内容（file:）的身份就是磁盘路径，fileNameOf 缺省返回 ''（"没有第二份磁盘表示"）。
+     * 投影必须幂等：同一个 key 无论投影几次都得到同一个名字。 */
+    R.fileNameOf = function (key) {
+        const res = R.parse(key);
+        if (!res) return '';
+        const prov = R.provider(res.scheme);
+        if (!prov || !prov.derived) return '';
+        if (prov.fileNameOf) return prov.fileNameOf(res.path);
+        return res.path.replace(DERIVED_SUFFIX_RE, '').replace(SLUG_RE, '_');
+    };
+
+    /* ---------- 取字节 ----------
+     * read 返回一个**地址**（URL），不是内容本身：PNG / 大 JSON 都该由浏览器直接取，
+     * 在这里解一遍纯属浪费。provider 没给 read → 返回 ''，调用方走"取不到"的分支。 */
+    R.read = function (key) {
+        const res = R.parse(key);
+        if (!res) return '';
+        const prov = R.provider(res.scheme);
+        return prov && prov.read ? (prov.read(res.path, res.fragment) || '') : '';
+    };
+
+    /* 存档 / 外部传来的地址还算不算数这一类判断，同样归 provider：
+     * 只认"我们自己会生成的地址"太严 —— 命名规则改过一次（去掉重复后缀）之后，
+     * 老存档里那些旧名的快照会被整批丢掉。所以 accepts 放宽到"这一类资源的合法地址"，
+     * 具体宽到哪由 provider 自己定，页面不硬编码路由前缀。 */
+    R.accepts = function (key, url) {
+        const res = R.parse(key);
+        if (!res || typeof url !== 'string' || !url) return false;
+        const prov = R.provider(res.scheme);
+        return prov && prov.accepts ? !!prov.accepts(url, res.path, res.fragment) : url === R.read(key);
+    };
 
     /* ---------- 解析 ----------
      * resolve 是全站**唯一**的取内容入口，也是"归一化"这条契约的落点：
@@ -241,4 +298,43 @@
         get: (id) => mapOf(reg('ChartRenderers') && ChartRenderers.map)[id] || null,
         entityView: 'srcview', memberView: 'fnview',
     });
+
+    /* ---------- 快照：另一种资源（shot:） ----------
+     * 快照不是内容，是**某块画布在某一刻的画面**。它有自己的落盘表示（content/Snapshots/ 下的
+     * PNG + 同名旁挂 JSON）、自己的生命周期（暂停时写、恢复播放时删）、自己的取法（图片直接给浏览器）。
+     * 这些都和"内容文件"不是一回事，所以给它一个 scheme，让策略挂在 provider 上而不是散在调用点：
+     *
+     *   derived: true      身份是 path（画布的 key），磁盘表示由 fileNameOf 算 —— 投影必须幂等
+     *   srcDir: ''         不是源码，不在树上开子节点
+     *   noPane: true       不作为标签打开：快照是被画到画布上的，不是给人翻的
+     *   read: 地址         PNG 不该在页面里解一遍，img.src 直接吃
+     *
+     * list / get 绑定 view.shots（会话状态，只有页面有），页面启动时补 registerShot() —— 
+     * 和 file: 同一个理由。缺了它 shot: 只是没有条目，别的 scheme 照常工作。 */
+    R.register({
+        scheme: 'shot', label: '快照', derived: true, noPane: true,
+        list: () => [],
+        get: () => null,
+        // 页面 bindShots() 之前没有任何会话状态可问 —— 必须显式答"不存在"，
+        // 否则缺省分支（'没有 exists 谓词就当它在'）会把每条 shot: uri 都算成存在。
+        exists: () => false,
+        fileNameOf: (key) => shotName(key),
+        read: (key) => SHOT_ROUTE + encodeURIComponent(shotName(key)),
+        // 认存档里的地址：/api/shots/ 下任何合法文件名都收。命名规则改过一次
+        // （去掉重复的 .json/.png 后缀），只认"我们会生成的那个"会把老存档的快照整批丢掉。
+        // 旧名对应的文件还在 content/Snapshots/（那里已被 .hidden 藏起来，不进树），继续能用；
+        // 下次重新暂停时按新名写一遍。
+        accepts: (url) => SHOT_URL_RE.test(url),
+    });
+
+    // 页面把会话状态接上来（绑定 view.shots）。必须在页面拿到存档之前调；
+    // 幂等：重复调用就当作已注册，页面重挂 / 测试重载都不会炸。
+    R.bindShots = function (fn) {
+        const p = R.provider('shot');
+        if (!p) return false;
+        p.list = () => Object.keys(fn() || {}).map((id) => ({ id, label: id, srcFile: '' }));
+        p.get = (id) => (fn() || {})[id] || null;
+        p.exists = (id) => !!(fn() || {})[id];
+        return true;
+    };
 })();
