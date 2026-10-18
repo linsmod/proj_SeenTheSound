@@ -653,7 +653,9 @@ def sse_stream(cap, spec):
     while True:
         t0 = time.perf_counter()
         x = cap.latest(spec.window)
+        t_c = time.perf_counter()
         b = spec.compute(x)
+        cms_ms = (time.perf_counter() - t_c) * 1000.0    # 算谱耗时：分段延迟表的第一段
         now = time.perf_counter()
         dt = min(now - last_t, 0.1)     # 钳制：卡顿/切页时 dt 别爆
         last_t = now
@@ -672,6 +674,10 @@ def sse_stream(cap, spec):
             # 产帧时刻（epoch ms）：页面管线分段计时的 ① 段起点（dsp-lab.html PIPE）。
             # 用 time.time() 而非 perf_counter —— 只有 epoch 时钟能和浏览器 Date.now() 对上。
             "t": round(time.time() * 1000),
+            # 分析窗长（ms）：谱 = 过去这么长的音频的加权平均 —— 感知延迟的大头在这，
+            # 不在 ①..⑥ 的数字段里。显示端把它并排摆出来，"端到端"才不会显得自欺。
+            "wms": round(spec.window / cap.fs * 1000),
+            "cms": round(cms_ms, 1),   # 算谱耗时（ms）：分段延迟明细表的第一段
         }
 
         # ---- 逐格 onset 门控 ----

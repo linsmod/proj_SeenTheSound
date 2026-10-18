@@ -46,12 +46,14 @@
 
         const wrap = document.createElement('div');
         wrap.className = 'lvl';
+        wrap.style.cursor = 'pointer';
         const bar = document.createElement('div');
         bar.className = 'lvl-bar';
         const txt = document.createElement('span');
         txt.className = 'lvl-txt';
         wrap.append(bar, txt);
 
+        let lastSnap = null;                     // 最近一次 set 的快照（宿主点击弹明细用）
         const set = (d) => {
             if (!d || d.db == null) {
                 txt.textContent = '—';
@@ -75,7 +77,11 @@
                 + (age != null ? `\n数据龄 ${Math.round(age)} ms（服务端打戳 → 本格上屏；同机部署时钟偏差≈0）` : '');
         };
         set(null);
+        wrap.title += '\n点击：这条旁路的延迟构成';
+        wrap.addEventListener('click', () => {
+            wrap.dispatchEvent(new CustomEvent('levelbar-click', { detail: { snapshot: lastSnap }, bubbles: true }));
+        });
 
-        return { el: wrap, set, refresh: () => set(null) };
+        return { el: wrap, set, refresh: () => set(null), get last() { return lastSnap; } };
     });
 })();

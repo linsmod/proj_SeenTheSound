@@ -1164,9 +1164,11 @@ get: () => spec.dst[spec.key],
         chartAccum = Math.min(chartAccum + dt, 1 / CHART_HZ * 4);   // 防切页回来突发补写
         while (chartAccum >= 1 / CHART_HZ) {
             chartAccum -= 1 / CHART_HZ;
-            // ④ 落格：这列的数据 = 最近一帧 SSE 的快照，把到达时刻记进 tsArr，绘制端按列反查。
+            // ④ 落格：这列的数据 = 最近一帧 SSE 的快照，把到达/消费时刻分别记进 tsArr/twArr，
+            // 绘制端按列反查（明细表用：到达→落格 = 排队，落格→上屏 = 环形等待+链+绘制）。
             // tick 计的是"到达 → 列节拍消费"的排队（SSE 30~60fps vs 列 50Hz，节奏不齐就在这里显形）。
             tsArr[chartWrite] = lastMsgArr;
+            twArr[chartWrite] = Date.now();
             PIPE.tick = ema(PIPE.tick, lastMsgArr ? Date.now() - lastMsgArr : 0);
             // 各源自己的折叠/合成都在各自模块里（sfm 的写入时冻结也在）；页面只管节拍与对齐
             Buffers.writeColumn(chartWrite, bufEnv);
@@ -1196,10 +1198,11 @@ get: () => spec.dst[spec.key],
     // / LevelBar（数据龄，走 /api/levels/stream 那条旁路，快照自带 t 戳）。
     // 时钟域：① 是服务器 time.time()，客户端对比用 Date.now() —— 同机部署偏差 ≈0；跨机部署
     // "传输"段会叠上时钟偏移、只能当参考；段内耗时（③⑤⑥）用 performance.now 自测，不受影响。
-    const PIPE = { transport: null, parse: null, decode: null, tick: null };
+    const PIPE = { cms: null, transport: null, parse: null, decode: null, tick: null, winMs: null };
     const ema = (old, v) => (old == null ? v : old + 0.1 * (v - old));
     const fmtMs = (v) => (v == null ? '—' : Math.round(v));
     const tsArr = new Float64Array(CHART_N);     // tsArr[绝对列] = 该列数据的 SSE 帧到达时刻（epoch ms）
+    const twArr = new Float64Array(CHART_N);     // twArr[绝对列] = 该列被列节拍消费（writeColumn）的时刻
     let lastMsgArr = 0;                          // 最近一帧的到达时刻（落格归属用）
     function connectSSE() {
         const es = new EventSource('/stream');
@@ -1218,6 +1221,8 @@ get: () => spec.dst[spec.key],
             PIPE.parse = ema(PIPE.parse, performance.now() - t0);
             if (msg.err) { statusEl.textContent = '❌ ' + msg.err; isRunning = false; return; }
             if (msg.t) PIPE.transport = ema(PIPE.transport, tArr - msg.t);
+            if (msg.wms) PIPE.winMs = msg.wms;       // 分析窗长（ms）：感知延迟的大头，显示时与 ①..⑥ 并排
+            if (msg.cms != null) PIPE.cms = ema(PIPE.cms, msg.cms);   // 服务器算谱耗时（明细表第一段）
             const t1 = performance.now();
             const bin = atob(msg.s);
             if (!freqData || freqData.length !== bin.length) freqData = new Uint8Array(bin.length);
@@ -3910,13 +3915,51 @@ get: () => spec.dst[spec.key],
     }
     function drawChart(ch) {
         // ⑥ 端到端：画布上最新一列 = ch.lastIdx 的前一列（lastIdx 指向"下一个要写的列"），
-        // 它的到达时刻在 tsArr 里 —— now - 到达 = 这帧从服务器到上屏的总耗时（EMA）。
+        // 它的到达/落格时刻在 tsArr/twArr 里 —— now - 到达 = 这帧从服务器到上屏的总耗时（EMA）。
+        // 顺带拆出"到达→落格（排队）"存进 ch.brk，点击耗时小字弹明细表用。
         // 隐藏/暂停的图主循环直接跳过，不产出无意义的"延迟"；恢复后整窗补算，数值自然回落。
         if (ch.lastIdx != null) {
-            const tArr = tsArr[(ch.lastIdx + CHART_N - 1) % CHART_N];
-            if (tArr) ch.e2eMs = ema(ch.e2eMs, Date.now() - tArr);
+            const idx = (ch.lastIdx + CHART_N - 1) % CHART_N;
+            const tArr = tsArr[idx], tW = twArr[idx];
+            if (tArr) {
+                const now = Date.now();
+                ch.e2eMs = ema(ch.e2eMs, now - tArr);
+                ch.brk = { total: now - tArr, colWait: tW ? tW - tArr : null };
+            }
         }
+        const tP = performance.now();
         ChartRenderers.get(ch.render).draw(ch.ctx, makeView(ch));
+        ch.drawMs = ema(ch.drawMs, performance.now() - tP);
+    }
+    // ---------- 管线延迟明细表：点击图表脚的耗时小字弹出 ----------
+    // 各段**串联**：合计 ≈ 各行相加（残差来自 EMA 平滑与绘制节拍，几 ms 量级）。
+    // "分析窗"不累加 —— 它是数据固有年龄（谱 = 过去这么长的平均），与传输/计算无关。
+    function showPipeLatency(ch) {
+        const tbl = document.createElement('table');
+        tbl.className = 'src-tbl';
+        const hr = tbl.insertRow();
+        for (const h of ['段', '耗时(ms)', '说明']) { const th = document.createElement('th'); th.textContent = h; hr.appendChild(th); }
+        const row = (seg, v, note) => {
+            const tr = tbl.insertRow();
+            const put = (t, c) => { const d = tr.insertCell(); if (c) d.className = c; d.textContent = t; return d; };
+            put(seg); put(v == null ? '—' : v.toFixed(1), 'mono'); put(note || '');
+        };
+        const brk = ch.brk || {};
+        const dsp = ch.dspMs || 0, draw = ch.drawMs || 0;
+        const ring = brk.total != null ? Math.max(0, brk.total - (brk.colWait || 0) - dsp - draw) : null;
+        row('服务器算谱', PIPE.cms, '分析窗内样本 → 频谱字节（/stream 每帧一次）');
+        row('传输（产帧→到达）', PIPE.transport, '含服务器编码与浏览器排队；跨机部署叠时钟偏移，仅同机可信');
+        row('解析 JSON', PIPE.parse, '');
+        row('解码+缓冲分发', PIPE.decode, 'base64 → u8、波形段、各缓冲 onStream');
+        row('到达→落格', brk.colWait != null ? brk.colWait : PIPE.tick, '50Hz 列节拍消费最近一帧的排队');
+        row('落格→绘制（环形等待）', ring, '列写好后等下一次 rAF / 该图轮到 —— 节奏对齐的代价');
+        row('链计算', ch.dspMs, '本图 DSPRun 逐列的 EMA');
+        row('绘制', ch.drawMs, '渲染器画一帧的 EMA');
+        const total = (PIPE.cms || 0) + (PIPE.transport || 0) + (PIPE.parse || 0) + (PIPE.decode || 0)
+            + (brk.colWait != null ? brk.colWait : (PIPE.tick || 0)) + (ring || 0) + dsp + draw;
+        row('合计（产帧→上屏）', total, '串联相加 ≈ 总延迟');
+        row('（参考）分析窗', PIPE.winMs, '不累加：数据固有年龄——谱是过去这么长的平均，感知延迟的大头');
+        return ask({ title: '管线分段延迟（各段串联相加 ≈ 合计）', bodyNode: tbl, buttons: [{ text: '关闭', cls: 'primary', value: 1 }] });
     }
     // 渲染方式持久化：per-chart 进存档（view.render[key]），与 paused / shots 同一套生命周期
     function renderOf(key) {
@@ -3966,6 +4009,9 @@ get: () => spec.dst[spec.key],
         // ---- 导航 ----
         open,
 
+        // ---- 管线延迟明细（图表脚耗时小字点击弹出） ----
+        showPipeLatency,
+
         // ---- 算子注册表（级联卡的算子铭牌要读 label/kind/description） ----
         ops: () => OPS,
 
@@ -4011,7 +4057,8 @@ get: () => spec.dst[spec.key],
                 // ⑤⑥ 上屏：图表脚右侧一块等宽小字，2Hz 节流（每帧写 DOM 是白烧）
                 if (ch.pperf && ts - (ch._perfAt || 0) > 500) {
                     ch._perfAt = ts;
-                    ch.pperf.textContent = `链${fmtMs(ch.dspMs)}ms · 端到端${fmtMs(ch.e2eMs)}ms`;
+                    // "窗"是感知延迟的大头（谱 = 过去这么长的平均），与数字段并排摆才不自欺
+                    ch.pperf.textContent = `窗${fmtMs(PIPE.winMs)}ms · 链${fmtMs(ch.dspMs)}ms · 端到端${fmtMs(ch.e2eMs)}ms`;
                 }
             } catch (e) {
                 const msg = String((e && e.message) || e);

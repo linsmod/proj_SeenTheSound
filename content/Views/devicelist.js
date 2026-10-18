@@ -59,6 +59,31 @@
         levelES = null;
     }
 
+    // 点击电平格：弹这条旁路自己的延迟构成。它与图表管线（/stream → 链 → 画布）不是一条路 ——
+    // 电平走 /api/levels/stream 旁路（逐块 RMS、10Hz 广播），所以表也不同。
+    window.addEventListener('levelbar-click', (ev) => {
+        const d = (ev.detail && ev.detail.snapshot) || {};
+        const h = window.dspHost;
+        const ask = h && h.edit && h.edit.ask;
+        if (!ask) return;
+        const age = d.t != null ? Math.max(0, Date.now() - d.t) : null;
+        const tbl = document.createElement('table');
+        tbl.className = 'src-tbl';
+        const hr = tbl.insertRow();
+        for (const x of ['段', '耗时(ms)', '说明']) { const th = document.createElement('th'); th.textContent = x; hr.appendChild(th); }
+        const row = (seg, v, note) => {
+            const tr = tbl.insertRow();
+            const c0 = tr.insertCell(); c0.textContent = seg;
+            const c1 = tr.insertCell(); c1.className = 'mono'; c1.textContent = v == null ? '—' : v.toFixed(1);
+            const c2 = tr.insertCell(); c2.textContent = note || '';
+        };
+        row('设备回调块', 21.3, 'blocksize=1024 @48kHz —— 电平累积的最小时间片');
+        row('服务端广播周期', 100, 'LevelsMonitor 10Hz 快照；数据龄含 0~100ms 的等待，0ms = 恰好赶上刚出生的快照');
+        row('数据龄（出生→上屏）', age, '快照 t 戳 → 点击时刻；含传输与本格 DOM 更新');
+        row('（参考）分析窗', null, '此旁路无谱分析窗：电平是逐块 RMS，不受窗长拖累 —— 比图表管线天生跟手');
+        ask({ title: '实时电平：旁路延迟构成（串联相加 ≈ 数据龄）', bodyNode: tbl, buttons: [{ text: '关闭', cls: 'primary', value: 1 }] });
+    });
+
     // 采集绑定变了（本视图切换 / 树右键切换 / 服务器重启后 SSE 重连）→ 已打开的设备表
     // 自己重拉重画，● 标记不用等用户再点一次。事件 detail.source = 发出方自己，
     // 自己发的（refresh/切换处理器已经自己 load+draw 过）就跳过，别画两遍。
