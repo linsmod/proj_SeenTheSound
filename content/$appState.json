@@ -20,7 +20,6 @@
       "content/Modules/inv+rescale.json",
       "content/Modules/inv+zscore.json",
       "content/Modules/inv.json",
-      "content/ViewState/dsp-lab.json",
       "content/My Modules/InputSwitch.json"
     ],
     "shots": {
@@ -59,7 +58,6 @@
               "content/Buffers/gate.grid.js",
               "content/Compares/",
               "content/Views/bufview.js",
-              "content/ViewState/dsp-lab.json",
               "content/UIControls/DropdownList.js",
               "content/UIControls/RadioList.js",
               "content/Views/textview.js#srcview",

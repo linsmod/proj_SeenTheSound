@@ -83,7 +83,6 @@ mySoundZoneGrid/
 │   ├── Modules/          # 出厂预设（只读）
 │   ├── My Modules/            # 我的模块（可读写，一个 id 一个 .json）
 │   ├── Snapshots/          # 画布快照 PNG（暂停时落盘，恢复播放时删除）
-│   ├── ViewState/          # $dsp-lab.json：DSP 页的图表 + 视图状态
 │   ├── Compares/           # 对比视图（.cmpv）：只记要比哪几条 DSP，打开时按卡片列表渲染
 │   ├── Favorates/          # 预留分类目录
 │   └── Recents/            # 预留分类目录

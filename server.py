@@ -660,7 +660,7 @@ def stream():
 # （早期版本这张 JSON 还存一份 charts，等于每条链有两个文件、两个真相；页面启动时反正会用
 #   文件覆盖它，留着只是给 git 多一份噪音。现在读写两侧都只认 view。）
 # 落盘用"先写临时文件再改名"的原子替换：写到一半断电不会留下半个坏 JSON。
-DOC_PATH = os.path.join(HERE, "content", "ViewState", "$dsp-lab.json")
+DOC_PATH = os.path.join(HERE, "content", "$appState.json")
 DOC_V = 1
 
 
@@ -774,7 +774,7 @@ def api_doc_post():
 #   content/Modules/  出厂预设，只读（要改由前端「从模板新建」克隆成自己的图）
 #   content/My Modules/    我的模块，可读写（新建 / 改名 / 改链 / 删除）
 #   content/Snapshots/  画布快照 PNG（暂停时落盘，恢复播放时删掉）
-#   content/ViewState/  $dsp-lab.json（页面文档：图表 + 视图状态）
+#   content/ViewState/$$appState.json（页面文档：图表 + 视图状态）
 # 前端左栏的树直接扫 content/ 生成（/api/tree），只列 .json；目录结构即磁盘结构。
 CONTENT_DIR = os.path.join(HERE, "content")
 CONTENT_PREFIX = "content/"

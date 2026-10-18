@@ -480,7 +480,7 @@
      *   · 落盘的那一份   content/My Modules/<id>.json —— **唯一真相**，跨会话、跨浏览器、能用 git 看 diff
      *   · 内存里的这一份 DOC.charts —— 本次会话的工作副本，卡片上调参数 / 增删图都直接改它
      * 工作副本由 mergeDspsIntoDoc() 从文件装进来（启动、增删改之后），改完由 saveDoc 写回文件。
-     * **DOC.charts 不再落盘** —— 早期版本把它也存进 $dsp-lab.json，于是每条链有两个文件两个真相。
+     * **DOC.charts 不再落盘** —— 早期版本把它也存进 $appState.json，于是每条链有两个文件两个真相。
      * 现在存档只管 view（开着哪些标签 / 展开哪些目录 / 暂停与快照 / 输入源 / 渲染方式）。
      *
      * **没有临时草稿**：想试一条链就从 content/Modules/ 里「从模板新建」成一条「我的模块」，
@@ -706,7 +706,7 @@
             });
         }
     }
-    // 视图状态存档：整份覆盖写到服务端 /api/doc（= content/ViewState/$dsp-lab.json）。
+    // 视图状态存档：整份覆盖写到服务端 /api/doc（= content/$appState.json）。
     // 只送 view —— 送达的 doc 里没有 charts 这一半，服务端也会再收敛一次。
     // 先落内存基线（界面立刻变干净），失败再退回"未落盘"并说明原因。
     // quiet：后台顺手写的视图状态（暂停 / 开着的标签）——不动"保存中…"这个给用户按保存看的状态位
@@ -2575,7 +2575,7 @@ get: () => spec.dst[spec.key],
         await putDsp(id, { title: e.title, desc: e.desc, stages: e.stages });
     }
     // 保存：把每一条我的模块各自写回 content/My Modules/<id>.json —— **内容只有这一条路**。
-    // 存档 $dsp-lab.json 只收视图状态（saveDocToServer），两条路各写各的，不存在双写。
+    // 存档 $appState.json 只收视图状态（saveDocToServer），两条路各写各的，不存在双写。
     async function saveAllDspFiles() {
         for (const c of DOC.charts) {
             await putDsp(c.id, { title: c.title, desc: c.desc, stages: c.stages });
@@ -3402,7 +3402,7 @@ get: () => spec.dst[spec.key],
     window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !modalEl.hidden) closeModal(undefined); });
     function entryOf(id) { return DOC.charts.find((c) => c.id === id) || null; }
     function ordOf(id) { return id; }   // 直接显示文件名（id）
-    // "有没有东西还没落盘" = 内容（写进 content/My Modules/*.json 的）或视图状态（写进 $dsp-lab.json 的）任一未存。
+    // "有没有东西还没落盘" = 内容（写进 content/My Modules/*.json 的）或视图状态（写进 $appState.json 的）任一未存。
     // 两边基线各记各的，失败也各退各的 —— 但对用户是同一盏灯。
     function archiveDirty() { return contentDirty() || entryDocJson(DOC) !== lastSaved; }
     function pendingIds() { const out = []; for (const id of drafts.keys()) if (draftDirty(id)) out.push(id); return out; }
@@ -3432,7 +3432,7 @@ get: () => spec.dst[spec.key],
         syncTreeFiles();                     // 树上文件行的选中态也跟着刷
     }
     // 打开 / 切到某一条来编辑 —— 见 editorOpen（编辑器是个普通视图，右栏只是它的默认落点）。
-    // 视图状态落盘：panels/paused/shots/expanded/input/render → content/ViewState/$dsp-lab.json。
+    // 视图状态落盘：panels/paused/shots/expanded/input/render → content/$appState.json。
     //
     // 为什么可以无条件顺手写：这张存档**只有 view 这一半**。内容走 content/My Modules/*.json，
     // 根本不经这条路径 —— 于是"带着未保存的调参切标签"再也不会把内容一起交出去，
@@ -3522,7 +3522,7 @@ get: () => spec.dst[spec.key],
             drafts.clear();                                // 写回后草稿与成品同形，没必要留着
             syncEditors(true);
         }
-        // 两边的基线各走各的：内容写 content/My Modules/*.json（saveAllDspFiles），视图写 $dsp-lab.json。
+        // 两边的基线各走各的：内容写 content/My Modules/*.json（saveAllDspFiles），视图写 $appState.json。
         // 都先乐观置为已存（界面立刻干净），失败各退各的 —— 一边失败不该把另一边也报成没存。
         const prevView = lastSaved, prevContent = lastSavedContent;
         // 这次请求实际带出去的内容（JSON.stringify 是在发请求那一刻同步做的）。
