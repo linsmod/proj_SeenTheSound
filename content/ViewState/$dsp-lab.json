@@ -211,7 +211,10 @@
       "content/Buffers/wave.pcm.js",
       "content/Views/bufview.js",
       "content/Views/textview.js",
-      "content/ViewState/"
+      "content/ViewState/",
+      "content/Compares/",
+      "content/Renderers/",
+      "content/My dsps/"
     ],
     "panels": {
       "center": {
@@ -221,27 +224,37 @@
               "content/Views/bufview.js#bufview",
               "content/Views/bufview.js",
               "content/Views/textview.js",
-              "content/ViewState/$dsp-lab.json",
               "content/Templates/",
-              "content/Snapshots/content_My_dsps_untitled-4.json.json",
-              "content/Snapshots/content_My_dsps_untitled-7.json.json",
-              "content/Compares/"
+              "content/Compares/",
+              "content/Renderers/bandwidth.js",
+              "content/Renderers/bars.js",
+              "content/Renderers/heatmap.js",
+              "content/Renderers/line.js",
+              "content/Renderers/table.js",
+              "content/Renderers/wave.js",
+              "content/My dsps/",
+              "content/My dsps/InputSwitch.json",
+              "content/My dsps/untitled-11.json",
+              "content/My dsps/untitled-2.json",
+              "content/My dsps/untitled-10.json"
             ],
-            "active": "content/ViewState/$dsp-lab.json",
+            "active": "content/My dsps/untitled-2.json",
             "size": 1
           }
         ],
         "focus": 0
       },
       "right": {
-        "tabs": [
-          "untitled-3",
-          "untitled",
-          "untitled-9",
-          "InputSwitch",
-          "untitled-2"
+        "groups": [
+          {
+            "tabs": [
+              "untitled-11"
+            ],
+            "active": "untitled-11",
+            "size": 1
+          }
         ],
-        "active": "untitled-9"
+        "focus": 0
       }
     },
     "render": {

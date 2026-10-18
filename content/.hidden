@@ -1,0 +1,18 @@
+# 客户端（左栏文件树）看不见的东西 —— 规则与 .gitignore 一样，落盘即生效，不用改代码。
+#   放在 content/ 根 = 管整棵树；子目录也可以再放一份，那份叠在上面、优先。
+#   语法：# 注释、空行忽略、! 反选、结尾 / 只匹配目录、含 / 的钉在本目录、不含 / 的按文件名任意层匹配。
+
+# 各代码目录的注册表本体 / 运行时核心：页面用 <script> 显式引入，不需要在树里再露一次
+Functions/Processor.js
+Functions/Compile.js
+UIControls/UIControls.js
+Buffers/Buffers.js
+Views/Views.js
+Renderers/Renderers.js
+
+# _ 开头 = 自测件 / 内部实现（_smoke、_equiv、_chartpane）：不是给人看的模块
+_*.js
+
+# $ 开头 = 目录与文档的元数据（$treeNode 目录描述符、$schema、$dsp-lab 存档）：
+# 服务端按固定路径直读，不该出现在"能打开的内容"树里
+$*

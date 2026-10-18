@@ -882,7 +882,90 @@ def _dsp_migrate_once():
 
 # ---- content/ 目录树：前端左栏的树据此渲染（目录结构 = 磁盘结构，文件只列 .json） ----
 TREE_NODE_NAME = "$treeNode.json"
+HIDDEN_MARK = ".hidden"   # 目录里的忽略清单（gitignore 语法），命中的条目不进客户端
 VIEW_NAMES = ("dsplistview", "dspview", "bufview")   # 与前端 VIEWS 白名单一致
+
+
+# ---- .hidden：目录级忽略清单（gitignore 语法），落盘改规则，不用改代码 ----
+#   一个目录里的 .hidden 管这个目录的条目；子目录可以再放一份，叠加在父目录之后（同 gitignore：越近的目录越优先）。
+#   语法照抄 gitignore：# 注释、空行忽略、'!' 反选（把前面藏掉的再放出来）、
+#   结尾 '/' 只匹配目录、含 '/' 的模式钉在 .hidden 所在目录、不含 '/' 的模式按文件名匹配（任意层）。
+def _hidden_re(pattern):
+    """一条 gitignore 模式 → 编译成正则（* 不跨 /，** 跨 /，? 单字符，[...] 字符类）。"""
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "*":
+            if pattern[i:i + 3] == "**/":
+                out.append("(?:.*/)?")
+                i += 3
+                continue
+            if pattern[i:i + 2] == "**":
+                out.append(".*")
+                i += 2
+                continue
+            out.append("[^/]*")
+        elif c == "?":
+            out.append("[^/]")
+        elif c == "[":
+            j = i + 1
+            if j < n and pattern[j] in "!^":
+                j += 1
+            if j < n and pattern[j] == "]":
+                j += 1
+            while j < n and pattern[j] != "]":
+                j += 1
+            if j >= n:                       # 没闭合的 '[' 当普通字符
+                out.append(re.escape("["))
+            else:
+                body = pattern[i + 1:j]
+                if body.startswith("!"):
+                    body = "^" + body[1:]
+                out.append("[" + body + "]")
+                i = j + 1
+                continue
+        else:
+            out.append(re.escape(c))
+        i += 1
+    return re.compile("^" + "".join(out) + "$")
+
+
+def _hidden_rules(dirpath):
+    """读一个目录的 .hidden → 规则表；没有 / 读不出来 = 这个目录不管忽略。"""
+    try:
+        with open(os.path.join(dirpath, HIDDEN_MARK), "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, ValueError):
+        return []
+    out = []
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        neg = line.startswith("!")
+        if neg:
+            line = line[1:]
+        dironly = line.endswith("/")
+        line = line.rstrip("/")
+        if line.startswith("/"):            # 前导 / 同样是"钉在 .hidden 所在目录"
+            line = line.lstrip("/")
+        if not line:
+            continue
+        anchored = "/" in line              # 不含 / 的按文件名匹配（任意层都算）
+        out.append((dirpath, _hidden_re(line), neg, dironly, anchored))
+    return out
+
+
+def _hidden_by(rules, path, isdir):
+    """这个条目被 .hidden 命中了吗：规则依次判、后面覆盖前面（末尾命中说了算）。"""
+    hit = False
+    for base, rx, neg, dironly, anchored in rules:
+        if dironly and not isdir:
+            continue
+        rel = os.path.relpath(path, base).replace(os.sep, "/")
+        if rx.match(rel) or (not anchored and rx.match(rel.rsplit("/", 1)[-1])):
+            hit = not neg
+    return hit
 
 
 def _dir_treenode(dirpath):
@@ -908,40 +991,39 @@ def _dir_treenode(dirpath):
     return {"text": text.strip() if isinstance(text, str) else "", "viewtype": vt}
 
 
-def _content_tree(dirpath, prefix):
+def _content_tree(dirpath, prefix, rules=()):
     """递归扫一个目录 → 节点表：目录节点（带 children）在前，内容文件在后，各自按名排序。
 
     只收 .json / .cmpv（快照 PNG、临时文件之类的杂项不进树）：树是"能打开的内容"的导航。
     坏 JSON / 越界名由 _dir_item 兜住 —— 解不出来就当这个文件不存在。
+    rules = 祖先目录 .hidden 的规则表（由浅到深），本目录那份接在后面 → 近的目录说了算。
     """
     try:
         names = sorted(os.listdir(dirpath))
     except FileNotFoundError:
         return []
+    rules = tuple(rules) + tuple(_hidden_rules(dirpath))
     dirs, files = [], []
     for n in names:
         if n.startswith("."):
             continue
         p = os.path.join(dirpath, n)
-        if os.path.isdir(p):
+        isdir = os.path.isdir(p)
+        if _hidden_by(rules, p, isdir):
+            continue                        # .hidden 命中 → 不进客户端（子目录整棵递归都跳过）
+        if isdir:
             child = prefix + n + "/"
             nd = {"kind": "dir", "name": n, "path": child,
-                  "children": _content_tree(p, child)}
+                  "children": _content_tree(p, child, rules)}
             tn = _dir_treenode(p)          # 目录描述符：有才带 treeNode，前端据此决定"能不能打开"
             if tn:
                 nd["treeNode"] = tn
             dirs.append(nd)
-        elif n.startswith("$"):
-            continue                       # $ 开头 = 元数据（$schema / $treeNode），不是内容条目
-        elif n.endswith(".js") and dirpath in (FUNC_DIR, UIC_DIR, BUF_DIR, VIEW_SRC_DIR):
-            # 算子 / 控件 / 缓冲 / 视图的源码都是实体文件 → 进树（kind=src）。元数据视图挂在它下面展开
-            # （前端 mergedTree 按注册表里的 srcFile 归属把模块当虚拟子节点）。
-            # _ 开头是自测件；各目录的运行时核心不进树。
-            core = {"Processor.js", "Compile.js"} if dirpath == FUNC_DIR else \
-                {"UIControls.js"} if dirpath == UIC_DIR else \
-                {"Buffers.js"} if dirpath == BUF_DIR else {"Views.js"}
-            if not n.startswith("_") and n not in core:
-                files.append({"kind": "src", "name": n, "path": prefix + n})
+        elif n.endswith(".js"):
+            # content/ 下任何 .js 都是实体源码文件 → 进树（kind=src），不看目录名：新增代码目录不必改服务端。
+            # 元数据视图挂在它下面展开（前端 mergedTree 按注册表里的 srcFile 归属把模块当虚拟子节点）。
+            # 不想让客户端看见的（各目录注册表本体、_ 开头的自测件、$ 开头的元数据）写在 .hidden 里。
+            files.append({"kind": "src", "name": n, "path": prefix + n})
         elif n.endswith(ITEM_EXTS):
             item = _dir_item(dirpath, prefix, n)
             if not item:

@@ -173,7 +173,11 @@
   "view": {
     "paused": [],
     "shots": {},
-    "expanded": [],
+    "expanded": [
+      "content/Snapshots/",
+      "content/Templates/",
+      "content/My dsps/"
+    ],
     "panels": {
       "center": {
         "groups": [
@@ -185,7 +189,7 @@
               "content/My dsps/",
               "content/My dsps/InputSwitch.json"
             ],
-            "active": "content/My dsps/",
+            "active": "content/Buffers/",
             "size": 1
           }
         ],

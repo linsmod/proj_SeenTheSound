@@ -489,14 +489,16 @@
     const FILE_KEY_RE = /^content\/(?:[^/]+\/)*[^/]+\.(?:json|cmpv)$/;
     const DIR_KEY_RE = /^content\/(?:[^/]+\/)*$/;
     // 注册表源码文件（实体）与其下的虚拟叶子：key 形如 content/Functions/Lowpass.js#lowpass。
-    // 四个注册表同一套玩法：Functions（算子，OPS）/ UIControls（参数控件，WIDGETS）/ Buffers（数据面）/ Views（面板视图）
+    // 五个目录同一套玩法：Functions（算子，OPS）/ UIControls（参数控件，WIDGETS）/ Buffers（数据面）
+    // / Views（面板视图）/ Renderers（图表渲染器，前四个挂虚拟叶子，渲染器只有实体 .js 行）
     const FN_DIR = 'content/Functions/';
     const UIC_DIR = 'content/UIControls/';
     const BUF_DIR = 'content/Buffers/';
     const VIEW_DIR = 'content/Views/';
-    // **四个目录都要在**：少了谁，谁的 src 节点与 '#'-key 就过不了下面两个判定，
+    const RDR_DIR = 'content/Renderers/';
+    // **五个目录都要在**：少了谁，谁的 src 节点与 '#'-key 就过不了下面两个判定，
     // viewerOf 会把虚拟叶子当普通内容文件 → dspview 拿 "…/x.js#id" 去 /api/item 取（服务端 400）。
-    const SRC_DIRS = [FN_DIR, UIC_DIR, BUF_DIR, VIEW_DIR];
+    const SRC_DIRS = [FN_DIR, UIC_DIR, BUF_DIR, VIEW_DIR, RDR_DIR];
     const isFnKey = (k) => typeof k === 'string' && SRC_DIRS.some((d) => k.startsWith(d)) && k.indexOf('#') > 0;
     const fnIdOf = (k) => k.slice(k.indexOf('#') + 1);
     // 源码文件本体（无 '#'）：没有绑视图的文件 → 默认文本视图
@@ -1335,8 +1337,11 @@ get: () => spec.dst[spec.key],
         // base 必须用 nd.path（content/Functions/X.js）—— nd.name 只是文件名，
         // 拼出来的 '#'-key 过不了 isFnKey（要以 content/ 开头），会掉进 dspview 拿去当内容文件取。
         // 一个 src 文件下挂四类虚拟叶子：算子（OPS）/ 控件（WIDGETS）/ 缓冲（Buffers）/ 视图（Views）
+        // content/Renderers/ 的 .js 不查归属：渲染器注册表（ChartRenderers）不记 srcFile，
+        // 按文件名去撞上面四张表只会挂错叶子 —— 它就是一行只读源码。
         const srcChildren = (name, base) => {
             const out = [];
+            if (base.startsWith(RDR_DIR)) return out;
             for (const id of Object.keys(OPS)) {
                 if (OPS[id].srcFile !== name) continue;
                 out.push({ kind: 'op', id, path: base + '#' + id, label: OPS[id].label || id });

@@ -1,0 +1,13 @@
+{
+  "title": "输入源接入 副本",
+  "desc": "",
+  "stages": [
+    {
+      "id": "input",
+      "on": true,
+      "p": {
+        "src": "spec.fft"
+      }
+    }
+  ]
+}
