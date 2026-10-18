@@ -686,10 +686,14 @@ def sse_stream(cap, spec):
             payload["gate"] = base64.b64encode(
                 np.round(g * 255.0).astype(np.uint8).tobytes()).decode()
 
-        # ---- 原始波形：峰保持抽取，每帧只发增量段（客户端按 wHz 自己拼环形缓冲）----
-        if x.size >= wave_step:
-            n = x.size // wave_step
-            seg = x[: n * wave_step].reshape(n, wave_step)
+        # ---- 原始波形：峰保持抽取，**每帧只发增量段**（客户端按 wHz 自己拼环形缓冲）----
+        # x 是最近 spec.window 个样本（整窗），真正新增的只有最右端 dt*fs 那一段。
+        # 以前这里发的是整窗：30fps × 0.2s 窗 = 每秒把同一段音频重复写进环 6 次，
+        # 环里于是留下多份重叠拷贝 —— 波形上同一声响会在写头与中间各冒一个峰。
+        new_n = int(round(dt * cap.fs))
+        n = min(new_n // wave_step, x.size // wave_step)
+        if n > 0:
+            seg = x[x.size - n * wave_step:].reshape(n, wave_step)
             peak = seg[np.arange(n), np.abs(seg).argmax(axis=1)].astype(np.float32)
             payload["w"] = base64.b64encode(peak.tobytes()).decode()
             payload["wHz"] = cap.fs / wave_step

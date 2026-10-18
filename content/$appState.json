@@ -46,9 +46,9 @@
       "content/Views/dspeditview.js",
       "content/Devices/",
       "content/My Modules/",
-      "content/Modules/",
       "content/Captures/",
-      "content/Buffers/"
+      "content/Buffers/",
+      "content/Decoders/"
     ],
     "panels": {
       "center": {
@@ -61,9 +61,11 @@
               "content/Modules/inv.json",
               "content/Modules/inv+log+rescale.json",
               "content/Captures/",
-              "content/Buffers/"
+              "content/Buffers/",
+              "content/Devices/",
+              "content/Decoders/"
             ],
-            "active": "content/Buffers/",
+            "active": "content/Decoders/",
             "size": 1
           }
         ],
@@ -102,7 +104,7 @@
       }
     ],
     "splits": [
-      346.3999938964844,
+      280.79998779296875,
       499.1998291015625
     ],
     "unsaved": []
