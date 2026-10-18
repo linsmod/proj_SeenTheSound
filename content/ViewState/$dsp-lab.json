@@ -1,209 +1,25 @@
 {
   "v": 1,
-  "charts": [
-    {
-      "id": "untitled",
-      "title": "untitled",
-      "desc": "",
-      "stages": [
-        {
-          "id": "lowpass",
-          "on": true,
-          "p": {
-            "tau": 0.25
-          },
-          "collapsed": false
-        }
-      ]
-    },
-    {
-      "id": "untitled-2",
-      "title": "让弱音级显形",
-      "desc": "先 log(x+1e-3) 再重缩放：先压缩动态范围，弱音级才拿得到画布上的空间。音频 dBFS 的标准思路，也是主面板反平坦度曲线在做的事 —— 与②相反，②牺牲弱音级换峰值对比，③牺牲峰值对比换弱音级可见",
-      "stages": [
-        {
-          "id": "inv",
-          "on": true,
-          "p": {}
-        },
-        {
-          "id": "minmaxband",
-          "on": true,
-          "p": {
-            "out": "delta"
-          }
-        }
-      ]
-    },
-    {
-      "id": "untitled-3",
-      "title": "让弱音级显形 副本",
-      "desc": "先 log(x+1e-3) 再重缩放：先压缩动态范围，弱音级才拿得到画布上的空间。音频 dBFS 的标准思路，也是主面板反平坦度曲线在做的事 —— 与②相反，②牺牲弱音级换峰值对比，③牺牲峰值对比换弱音级可见",
-      "stages": [
-        {
-          "id": "inv",
-          "on": true,
-          "p": {}
-        },
-        {
-          "id": "log",
-          "on": true,
-          "p": {}
-        },
-        {
-          "id": "rescale",
-          "on": true,
-          "p": {}
-        }
-      ]
-    },
-    {
-      "id": "untitled-4",
-      "title": "输入源接入",
-      "desc": "",
-      "stages": []
-    },
-    {
-      "id": "untitled-5",
-      "title": "让弱音级显形 副本",
-      "desc": "先 log(x+1e-3) 再重缩放：先压缩动态范围，弱音级才拿得到画布上的空间。音频 dBFS 的标准思路，也是主面板反平坦度曲线在做的事 —— 与②相反，②牺牲弱音级换峰值对比，③牺牲峰值对比换弱音级可见",
-      "stages": [
-        {
-          "id": "inv",
-          "on": true,
-          "p": {}
-        },
-        {
-          "id": "log",
-          "on": true,
-          "p": {}
-        },
-        {
-          "id": "rescale",
-          "on": true,
-          "p": {}
-        }
-      ]
-    },
-    {
-      "id": "untitled-6",
-      "title": "输入源接入 副本",
-      "desc": "",
-      "stages": []
-    },
-    {
-      "id": "untitled-7",
-      "title": "让弱音级显形 副本",
-      "desc": "先 log(x+1e-3) 再重缩放：先压缩动态范围，弱音级才拿得到画布上的空间。音频 dBFS 的标准思路，也是主面板反平坦度曲线在做的事 —— 与②相反，②牺牲弱音级换峰值对比，③牺牲峰值对比换弱音级可见",
-      "stages": [
-        {
-          "id": "inv",
-          "on": true,
-          "p": {}
-        },
-        {
-          "id": "log",
-          "on": true,
-          "p": {}
-        },
-        {
-          "id": "rescale",
-          "on": true,
-          "p": {}
-        }
-      ]
-    },
-    {
-      "id": "untitled-8",
-      "title": "让弱音级显形 副本",
-      "desc": "先 log(x+1e-3) 再重缩放：先压缩动态范围，弱音级才拿得到画布上的空间。音频 dBFS 的标准思路，也是主面板反平坦度曲线在做的事 —— 与②相反，②牺牲弱音级换峰值对比，③牺牲峰值对比换弱音级可见",
-      "stages": [
-        {
-          "id": "inv",
-          "on": true,
-          "p": {}
-        },
-        {
-          "id": "log",
-          "on": true,
-          "p": {}
-        },
-        {
-          "id": "rescale",
-          "on": true,
-          "p": {}
-        }
-      ]
-    },
-    {
-      "id": "untitled-9",
-      "title": "输入源接入 副本",
-      "desc": "",
-      "stages": []
-    },
-    {
-      "id": "InputSwitch",
-      "title": "输入源接入 副本",
-      "desc": "",
-      "stages": [
-        {
-          "id": "input",
-          "on": true,
-          "p": {
-            "src": "spec.fft"
-          }
-        }
-      ]
-    },
-    {
-      "id": "untitled-10",
-      "title": "输入源接入 副本",
-      "desc": "",
-      "stages": [
-        {
-          "id": "input",
-          "on": true,
-          "p": {
-            "src": "sfm.matrix"
-          }
-        }
-      ]
-    },
-    {
-      "id": "untitled-11",
-      "title": "输入源接入 副本",
-      "desc": "",
-      "stages": [
-        {
-          "id": "input",
-          "on": true,
-          "p": {
-            "src": "spec.fft"
-          }
-        }
-      ]
-    }
-  ],
   "view": {
     "paused": [
       "content/My dsps/untitled-6.json",
       "content/My dsps/untitled-7.json",
       "content/My dsps/untitled-8.json",
-      "content/My dsps/untitled-9.json",
       "content/My dsps/untitled.json",
       "content/My dsps/untitled-5.json",
       "content/Snapshots/content_My_dsps_untitled-3.json.json",
-      "content/My dsps/untitled-4.json"
+      "content/My dsps/untitled-4.json",
+      "content/My dsps/untitled-9.json"
     ],
     "shots": {
+      "content/My dsps/untitled-4.json": "/api/shots/content_My_dsps_untitled-4.json.png",
       "content/My dsps/untitled-5.json": "/api/shots/content_My_dsps_untitled-5.json.png",
       "content/My dsps/untitled-6.json": "/api/shots/content_My_dsps_untitled-6.json.png",
       "content/My dsps/untitled-7.json": "/api/shots/content_My_dsps_untitled-7.json.png",
       "content/My dsps/untitled-8.json": "/api/shots/content_My_dsps_untitled-8.json.png",
-      "content/My dsps/untitled-9.json": "/api/shots/content_My_dsps_untitled-9.json.png",
       "content/My dsps/untitled.json": "/api/shots/content_My_dsps_untitled.json.png",
       "content/Snapshots/content_My_dsps_untitled-3.json.json": "/api/shots/content_Snapshots_content_My_dsps_untitled-3.json.json.png",
-      "content/My dsps/untitled-4.json": "/api/shots/content_My_dsps_untitled-4.json.png"
+      "content/My dsps/untitled-9.json": "/api/shots/content_My_dsps_untitled-9.json.png"
     },
     "expanded": [
       "content/Favorates/",
@@ -226,18 +42,14 @@
       "content/Views/bufview.js",
       "content/Views/textview.js",
       "content/ViewState/",
-      "content/Compares/",
       "content/Renderers/",
-      "content/My dsps/",
-      "content/Buffers/"
+      "content/Snapshots/"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/Views/bufview.js#bufview",
-              "content/Views/bufview.js",
               "content/Views/textview.js",
               "content/Templates/",
               "content/Compares/",
@@ -261,9 +73,12 @@
               "content/My dsps/untitled-3.json",
               "content/My dsps/untitled-6.json",
               "content/My dsps/untitled.json",
-              "content/My dsps/untitled-9.json"
+              "content/My dsps/untitled-9.json",
+              "content/Snapshots/content_My_dsps_InputSwitch.json.json",
+              "content/Snapshots/content_My_dsps_untitled-4.json.json",
+              "content/Snapshots/content_Snapshots_content_My_dsps_untitled-3.json.json.json"
             ],
-            "active": "content/My dsps/untitled-9.json",
+            "active": "content/Snapshots/content_Snapshots_content_My_dsps_untitled-3.json.json.json",
             "size": 1
           }
         ],

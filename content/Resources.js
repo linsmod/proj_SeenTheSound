@@ -192,12 +192,19 @@
 
     /* ---------- 五个注册表：原样塞进来（不碰它们的内部结构） ---------- */
     /* suffix = 树上虚拟叶子的显示后缀。算子不加（树里本来就分得出），控件/缓冲/视图加了才看得出
-     * 那一行是"挂在源码文件下的模块"而不是可打开的内容文件 —— 与迁移前 mergedTree.srcChildren 的文案一致。 */
+     * 那一行是"挂在源码文件下的模块"而不是可打开的内容文件 —— 与迁移前 mergedTree.srcChildren 的文案一致。
+     *
+     * 五张表都在 window 上（UIControls / Buffers / Views / ChartRenderers 由各自的注册表模块挂，
+     * OPS 由页面挂 window.OPS）。取不到就退化成空表而不是抛错：**一张表缺席只该让那类资源消失，
+     * 不该把整棵左栏树带崩** —— 树是在启动最早期建的，一处 ReferenceError 就是白屏。 */
+
+    const reg = (name) => (window[name] || null);
+    const mapOf = (obj) => (obj && typeof obj === 'object' ? obj : {});
 
     R.register({
         scheme: 'fn', label: '算子', srcDir: 'content/Functions/',
-        list: () => Object.keys(OPS).map((id) => ({ id, label: OPS[id].label, srcFile: OPS[id].srcFile })),
-        get: (id) => OPS[id] || null,
+        list: () => Object.keys(mapOf(reg('OPS'))).map((id) => ({ id, label: OPS[id].label, srcFile: OPS[id].srcFile })),
+        get: (id) => mapOf(reg('OPS'))[id] || null,
         entityView: 'srcview', memberView: 'fnview', suffix: '',
     });
 
@@ -207,29 +214,31 @@
 
     R.register({
         scheme: 'ctl', label: '控件', srcDir: 'content/UIControls/', suffix: '控件',
-        list: () => Object.keys(UIControls.WIDGETS).map((id) => ({ id, label: id, srcFile: UIControls.WIDGETS[id].srcFile })),
-        get: (id) => UIControls.WIDGETS[id] || null,
+        list: () => Object.keys(mapOf(reg('UIControls') && UIControls.WIDGETS))
+            .map((id) => ({ id, label: id, srcFile: UIControls.WIDGETS[id].srcFile })),
+        get: (id) => mapOf(reg('UIControls') && UIControls.WIDGETS)[id] || null,
         entityView: 'srcview', memberView: 'fnview',
     });
 
     R.register({
         scheme: 'buf', label: '缓冲', srcDir: 'content/Buffers/', suffix: '缓冲',
-        list: () => Buffers.all().map((b) => ({ id: b.id, label: b.label, srcFile: b.srcFile })),
-        get: (id) => Buffers.get(id) || null,
+        list: () => (reg('Buffers') ? Buffers.all() : []).map((b) => ({ id: b.id, label: b.label, srcFile: b.srcFile })),
+        get: (id) => (reg('Buffers') ? Buffers.get(id) : null),
         entityView: 'srcview', memberView: 'fnview',
     });
 
     R.register({
         scheme: 'view', label: '视图', srcDir: 'content/Views/', suffix: '视图',
-        list: () => Views.all().map((v) => ({ id: v.id, label: v.label, srcFile: v.srcFile })),
-        get: (id) => Views.get(id) || null,
+        list: () => (reg('Views') ? Views.all() : []).map((v) => ({ id: v.id, label: v.label, srcFile: v.srcFile })),
+        get: (id) => (reg('Views') ? Views.get(id) : null),
         entityView: 'srcview', memberView: 'fnview',
     });
 
     R.register({
         scheme: 'rdr', label: '渲染器', srcDir: 'content/Renderers/',
-        list: () => Object.keys(ChartRenderers.map).map((id) => ({ id, label: ChartRenderers.map[id].label })),
-        get: (id) => ChartRenderers.map[id] || null,
+        list: () => Object.keys(mapOf(reg('ChartRenderers') && ChartRenderers.map))
+            .map((id) => ({ id, label: ChartRenderers.map[id].label })),
+        get: (id) => mapOf(reg('ChartRenderers') && ChartRenderers.map)[id] || null,
         entityView: 'srcview', memberView: 'fnview',
     });
 })();

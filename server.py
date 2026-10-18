@@ -654,11 +654,23 @@ def stream():
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-# ---- Sound DSP 实验室页的文档存储：一张 JSON 落在 content/ViewState/ 里 ----
-# 左栏 = 带预览的文件列表，右栏 = 编辑器标签页；保存/读取都走后端，
-# 存档跟着项目走（换浏览器、清缓存都不丢），也方便直接用编辑器/git 看 diff。
+# ---- Sound DSP 实验室页的视图状态存档：一张 JSON 落在 content/ViewState/ 里 ----
+# 这张存档**只管视图**：开着哪些标签 / 展开哪些目录 / 暂停与快照 / 输入源 / 渲染方式。
+# 一条 DSP 的内容不在这里 —— 它的身份与链都在 content/My dsps/<id>.json，那个文件是唯一真相。
+# （早期版本这张 JSON 还存一份 charts，等于每条链有两个文件、两个真相；页面启动时反正会用
+#   文件覆盖它，留着只是给 git 多一份噪音。现在读写两侧都只认 view。）
 # 落盘用"先写临时文件再改名"的原子替换：写到一半断电不会留下半个坏 JSON。
 DOC_PATH = os.path.join(HERE, "content", "ViewState", "$dsp-lab.json")
+DOC_V = 1
+
+
+def _doc_view_only(doc):
+    """把任意一份存档收敛成 {v, view}：charts 一律丢掉（内容在 content/My dsps/ 下）。
+
+    老存档（带 charts）也走这里，所以升级后第一次写盘就自动瘦身，不用手工清理。
+    """
+    view = doc.get("view") if isinstance(doc, dict) else None
+    return {"v": DOC_V, "view": view if isinstance(view, dict) else {}}
 
 
 # ---------- 数据源元数据：流水线里有哪些原始数据、在哪个接口、什么格式 ----------
@@ -715,7 +727,11 @@ def api_sources():
 
 @app.route("/api/doc", methods=["GET"])
 def api_doc_get():
-    """读取整份文档。不存在返回 exists:false（前端退回出厂配置），损坏则返回 500 而不是空文档。"""
+    """读视图状态存档。不存在返回 exists:false（前端退回出厂配置），损坏则返回 500 而不是空文档。
+
+    只回 view：内容真相全在 content/My dsps/*.json（见 _doc_view_only）。
+    老存档里的 charts 一并丢掉 —— 页面启动时本来就会用文件覆盖它，留在存档里只是第二份真相。
+    """
     try:
         with open(DOC_PATH, "r", encoding="utf-8") as f:
             raw = f.read()
@@ -725,23 +741,25 @@ def api_doc_get():
         doc = json.loads(raw)
     except json.JSONDecodeError as e:
         return jsonify({"error": f"{DOC_PATH} 不是合法 JSON：{e}"}), 500
-    return jsonify({"exists": True, "doc": doc, "path": DOC_PATH})
+    if not isinstance(doc, dict):
+        return jsonify({"error": f"{DOC_PATH} 不是合法 JSON 对象"}), 500
+    return jsonify({"exists": True, "doc": _doc_view_only(doc), "path": DOC_PATH})
 
 
 @app.route("/api/doc", methods=["POST"])
 def api_doc_post():
-    """整份覆盖写回。前端已做清洗，这里只兜住非法 JSON 与超大体积。
+    """整份覆盖写回（内容只有视图状态这一块）。前端已做清洗，这里只兜住非法体与超大体积。
 
-    charts 允许为空数组：DSP 实验室的内容真相已经全在 content/ 下，
-    DOC 只保留视图状态与「我的图」的内存镜像。
+    请求体是 {view:{…}}：没有 charts 字段 —— 一条 DSP 的身份与内容由 content/My dsps/<id>.json
+    自己负责，这条存档只管"上次看到哪儿了"。
     """
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or not isinstance(body.get("charts"), list):
-        return jsonify({"error": "请求体必须是 {charts:[...] }"}), 400
+    if not isinstance(body, dict) or not isinstance(body.get("view"), dict):
+        return jsonify({"error": "请求体必须是 {view:{...}}"}), 400
     tmp = DOC_PATH + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(body, f, ensure_ascii=False, indent=2)
+            json.dump(_doc_view_only(body), f, ensure_ascii=False, indent=2)
         os.replace(tmp, DOC_PATH)     # 同目录改名是原子的：读到的要么是旧的完整文档，要么是新的完整文档
     except OSError as e:
         try:
@@ -749,7 +767,7 @@ def api_doc_post():
         except OSError:
             pass
         return jsonify({"error": f"写入失败：{e}"}), 500
-    return jsonify({"ok": True, "path": DOC_PATH, "charts": len(body["charts"])})
+    return jsonify({"ok": True, "path": DOC_PATH})
 
 
 # ---- 内容根：content/ 下的全部 DSP 文件与视图状态 ----
@@ -852,8 +870,12 @@ def _dsp_write(name, body):
 
 
 def _dsp_migrate_once():
-    """首次访问我的图：把 content/ViewState/$dsp-lab.json 里的用户图（非内置 id）搬成 content/My dsps/*.json。
-    目录里已经有文件就什么都不做 —— 迁移只发生一次，之后文件才是真相。"""
+    """升级路径：把老存档 content/ViewState/$dsp-lab.json 里的用户图搬成 content/My dsps/*.json。
+
+    只在「我的图」目录里一个 .json 都没有时跑一次 —— 那说明用户是从"存档里有链"的老版本升上来的，
+    链还只存在于存档里，得先搬到文件上。搬完（或目录本来就有文件）就什么都不做：
+    此后存档不再存 charts，文件是唯一真相。
+    """
     try:
         if any(n.endswith(".json") for n in os.listdir(DSP_DIR)):
             return
@@ -864,13 +886,30 @@ def _dsp_migrate_once():
             doc = json.load(f)
     except (OSError, json.JSONDecodeError):
         return
-    for c in doc.get("charts") or []:
+    if not isinstance(doc, dict):
+        return
+    charts = doc.get("charts") or []
+    if not any(isinstance(c, dict) for c in charts):
+        return
+    for c in charts:
         if not isinstance(c, dict):
             continue
         cid = c.get("id")
         if not isinstance(cid, str) or cid in BUILTIN_IDS or not DSP_NAME_RE.match(cid):
             continue
         _dsp_write(cid, c)
+    # 搬完立刻把存档瘦身：charts 已经进了文件，留着只是第二份真相。
+    # 只在这一步做（一次性），正常读写路径本来就只写 view。
+    tmp = DOC_PATH + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_doc_view_only(doc), f, ensure_ascii=False, indent=2)
+        os.replace(tmp, DOC_PATH)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 # ---- content/ 目录树：前端左栏的树据此渲染（目录结构 = 磁盘结构，文件只列 .json） ----

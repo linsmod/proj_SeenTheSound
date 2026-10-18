@@ -448,6 +448,10 @@
             ports: Object.keys(mod.copyOutSchema || {}),
         };
     }
+    // OPS 挂上 window：五张注册表里只有它不是（UIControls / Buffers / Views / ChartRenderers 都自己
+    // window.X = ...）。content/Resources.js 在全局作用域里要读它 —— 否则 fn provider 的 list()
+    // 抛 ReferenceError，整棵树都建不出来。挂出来之后"五张表都在 window 上"就是统一口径。
+    window.OPS = OPS;
 
     // ---------- 文档模型：一份可序列化 JSON = 视图状态 + 「我的图」的内存镜像 ----------
     // { v, charts: [ {id, title, desc, stages:[{id,on,p,collapsed}]}], view }
@@ -470,17 +474,24 @@
             stages: e.stages.map((s) => ({ id: s.id, on: s.on, p: sortObj(s.p), collapsed: !!s.collapsed })),
         });
     }
-    // 出厂文档：内容真相在磁盘（charts 由 mergeDspsIntoDoc() 从 content/My dsps/ 填），
-    // 视图里只留"开着哪些标签 / 暂停 / 快照"这类状态。
-    // **没有临时草稿**：想试一条链就从 content/Templates/ 里「从模板新建」成一条「我的图」，
-    // 那条链就有 id、有文件、能存能分享 —— 临时链与正式链两套东西只会让人分不清哪个才是真的。
+    /* ---- 文档模型：页面这一侧的**工作副本**，不是存档 ----
+     *
+     * 一条 DSP 有两副面孔：
+     *   · 落盘的那一份   content/My dsps/<id>.json —— **唯一真相**，跨会话、跨浏览器、能用 git 看 diff
+     *   · 内存里的这一份 DOC.charts —— 本次会话的工作副本，卡片上调参数 / 增删图都直接改它
+     * 工作副本由 mergeDspsIntoDoc() 从文件装进来（启动、增删改之后），改完由 saveDoc 写回文件。
+     * **DOC.charts 不再落盘** —— 早期版本把它也存进 $dsp-lab.json，于是每条链有两个文件两个真相。
+     * 现在存档只管 view（开着哪些标签 / 展开哪些目录 / 暂停与快照 / 输入源 / 渲染方式）。
+     *
+     * **没有临时草稿**：想试一条链就从 content/Templates/ 里「从模板新建」成一条「我的图」，
+     * 那条链就有 id、有文件、能存能分享 —— 临时链与正式链两套东西只会让人分不清哪个才是真的。 */
     function defaultDoc() {
-        return {
-            v: DOC_V,
-            charts: [],        // 内容真相在磁盘：charts 由 mergeDspsIntoDoc() 从 content/My dsps/ 填
-            view: emptyView(),
-        };
+        return { v: DOC_V, charts: [], view: emptyView() };
     }
+    // 存档序列化：**只有 view**。内容那一半的基线另算（lastSavedContent，见 contentJson）。
+    function entryDocJson(d) { return JSON.stringify({ v: DOC_V, view: d.view || emptyView() }); }
+    // 工作副本的序列化：只用来算"内容有没有落盘"（对比 lastSavedContent），与存档格式无关
+    function contentJson(d) { return JSON.stringify(d.charts.map(entryJson)); }
     // 视图状态独立于内容：暂停名单 + 每块画布的画面快照（PNG 落盘在 content/Snapshots/，这里只记地址）+ 右栏开着哪些标签。
     // 放在根上而不是每格里 —— 只读的原始输入格与模板条目也归它管，而且它跟标题/级联这种"内容"不是一回事。
     // 暂停/快照的 key 有两种：格子 id（input / c1… / untitled…）与文件路径（content/Templates/x.json 等），
@@ -516,7 +527,7 @@
     // 编辑器的 pane key 与其它视图**同一种东西**：content/ 下的路径（content/My dsps/<id>.json）。
     // 以前它装的是裸 id，于是同一份 pane.key 在两个槽位里有两种含义 —— 存档、树选中态、重命名、
     // 标签摘除各自要翻译一遍，是那堆 if/else 的来源。现在只有一种含义。
-    // 文档模型内部（DOC.charts / drafts）暂时还以 id 索引（第 5 步才拆），所以留这两个翻译口。
+    // 文档模型内部（DOC.charts / drafts）暂时还以 id 索引，所以留这两个翻译口。
     const editKeyOf = (id) => DIR_DSP + id + '.json';
     // 老存档里的右栏标签写的是裸 id：不是路径的就当成 id 补上路径，迁移在 restoreRight 里一次性做
     const editIdOf = (key) => (isDspFile(key) ? stemOf(key) : key);
@@ -526,11 +537,13 @@
     function emptyPanels() { return { center: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 }, right: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 } }; }
     // expanded：目录的展开清单（目录默认收起，只记展开的）；paused/shots/panels 同理，都是视图状态
     function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: 'sfm.matrix' }; }
-    function sanitizeView(raw, ids) {
+    // 存档里没有 charts 了 → 没有"已知 id 清单"可用。暂停 / 快照的 key 一律按**形态**认：
+    // content/ 下的 .json / .cmpv（内容条目），或某个代码目录下的 .js（源码文件的画面）。
+    // 清单还没拉到时也认得 —— 宁可留一条打不开的记录，也不要把用户的暂停态/快照悄悄丢掉。
+    function sanitizeView(raw) {
         const v = emptyView();
         if (!raw || typeof raw !== 'object') return v;
-        const set = new Set(ids);
-        const known = (k) => set.has(k) || isFileKey(k);
+        const known = (k) => isFileKey(k) || isSrcFileKey(k);
         if (Array.isArray(raw.paused)) {
             v.paused = raw.paused.filter(known).slice(0, 64);
         }
@@ -559,9 +572,9 @@
         // isFileKey 留着（纯形态判定，不查清单）：存档里指向已被删掉的文件的标签宁可留着，
         // 视图里显示读不到也比刷新就把用户的标签清光强。
         const pathOk = (k) => typeof k === 'string' && (isFileKey(k) || Resources.has(k) || (DIR_KEY_RE.test(k) && k !== CONTENT_ROOT));
-        // 右栏白名单：set 里是条目 id，老存档里写的是裸 id、现在写的是路径 —— editIdOf 两边都收。
-        // （不做归一：归一在 restoreRight 里做一次，白名单只管认。）
-        const idOk = (k) => typeof k === 'string' && set.has(editIdOf(k));
+        // 右栏白名单：标签归一后必须是 content/My dsps/ 下的路径（老存档里的裸 id 也认）。
+        // 真实存在与否交给 restoreRight —— 那时工作副本已经从磁盘装满了，entryOf 才说得上话。
+        const idOk = (k) => typeof k === 'string' && (isDspFile(k) || isDspFile(editKeyOf(k)));
         const pIn = (raw.panels && typeof raw.panels === 'object') ? raw.panels : null;
         const cIn = (pIn && pIn.center && typeof pIn.center === 'object') ? pIn.center : null;
         const rIn = (pIn && pIn.right && typeof pIn.right === 'object') ? pIn.right : null;
@@ -619,43 +632,33 @@
         }
         return v;
     }
-    // 整份存档的入口校验：非对象 / charts 非数组 → 判无效（退回默认）。
-    // 单格：title 空 → "未命名"、超长截断；desc 非字符串 → 空串；id 缺失或重复 → 丢这一格（宁可少一格也不错配）
+    // 整份存档的入口校验。存档里现在**只有 view**（内容在 content/My dsps/*.json），
+    // 所以这里不再解析 charts —— 老存档带的那份直接忽略，mergeDspsIntoDoc 会用文件把工作副本装满。
+    // 非对象 → 判无效（退回默认）；view 缺省/不成对象 → 用出厂视图。
     function sanitizeDoc(raw) {
-        if (!raw || typeof raw !== 'object' || !Array.isArray(raw.charts)) return null;
-        const seen = new Set(), charts = [];
-        for (const c of raw.charts) {
-            if (!c || typeof c !== 'object') continue;
-            if (typeof c.id !== 'string' || !c.id || seen.has(c.id)) continue;
-            if (BUILTIN_IDS.has(c.id)) continue;         // 历史内置 id（c1…c8 / lab / input）不再是文档条目
-            seen.add(c.id);
-            const title = typeof c.title === 'string' ? c.title.trim().slice(0, 60) : '';
-            charts.push({
-                id: c.id,
-                title: title || '未命名',
-                desc: typeof c.desc === 'string' ? c.desc.slice(0, 400) : '',
-                stages: (sanitizeStages(c.stages) || []).slice(0, MAX_STAGES),
-            });
-        }
-        const ids = charts.map((c) => c.id);
-        return { v: DOC_V, charts, view: sanitizeView(raw.view, ids) };
+        if (!raw || typeof raw !== 'object') return null;
+        const view = (raw.view && typeof raw.view === 'object') ? raw.view : {};
+        return { v: DOC_V, charts: [], view: sanitizeView(view) };
     }
     function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
     // ---------- 存档：走后端 /api/doc，落点是 content/ViewState/$dsp-lab.json ----------
-    // 左栏 = 带预览的文件列表，右栏 = 编辑器标签页；文档本体只有一份，跟着项目走。
-    // 这里是异步的，所以页面先用出厂配置把 UI 立起来，拿到文档再整块重建。
+    // 这张存档只装**视图状态**；DSP 内容走 content/My dsps/*.json（每条一个文件）。
+    // 这里是异步的，所以页面先用出厂配置把 UI 立起来，拿到存档再整块重建。
     let DOC = defaultDoc();
-    let lastSaved = entryDocJson(DOC);   // 已存盘基线；出厂配置先当基线，避免刚进来就报"未落盘"
+    let lastSaved = entryDocJson(DOC);        // 视图状态的已存盘基线（存档里就这些）
+    let lastSavedContent = contentJson(DOC);  // 内容（DOC.charts）的已落盘基线 —— 对的是 content/My dsps/*.json
     let storeState = 'load';              // load → ok | offline | error，用于状态位与提示
     let storeMsg = '';
-    function entryDocJson(d) { return JSON.stringify({ v: DOC_V, charts: d.charts, view: d.view || emptyView() }); }
+    // 内容有没有落盘 = 工作副本与「上次写进文件的那份」不一致。
+    // 与视图状态分开记：两边写的地方不同（/api/dsps/* vs /api/doc），失败要各退各的基线。
+    function contentDirty() { return contentJson(DOC) !== lastSavedContent; }
     async function loadDocFromServer() {
         let res;
         try {
             res = await fetch('/api/doc', { cache: 'no-store' });
         } catch (e) {
             storeState = 'offline'; storeMsg = '连不上后端，本次改动只在内存里';
-            return { doc: legacyOrDefault(), migrate: null };
+            return { doc: legacyOrDefault(), migrate: null, legacyCharts: [] };
         }
         let body = null;
         try { body = await res.json(); } catch (e) { body = null; }
@@ -663,31 +666,50 @@
             const doc = sanitizeDoc(body.doc);
             if (doc) {
                 storeState = 'ok';
-                return { doc, migrate: null };
+                return { doc, migrate: null, legacyCharts: [] };
             }
-            storeState = 'error'; storeMsg = '服务端文档结构不对，已退回出厂配置';
-            return { doc: defaultDoc(), migrate: null };
+            storeState = 'error'; storeMsg = '服务端存档结构不对，已退回出厂配置';
+            return { doc: defaultDoc(), migrate: null, legacyCharts: [] };
         }
         if (res.ok && body && body.exists === false) {
-            // 服务端还没有文档：把浏览器里旧版本地存档顶上去（迁移只做一次），没有就用出厂配置
-            const legacy = legacyOrDefault();
-            const fromBrowser = sanitizeDoc(parseMaybe(safeGet(LEGACY_BROWSER_KEY)));
+            // 服务端还没有存档：把浏览器里旧版本地存档顶上去（迁移只做一次），没有就用出厂配置。
+            // 老格式的 charts 里有链 —— 内容现在只落 content/My dsps/*.json，存档装不下它，
+            // 所以把它们单拎出来交给 adoptLegacyCharts() 建成文件（别静默丢掉用户的链）。
+            const raw = parseMaybe(safeGet(LEGACY_BROWSER_KEY));
+            const legacyCharts = (raw && Array.isArray(raw.charts)) ? raw.charts.filter((c) => c && typeof c === 'object') : [];
             storeState = 'ok';
-            return { doc: legacy, migrate: fromBrowser || null };
+            return { doc: legacyOrDefault(), migrate: sanitizeDoc(raw), legacyCharts };
         }
         storeState = 'error';
         storeMsg = (body && body.error) ? String(body.error).slice(0, 80) : `服务端返回 ${res.status}`;
-        return { doc: legacyOrDefault(), migrate: null };
+        return { doc: legacyOrDefault(), migrate: null, legacyCharts: [] };
     }
     function parseMaybe(s) { try { return JSON.parse(s || 'null'); } catch (e) { return null; } }
     // 老版本地存档（matrixDoc）→ 出厂配置
     function legacyOrDefault() {
         return sanitizeDoc(parseMaybe(safeGet(LEGACY_BROWSER_KEY))) || defaultDoc();
     }
-    // 保存：整份覆盖写到服务端。先落内存基线（界面立刻变干净），失败再退回"未落盘"并说明原因。
+    // 老 localStorage 里的链 → content/My dsps/<id>.json（各 POST 一次）。
+    // 之后 loadTree() + mergeDspsIntoDoc() 会把它们当普通文件认领，这条路只管"先落到盘上"。
+    async function adoptLegacyCharts(charts) {
+        for (const c of charts) {
+            const id = typeof c.id === 'string' ? c.id : '';
+            if (!id || BUILTIN_IDS.has(id) || !/^[A-Za-z0-9_-]+$/.test(id)) continue;
+            await postDsp('/api/dsps', 'POST', {
+                name: id,
+                title: typeof c.title === 'string' ? c.title : id,
+                desc: typeof c.desc === 'string' ? c.desc : '',
+                stages: sanitizeStages(c.stages) || [],
+            });
+        }
+    }
+    // 视图状态存档：整份覆盖写到服务端 /api/doc（= content/ViewState/$dsp-lab.json）。
+    // 只送 view —— 送达的 doc 里没有 charts 这一半，服务端也会再收敛一次。
+    // 先落内存基线（界面立刻变干净），失败再退回"未落盘"并说明原因。
     // quiet：后台顺手写的视图状态（暂停 / 开着的标签）——不动"保存中…"这个给用户按保存看的状态位
     let saving = false;
-    async function saveDocToServer(doc, quiet) {
+    async function saveDocToServer(quiet) {
+        const doc = { v: DOC_V, view: DOC.view || emptyView() };
         if (!quiet) { saving = true; refreshDirty(); }
         try {
             const res = await fetch('/api/doc', {
@@ -2313,7 +2335,7 @@ get: () => spec.dst[spec.key],
                 const tabs = take(gi && gi.tabs);
                 if (!tabs.length) continue;                       // 空组不还原（空组本来就会被撤掉）
                 const g = newGroup(tabs);
-            g.active = tabs.indexOf(norm(gi.active || '')) >= 0 ? norm(gi.active || '') : tabs[0];
+                g.active = tabs.indexOf(gi.active) >= 0 ? gi.active : tabs[0];   // 中栏标签一直是路径，不用归一
                 g.size = (Number.isFinite(gi.size) && gi.size > 0.15 && gi.size < 1.85) ? gi.size : 1;
                 gs.push(g);
             }
@@ -2362,7 +2384,8 @@ get: () => spec.dst[spec.key],
             const tabs = DOC.charts.length ? raw.filter((k) => !!entryOf(editIdOf(k))) : raw;
             if (!tabs.length) continue;
             const g = newGroup(tabs);
-            g.active = tabs.indexOf(gi.active) >= 0 ? gi.active : tabs[0];
+            const act = norm(gi.active || '');            // active 与 tabs 走同一个归一，否则老存档永远匹配不上
+            g.active = tabs.indexOf(act) >= 0 ? act : tabs[0];
             groups.push(g);
         }
         S.groups = groups.length ? groups : [newGroup([])];
@@ -2428,8 +2451,10 @@ get: () => spec.dst[spec.key],
             walk(TREE);
         } catch (e) { TREE.length = 0; FILES.length = 0; DIR_META.clear(); }
     }
-    // 我的图以文件为准：把 content/My dsps/ 里的条目并进 DOC（右栏编辑器照旧按 id 找得到），
-    // 文件里没有的那一格 = 已经在别处删掉了 → 从 DOC 摘掉。
+    // 把 content/My dsps/ 的文件装进本次会话的工作副本 DOC.charts。
+    // **文件是唯一真相**：每一条都按文件重写（内存里改过、没存的参数在这里一并被覆盖掉，
+    // 这就是"刷新即回到磁盘上那份"的保证）；文件里没有的条目 = 已经在别处删掉了 → 摘掉。
+    // 每次增删改之后都调它，所以它也是"重新读盘"的唯一入口。
     function mergeDspsIntoDoc() {
         const mine = FILES.filter((it) => isDspFile(it.file));
         const keep = new Set(mine.map((it) => stemOf(it.file)));
@@ -2445,7 +2470,8 @@ get: () => spec.dst[spec.key],
         DOC.charts.push(...fresh);
         pruneTabs();                        // 磁盘上没有的条目 → 连它的标签一起摘
         pruneCenter();                      // 内容面板开着但文件已不在的标签，同理
-        lastSaved = entryDocJson(DOC);      // 文件就是存档，并完不该报"未落盘"
+        lastSaved = entryDocJson(DOC);      // 视图状态不动
+        lastSavedContent = contentJson(DOC); // 刚装的这份就是磁盘上那份 → 不该报"未落盘"
         drafts.clear(); bindDraft();
         buildTree();                        // 左栏树按最新的磁盘清单重建
         syncEditors(true); applyView(); refreshDirty();
@@ -2536,7 +2562,8 @@ get: () => spec.dst[spec.key],
         if (!e) return;
         await putDsp(id, { title: e.title, desc: e.desc, stages: e.stages });
     }
-    // 保存时把每一条我的图各自写回自己的文件（DOC 那份整份写 /api/doc，两者内容同源）
+    // 保存：把每一条我的图各自写回 content/My dsps/<id>.json —— **内容只有这一条路**。
+    // 存档 $dsp-lab.json 只收视图状态（saveDocToServer），两条路各写各的，不存在双写。
     async function saveAllDspFiles() {
         for (const c of DOC.charts) {
             await putDsp(c.id, { title: c.title, desc: c.desc, stages: c.stages });
@@ -3325,7 +3352,9 @@ get: () => spec.dst[spec.key],
     window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !modalEl.hidden) closeModal(undefined); });
     function entryOf(id) { return DOC.charts.find((c) => c.id === id) || null; }
     function ordOf(id) { return id; }   // 直接显示文件名（id）
-    function archiveDirty() { return entryDocJson(DOC) !== lastSaved; }   // 成品侧：参数调参 / 增删格还没存进服务端
+    // "有没有东西还没落盘" = 内容（写进 content/My dsps/*.json 的）或视图状态（写进 $dsp-lab.json 的）任一未存。
+    // 两边基线各记各的，失败也各退各的 —— 但对用户是同一盏灯。
+    function archiveDirty() { return contentDirty() || entryDocJson(DOC) !== lastSaved; }
     function pendingIds() { const out = []; for (const id of drafts.keys()) if (draftDirty(id)) out.push(id); return out; }
     // 未保存提示按格归属：只报"当前这一格"的草稿状态。
     // 之前是一盏全局灯：改完 ② 再去点 ③，右边还挂着"未保存"，读起来像是 ③ 没保存 —— 其实脏的是 ②。
@@ -3336,7 +3365,7 @@ get: () => spec.dst[spec.key],
         const mine = !!sel && draftDirty(sel);
         const others = pendingIds().filter((id) => editKeyOf(id) !== sel);
         const n = pendingIds().length;
-        const unsaved = entryDocJson(DOC) !== lastSaved;      // 成品侧没存进服务端（草稿不算：那是"未保存"）
+        const unsaved = archiveDirty();      // 内容或视图状态任一没存进磁盘（草稿不算：那是"未保存"）
         const text = storeState === 'error' ? '存盘失败'
             : storeState === 'offline' ? '离线'
             : saving ? '保存中…'
@@ -3352,29 +3381,23 @@ get: () => spec.dst[spec.key],
         renderGroupTabs(false, SLOT.right);          // 右栏那一条也是标签条（编辑器的标题 / 脏点）
         syncTreeFiles();                     // 树上文件行的选中态也跟着刷
     }
-    // 打开 / 切到某一格来编辑 —— 见 editorOpen（编辑器是个普通视图，右栏只是它的默认落点）。
-    // 视图状态（暂停 / 快照 / 开着的标签）就在 DOC 里，这类改动本身也算"未落盘"。
-    // 成品侧此刻没有别的待落盘改动时顺手写盘；有的话留着 —— 不能替用户把待保存的删格/调参一起交了。
-    // 视图状态落盘：panels/paused/shots/expanded/input/render。
-    // **不再要求存档干净**——旧实现 gated 在 !archiveDirty()，带着未保存调参时切标签/换源/
-    // 展开目录的面板状态全被静默丢弃，刷新即回退（"active 没被关照到"的真凶）。
-    // 解法：charts 用磁盘基线（lastSaved 里的），未保存的调参/草稿不会被顺手带出去；
-    // 存档脏不脏仍由 entryDocJson(DOC) vs lastSaved 如实表达，互不干扰。
-    // 收敛条件改为"view 不再变"（charts 恒为基线，不能用 DOC 全文判——脏存档下永远不等）。
+    // 打开 / 切到某一条来编辑 —— 见 editorOpen（编辑器是个普通视图，右栏只是它的默认落点）。
+    // 视图状态落盘：panels/paused/shots/expanded/input/render → content/ViewState/$dsp-lab.json。
+    //
+    // 为什么可以无条件顺手写：这张存档**只有 view 这一半**。内容走 content/My dsps/*.json，
+    // 根本不经这条路径 —— 于是"带着未保存的调参切标签"再也不会把内容一起交出去，
+    // 早期"存档脏就静默丢弃面板状态"那个 bug 随双写一起消失了。
+    // 收敛条件 = "view 不再变"（在途期间又变了就补一次），与内容脏不脏无关。
     let viewSaving = false;
     function viewAutoSave() {
-        if (storeState === 'load') return;                 // 文档还没从服务端回来，别拿空基线覆盖
+        if (storeState === 'load') return;                 // 存档还没从服务端回来，别拿空基线覆盖
         if (viewSaving) return;                            // 在途：等这次完成后由尾部补发
-        let base = null;
-        try { base = JSON.parse(lastSaved); } catch (e) { base = null; }
-        if (!base || !Array.isArray(base.charts)) base = { v: DOC_V, charts: DOC.charts, view: emptyView() };
-        const doc = { v: DOC_V, charts: base.charts, view: DOC.view };
         const sentView = JSON.stringify(DOC.view);
         viewSaving = true;
-        saveDocToServer(doc, true).then((ok) => {
+        saveDocToServer(true).then((ok) => {
             viewSaving = false;
-            if (ok) { lastSaved = JSON.stringify({ v: DOC_V, charts: base.charts, view: JSON.parse(sentView) }); refreshDirty(); }
-            // 在途期间 view 又变了 → 补一次（view 停变即收敛；与 charts 无关，不会死循环）
+            if (ok) { lastSaved = JSON.stringify({ v: DOC_V, view: JSON.parse(sentView) }); refreshDirty(); }
+            // 在途期间 view 又变了 → 补一次（view 停变即收敛）
             if (ok && JSON.stringify(DOC.view) !== sentView) viewAutoSave();
         });
     }
@@ -3449,19 +3472,23 @@ get: () => spec.dst[spec.key],
             drafts.clear();                                // 写回后草稿与成品同形，没必要留着
             syncEditors(true);
         }
-        const prev = lastSaved;
-        // 这次请求实际带出去的内容（fetch 里的 JSON.stringify 是在发请求那一刻同步做的）。
+        // 两边的基线各走各的：内容写 content/My dsps/*.json（saveAllDspFiles），视图写 $dsp-lab.json。
+        // 都先乐观置为已存（界面立刻干净），失败各退各的 —— 一边失败不该把另一边也报成没存。
+        const prevView = lastSaved, prevContent = lastSavedContent;
+        // 这次请求实际带出去的内容（JSON.stringify 是在发请求那一刻同步做的）。
         // 不能拿 await 之后的 DOC 当基线：存盘期间 DOC 还会变（连点展开、拖标签、切标签），
         // 那部分根本不在这次请求体里，用它当基线等于把没发出去的东西标成"已存"。
-        const sent = entryDocJson(DOC);
-        lastSaved = sent;                                  // 先乐观置为已存：界面立刻干净
+        const sentView = entryDocJson(DOC), sentContent = contentJson(DOC);
+        lastSaved = sentView;
+        lastSavedContent = sentContent;
         refreshDirty();
-        const ok = await saveDocToServer(DOC, !commit);     // 只写视图的后台存盘，不亮"保存中…"
-        if (ok && commit) await saveAllDspFiles();          // 我的图各写各的文件（内容同源）
-        lastSaved = ok ? sent : prev;                       // 失败就把基线退回去，状态位重新亮起来
+        const okView = await saveDocToServer(!commit);      // 只写视图的后台存盘，不亮"保存中…"
+        const okContent = (okView && commit) ? await saveAllDspFiles() : okView;
+        lastSaved = okView ? sentView : prevView;
+        lastSavedContent = okContent ? sentContent : prevContent;
         refreshDirty();
         // 请求期间又改了 → 补一次。不补的话"连续点展开"最后一下永远落不了盘，刷新就回退。
-        if (ok && entryDocJson(DOC) !== lastSaved) saveDoc(false);
+        if (okContent && (entryDocJson(DOC) !== lastSaved || contentDirty())) saveDoc(false);
     }
     // id = 文件名（untitled、untitled-2…，与对比视图同一套命名），所以要把磁盘清单里的名字也避开
     function newChartId() {
@@ -3779,15 +3806,16 @@ get: () => spec.dst[spec.key],
     // 文档从服务端拉（异步）：先用出厂配置把 UI 立起来，拿到再整块换掉。
     // 服务端还没有文档时，把浏览器里的旧 localStorage 存档顶上去（迁移只发生一次）。
     (async () => {
-        const { doc, migrate } = await loadDocFromServer();
+        const { doc, migrate, legacyCharts } = await loadDocFromServer();
         if (JSON.stringify(doc) !== JSON.stringify(DOC)) adoptDoc(doc);
         if (migrate) {
             storeState = 'load';
-            const ok = await saveDocToServer(migrate);
+            const ok = await saveDocToServer(true);   // 老 localStorage 只有 view 能进存档；链由下面落成文件
             if (ok) adoptDoc(migrate);
         }
+        if (legacyCharts.length) await adoptLegacyCharts(legacyCharts);   // 老链 → content/My dsps/*.json
         await loadTree();          // content/ 的目录树 + .json 清单（树 / 模板 / 我的图一次拉回）
-        mergeDspsIntoDoc();        // 文件为准 → 并进 DOC（右栏编辑器照旧按 id 找得到）
+        mergeDspsIntoDoc();        // 文件为准 → 装进工作副本（内容真相只有 content/My dsps/*.json）
         renderCenter();            // 挂上内容面板当前活跃的那条标签（没存档时就是 Templates 目录列表）
         refreshDirty();
     })();
