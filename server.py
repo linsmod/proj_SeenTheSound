@@ -41,6 +41,7 @@ bin 不均匀问题：
 import argparse
 import base64
 import binascii
+import fnmatch
 import json
 import os
 import re
@@ -915,6 +916,7 @@ def _dsp_migrate_once():
 # ---- content/ 目录树：前端左栏的树据此渲染（目录结构 = 磁盘结构，文件只列 .json） ----
 TREE_NODE_NAME = "$treeNode.json"
 HIDDEN_MARK = ".hidden"   # 目录里的忽略清单（gitignore 语法），命中的条目不进客户端
+DIRLIST_MARK = ".dirlist"  # 目录里的排序表：列在前的子目录排前面，没提到的按原序往后
 VIEW_NAMES = ("dsplistview", "dspview", "bufview")   # 与前端 VIEWS 白名单一致
 
 
@@ -1000,6 +1002,32 @@ def _hidden_by(rules, path, isdir):
     return hit
 
 
+# ---- .dirlist：目录级排序表（"哪个目录排在前面"），落盘改顺序，不用改代码 ----
+#   一个目录里的 .dirlist 管这个目录的**子目录**怎么排；列在前的在前，没提到的按原序（字母序）往后。
+#   语法：# 注释、空行忽略、一行一个子目录名，支持 * ? 通配（fnmatch，大小写敏感）。
+#   **不支持 ! 反选**：这里表达的是"优先级"，一条规则只提供名次，提供不了"取消名次"。
+#   只管子目录：文件（.json 内容条目 / .js 源码节点）保持字母序，不参与排序。
+def _dirlist(dirpath):
+    """读一个目录的 .dirlist → 模式列表（按出现顺序 = 优先级）；没有 / 读不出来 = 不干预排序。"""
+    try:
+        with open(os.path.join(dirpath, DIRLIST_MARK), "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, ValueError):
+        return []
+    return [s for s in (raw.strip() for raw in lines) if s and not s.startswith("#")]
+
+
+def _dirlist_sort(dirs, dirpath):
+    """按 .dirlist 给子目录重排；未列出的保持在原有字母序里、排在所有列出的之后。
+
+    用稳定排序（rank 只当作 key），所以没提到的那些彼此之间的相对次序不会被搅乱。
+    """
+    pats = _dirlist(dirpath)
+    if not pats:
+        return dirs
+    return sorted(dirs, key=lambda nd: next((i for i, p in enumerate(pats) if fnmatch.fnmatchcase(nd["name"], p)), len(pats)))
+
+
 def _dir_treenode(dirpath):
     """目录级描述符 $treeNode.json → {text, viewtype}。
 
@@ -1067,7 +1095,8 @@ def _content_tree(dirpath, prefix, rules=()):
             else:
                 node["stages"] = item["stages"]
             files.append(node)
-    return dirs + files
+    # 子目录按 .dirlist 重排（没提到的保持字母序、排在后面）；文件维持字母序。
+    return _dirlist_sort(dirs, dirpath) + files
 
 
 def _flatten_files(nodes, out):

@@ -1,0 +1,4 @@
+# Server启动时枚举系统音频接口并写入System Audio Device文件 (.sad)
+# 每设备一个(.sad)
+# 纯文本格式即可，前端会调用srcview渲染
+

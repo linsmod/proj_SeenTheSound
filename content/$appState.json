@@ -43,8 +43,7 @@
       "content/Buffers/spec.raw.js",
       "content/Buffers/wave.pcm.js",
       "content/Views/bufview.js",
-      "content/Views/dspeditview.js",
-      "content/My Moduels/"
+      "content/Views/dspeditview.js"
     ],
     "panels": {
       "center": {
@@ -62,10 +61,9 @@
               "content/Views/textview.js#srcview",
               "content/Views/dspeditview.js",
               "content/Views/bufview.js#bufview",
-              "content/My Moduels/",
-              "content/My Moduels/InputSwitch.json"
+              "content/My Modules/"
             ],
-            "active": "content/My Moduels/",
+            "active": "content/My Modules/",
             "size": 1
           }
         ],
