@@ -41,7 +41,6 @@
       "content/Views/dspeditview.js",
       "content/UIControls/",
       "content/Devices/",
-      "content/Functions/",
       "content/Captures/"
     ],
     "panels": {
@@ -59,9 +58,7 @@
               "content/Buffers/wave.pcm.js",
               "content/Devices/",
               "content/My Modules/",
-              "content/Captures/mic.cap",
-              "content/Functions/DbLevel.js",
-              "content/Captures/tone440.cap"
+              "content/Functions/DbLevel.js"
             ],
             "active": "content/Devices/",
             "size": 1

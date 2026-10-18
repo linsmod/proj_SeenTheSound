@@ -1183,7 +1183,13 @@ get: () => spec.dst[spec.key],
     let gateOptOn = false;   // 顶栏选择器里 gate 项是否已放开（避免每条 SSE 消息都去查 DOM）
     function connectSSE() {
         const es = new EventSource('/stream');
-        es.onopen = () => { isRunning = true; lastTs = 0; statusEl.textContent = '接收中'; };
+        // 连上 / 重连都广播一遍：采集绑定是服务器运行时状态（进程重启就回到默认），
+        // 页面这边只在启动时拉过一次 /api/devices —— 服务器重启后树/设备表的 ● 标记
+        // 全是陈旧的。SSE 重连 = "服务器那边可能变过"的唯一可靠信号，听到就重问。
+        es.onopen = () => {
+            isRunning = true; lastTs = 0; statusEl.textContent = '接收中';
+            window.dispatchEvent(new Event('devices-changed'));
+        };
         es.onmessage = (ev) => {
             const msg = JSON.parse(ev.data);
             if (msg.err) { statusEl.textContent = '❌ ' + msg.err; isRunning = false; return; }

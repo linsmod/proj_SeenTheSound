@@ -67,6 +67,17 @@
         levelES = null;
     }
 
+    // 采集绑定变了（本视图切换 / 树右键切换 / 服务器重启后 SSE 重连）→ 已打开的设备表
+    // 自己重拉重画，● 标记不用等用户再点一次。事件 detail.source = 发出方自己，
+    // 自己发的（refresh/切换处理器已经自己 load+draw 过）就跳过，别画两遍。
+    window.addEventListener('devices-changed', (ev) => {
+        const src = ev.detail && ev.detail.source;
+        for (const inst of INSTANCES) {
+            if (inst === src || typeof inst.refresh !== 'function') continue;
+            inst.refresh();
+        }
+    });
+
     // 样式只注一次：这是视图文件，不该反过来要求页面 CSS 记得我
     (function injectCss() {
         if (document.getElementById('lvl-css')) return;
@@ -125,6 +136,13 @@
             if (p.token !== tok) return;      // 期间标签被重挂 / 关掉 → 这次渲染作废
             INSTANCES.add(inst);
             ensureLevels();                   // 订阅电平流：服务端首个订阅者到来才开设备流
+            // 广播驱动的自刷新（devices-changed 的监听器调它；自己发的广播走 detail.source 跳过）
+            inst.refresh = async () => {
+                const d2 = await load();
+                if (p.token !== tok) return;
+                data = d2;
+                draw();
+            };
 
             // 画一屏。data 是最近一次 load()/switchTo() 的结果，切换成功后重新拉一遍再画。
             const draw = () => {
@@ -134,9 +152,13 @@
                 const head = document.createElement('div');
                 head.className = 'vtools';
                 const refresh = btn('重新枚举', '再问一次系统当前的设备清单（插拔过硬件后用）');
-                // 顺带广播 devices-changed：左栏树里的设备虚拟叶子（dsp-lab.html refreshDevices）
-                // 听到后重拉一遍 —— 两个入口看同一份运行时状态，这里动了树要跟着变。
-                refresh.onclick = async () => { data = await load(); window.dispatchEvent(new Event('devices-changed')); draw(); };
+                // 广播 devices-changed（带 source=本实例）：树里的设备叶子重建，别的设备表实例
+                // 自刷；本实例已经 load+draw 过，监听器按 detail.source 跳过自己。
+                refresh.onclick = async () => {
+                    data = await load();
+                    draw();
+                    window.dispatchEvent(new CustomEvent('devices-changed', { detail: { source: inst } }));
+                };
                 head.appendChild(refresh);
 
                 // 当前采集会话绑的是谁 —— 这是"设备"和"采集"分开的那个接缝，得说清楚。
@@ -221,16 +243,18 @@
                         b.disabled = true; b.textContent = '切换中 …';
                         const r = await switchTo(d.index);
                         // 切换完重新问一遍：current 由后端说了算，不在页面里自己猜。
-                        // 广播 devices-changed：树里的 ● 当前设备标记由 dsp-lab.html 重建树来刷新。
+                        // 顺序有讲究：先 draw 再插提示行 —— 反过来会被 draw() 整个冲掉
+                        //（那行"已切到设备"以前从来没显示出来过）。广播带 source=本实例，
+                        // 树标记重建、别的设备表实例自刷，本实例不重画。
                         data = await load();
-                        window.dispatchEvent(new Event('devices-changed'));
+                        draw();
                         const note = document.createElement('div');
                         note.className = 'tpl-empty';
                         note.textContent = (r && r.ok)
                             ? '已切到设备 #' + d.index + '（' + d.name + '）'
                             : '切换失败：' + ((r && r.error) || '未知原因');
                         host.insertBefore(note, host.firstChild);
-                        draw();
+                        window.dispatchEvent(new CustomEvent('devices-changed', { detail: { source: inst } }));
                     };
                     td.appendChild(b);
                 }

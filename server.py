@@ -211,6 +211,19 @@ class Capture:
         """开一条输入流。成功返回 True；失败只记 err 不抛 —— 设备/驱动问题要能显示到页面上。"""
         try:
             import sounddevice as sd
+            if device is None:
+                # None = 系统默认输入。**当场解析成具体索引再开**：PortAudio 开流那一刻
+                # 绑定就定死了（OS 默认之后再变，这条流也不跟着变），self.device 记下
+                # 真实绑的那台，/api/devices 才能上报真相 —— 不然页面只能拿 "current=null"
+                # 去"猜 OS 默认是哪台"，服务器重启后列表标记就没了依据。
+                # 注意**不能**拿 sd.default.device[1]：那是裸的默认输入索引，实测在这台
+                # 机器上指向一个没有输入声道的设备（MME #3）——照它开流就是
+                # "Invalid number of channels [-9998]"，主采集直接起不来。
+                # query_devices(kind='input') 才是"真的有输入的默认设备"，两者不一致时以后者为准。
+                try:
+                    device = int(sd.query_devices(kind="input")["index"])
+                except Exception:
+                    device = None             # 系统没配默认输入：维持 None，让 err 去说话
             self._stream = sd.InputStream(
                 samplerate=self.fs, channels=1, dtype="float32",
                 blocksize=1024, device=device, callback=self._cb)
@@ -899,7 +912,13 @@ def _devices():
         import sounddevice as sd
         apis = sd.query_hostapis()
         raw = sd.query_devices()
-        default_in = sd.default.device[1]
+        # 默认输入的"真身"：default.device[1] 是裸索引，可能指向没有输入声道的设备
+        #（本机就指向 MME #3），那种设备根本进不了下面的输入清单 → default 全 false，
+        # 页面的 ● 兜底标记失效。query_devices(kind='input') 给的是真有输入的那台。
+        try:
+            default_in = int(sd.query_devices(kind="input")["index"])
+        except Exception:
+            default_in = sd.default.device[1]
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}", "devices": []}
     out = []
@@ -1064,8 +1083,13 @@ class LevelsMonitor:
                 continue
             snap = {"ok": True, "devices": []}
             with self.lock:
-                for idx, a in self.acc.items():
-                    if a[1] > 0:
+                # 打不开的设备也要在快照里占一行（db=null + err）：缺席 = 页面上那格
+                # 永远停在"还没有数据"，用户不知道是没声还是流没起来。
+                for idx in sorted(set(self.acc) | set(self.errs)):
+                    if idx < 0:
+                        continue                  # -1 = 全局枚举失败的哨兵，不当设备号发
+                    a = self.acc.get(idx)
+                    if a is not None and a[1] > 0:
                         db = float(20.0 * np.log10(np.sqrt(a[0] / a[1]) + 1e-12))
                         pdb = float(20.0 * np.log10(a[2] + 1e-12))
                     else:
@@ -1076,9 +1100,10 @@ class LevelsMonitor:
                         "peakDb": None if pdb is None else round(pdb, 1),
                         "err": self.errs.get(idx, ""),
                     })
-                    a[0] = 0.0
-                    a[1] = 0
-                    a[2] = 0.0
+                    if a is not None:
+                        a[0] = 0.0
+                        a[1] = 0
+                        a[2] = 0.0
                 self.last_snap = snap
                 subs = list(self.subs)
             for q in subs:
