@@ -17,11 +17,9 @@
       "content/My Modules/untitled-5.json",
       "content/My Modules/untitled-6.json",
       "content/My Modules/untitled-9.json",
-      "content/My Modules/untitled-2.json",
-      "content/Modules/input.json"
+      "content/My Modules/untitled-2.json"
     ],
     "shots": {
-      "content/Modules/input.json": "/api/shots/content_Modules_input.png",
       "content/My Modules/YES.json": "/api/shots/content_My_Modules_untitled-3.png",
       "content/My Modules/untitled-11.json": "/api/shots/content_My_Modules_untitled-11.png",
       "content/My Modules/untitled-2.json": "/api/shots/content_My_Modules_untitled-2.png",
@@ -43,12 +41,12 @@
       "content/Functions/Id.js",
       "content/Functions/TopK.js",
       "content/Views/dspeditview.js",
-      "content/My Modules/",
       "content/Devices/",
       "content/CapSessions/",
       "content/Captures/",
       "content/Decoders/",
-      "content/Buffers/"
+      "content/My Modules/",
+      "content/Modules/"
     ],
     "panels": {
       "center": {
@@ -67,9 +65,13 @@
               "content/CapSessions/",
               "content/Buffers/gate.grid.js",
               "content/CapSessions/capSession0",
-              "content/Buffers/sfm.matrix.js"
+              "content/Buffers/sfm.matrix.js",
+              "content/Modules/input.json",
+              "content/Functions/Id.js",
+              "content/My Modules/Hello.json",
+              "content/Functions/ChromaProj.js"
             ],
-            "active": "content/CapSessions/",
+            "active": "content/CapSessions/capSession0",
             "size": 1
           }
         ],
@@ -95,7 +97,7 @@
       "content/My Modules/untitled-2.json": "wave",
       "content/My Modules/untitled.json": "line"
     },
-    "input": "sfm.matrix",
+    "input": "capSession0/sfm.matrix",
     "viewstate": [
       {
         "res": "content/My Modules/db-level.json",

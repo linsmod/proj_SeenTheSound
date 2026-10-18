@@ -633,8 +633,9 @@
                 && ((DIR_KEY_RE.test(d) && d !== 'content/')
                     || isSrcFileKey(d)));
         }
-        // 链输入源：只认注册表里有的（Buffers 注册表在页面脚本区已就绪）
-        if (typeof raw.input === 'string' && window.Buffers && Buffers.get(raw.input)) v.input = raw.input;
+        // 链输入源：只认会话命名空间（capSessionN/spec.fft）。基缓冲写法由线下转换器搬过，
+        // 这里不再兼容 —— 只判 id 形态（bufIdOk），会话表可能还没读出来，别把好值丢掉。
+        if (typeof raw.input === 'string' && bufIdOk(raw.input)) v.input = raw.input;
         // 各面板的标签：center 收 content/ 下的路径（文件或目录），right 只收这一份存档认得的条目 id。
         // 去重 + 截断都做一遍（存档是手写 / 老版本产的，形态不可信）；active 落空就退回第一个。
         // 截断保**尾部**：新标签追加在尾部，保头部会在超限时丢掉刚打开的标签（active 跟着丢 → 还原错位）
@@ -905,7 +906,8 @@
     }
     // 从（已消毒的）视图存档恢复输入源选择；选择器 DOM 还没建好时只摆状态，initInputSel 会照它摆 UI
     function restoreInput() {
-        const want = (DOC.view && window.Buffers && Buffers.get(DOC.view.input)) ? DOC.view.input : null;
+        // 会话命名空间也认（capSession0/spec.fft）：bufOf 会在会话被删/派生关掉时返回 null
+        const want = (DOC.view && bufOf(DOC.view.input)) ? DOC.view.input : defaultInputId();
         if (!want || want === inputSrc) return;
         const cur = document.querySelector(`#inputSel option[value="${want}"]`);
         if (cur && cur.disabled) return;      // 存的是 gate 但这次 --no-gate → 保持现状
@@ -1050,7 +1052,8 @@
 
     // 算一列（绝对下标 idx）：取输入 → DSPRun → 夹紧写回 ch.out
     function runColumn(ch, idx) {
-        const b = Buffers.get(chartSrcOf(ch.stages));
+        // 源没了（会话被删 / 那一项派生被勾掉）就回落默认基缓冲：图还在滚，别整条链停摆
+        const b = bufOf(chartSrcOf(ch.stages)) || Buffers.get('sfm.matrix');
         // 有效通道数：vec12 源 = 12；spec.raw 这类 num[] 源 = 当前 bin 数（INPUT 变长，chroma-proj 消费）
         const len = (b.binLen ? Math.min(b.binLen(), b.channels) : b.channels) || b.channels;
         const inp = new Float64Array(len);           // 旧实现工作区是 Float64，保持同一精度路径
@@ -1226,7 +1229,7 @@ get: () => spec.dst[spec.key],
             const src = srcBufOf(ch.stages);
             const inst = (ch.proc && ch.proc.instances[idx]) || null;
             const sp = inst && inst.lastSpec;
-            const sb = Buffers.get(chartSrcOf(ch.stages));
+            const sb = bufOf(chartSrcOf(ch.stages));
             const dims = (sp && sp.dims) || (sb && sb.dims && sb.dims[0] ? [sb.dims[0]] : null);
             return {
                 input: Array.from({ length: SFM_PC }, (_, pc) => src[pc * CHART_N + chartWrite]),
@@ -1279,22 +1282,50 @@ get: () => spec.dst[spec.key],
     // 三个 vec12 源同布局同值域，链和画布完全不感知换了源；写入点在各缓冲模块的 writeColumn，
     // 页面只负责列节拍（Buffers.writeColumn）与随流分发（Buffers.onMessage）。
     const bufEnv = { freqData: null, pcBins: null, span: SFM_SPAN, winK: 10 };   // 列节拍的求值上下文（winK 随滑杆同步）
-    let inputSrc = 'sfm.matrix';       // 由视图存档恢复（initInputSel）；chooseInput() 改
-    const inputBuf = () => (Buffers.get(inputSrc) || Buffers.get('sfm.matrix')).buf;
+    let inputSrc = '';                 // 由视图存档恢复（initInputSel）；chooseInput() 改。空 = 还没定，用默认会话
+    // 默认输入：默认会话（capsOf 一定有的 capSession0）的矩阵那块。输入源**只认会话写法**，
+    // 所以默认值也得是命名空间的 —— 不能再写 'sfm.matrix' 这种基缓冲 id。
+    const defaultInputId = () => capBufferId(capsOf()[0].id, 'sfm.matrix');
+    /* 缓冲 id → 缓冲对象。**只认会话命名空间**：capSession1/spec.fft
+     * （≡ 基缓冲 spec.fft 那一块；服务端还没按会话分叉，数据是同一块）。
+     * 为什么从 id 反解、不另维护一张"会话缓冲表"：会话是视图状态（可增删），
+     * 手抄一张表就得跟着增删同步，漏一次就是"选得到、跑起来没数据"。
+     * 会话不在、或那一项派生被勾掉 → **返回 null，不静默回落**到基缓冲：
+     * 回落会让图看起来有数据，而它其实不该有。调用方各自决定兜底（runColumn 才回默认）。
+     * 基缓冲 id（'spec.fft' 这种旧写法）在这里**一律不认** —— 存量数据由线下转换器
+     * （tools/conv-input-src.js）搬成会话写法，运行期不留第二套口径。 */
+    const CAP_BUF_RE = /^(capSession\d+)\/(.+)$/;
+    function bufOf(id) {
+        if (id == null || id === '') return null;
+        const m = CAP_BUF_RE.exec(String(id));
+        if (!m) return null;                 // 基缓冲 id 不算输入源（见上：只有会话写法才认）
+        const cap = capOf(m[1]);
+        if (!cap) return null;
+        const d = CAP_DERIVES.find((x) => x.buffer === m[2]);
+        if (!d || (cap.derives && cap.derives[d.key] === false)) return null;
+        return Buffers.get(m[2]);
+    }
+    // 只判"这个 id 形态认不认识"：读存档时用，不要求会话表已就位（存档可能先于会话被读出）
+    function bufIdOk(id) {
+        if (!window.Buffers) return false;
+        const m = CAP_BUF_RE.exec(String(id == null ? '' : id));
+        return !!m && !!Buffers.get(m[2]);
+    }
+    const inputBuf = () => (bufOf(inputSrc) || Buffers.get('sfm.matrix')).buf;
     // 每张图自己的源：链里**第一个启用**的 input 级声明 p.src（Input.js）；
     // 没写 input 级 / src 非法 → 回落全局默认（顶栏选择器）。取数仍归页面：runColumn 按它喂数。
     function chartSrcOf(stages) {
         for (const s of (stages || [])) {
             if (s.on === false || s.id !== 'input') continue;
             const v = s.p && s.p.src;
-            if (Buffers.get(v)) return v;
+            if (bufOf(v)) return v;
         }
-        return inputSrc;
+        return inputSrc || defaultInputId();
     }
-    const srcBufOf = (stages) => Buffers.get(chartSrcOf(stages)).buf;
+    const srcBufOf = (stages) => (bufOf(chartSrcOf(stages)) || Buffers.get('sfm.matrix')).buf;
     // 某个源的窗口序基准线（现算现用：12×250 一次循环，自检跑十几遍也无所谓）
     function linesOf(srcId) {
-        const src = (Buffers.get(srcId) || Buffers.get('sfm.matrix')).buf;
+        const src = (bufOf(srcId) || Buffers.get('sfm.matrix')).buf;
         const out = newWindowBuf(CHART_N);
         for (let pc = 0; pc < SFM_PC; pc++) {
             const base = pc * CHART_N;
@@ -1556,6 +1587,7 @@ get: () => spec.dst[spec.key],
         caps.push(c);
         viewAutoSave();
         buildTree();
+        refreshInputOptions();          // 多了一条会话 = 多了一批可选缓冲（顶栏 + 各编辑器的源清单）
         return c;
     }
     function deleteCapSession(id) {
@@ -1572,12 +1604,16 @@ get: () => spec.dst[spec.key],
         if (SLOT.right.panes.has(key)) centerClose(key, SLOT.right);
         buildTree();
         refreshDirty();
+        refreshInputOptions();          // 它派生的那几块缓冲 id 消失了：源清单要跟着收
     }
     function updateCapSession(id, patch) {
         const c = capOf(id);
         if (!c) return false;
+        const touched = !!patch && Object.prototype.hasOwnProperty.call(patch, 'derives');
         Object.assign(c, patch);
         viewAutoSave();
+        // 派生开关改了 = 可选的缓冲 id 变了（勾上多一份、取消少一份）：源清单重解析
+        if (touched) refreshInputOptions();
         return true;
     }
     // 启用某会话 = 把服务端采集源切到它的设备/增益（/api/capture 就地换流，SSE 不断）。
@@ -4842,24 +4878,47 @@ get: () => spec.dst[spec.key],
     // 换源 = 换 inputBuf() 指向：三个源同布局同值域，画布接着滚，链和自检全部无感。
     // 选择跟项目走（视图存档 v.input）—— 它决定"这些图画的是什么"，不是这台机器的偏好。
     function chooseInput(id) {
-        if (!Buffers.get(id) || id === inputSrc) return;
+        // 认会话命名空间（capSession0/spec.fft）；会话没了/派生关掉 → bufOf 给 null，这次不换
+        if (!bufOf(id) || id === inputSrc) return;
         inputSrc = id;
         viewOf().input = id;
         sfmFillLines();          // 自检基准线立刻跟上来，别等下一帧
         viewAutoSave();
     }
     function enableGateOption() {
-        const o = document.querySelector('#inputSel option[value="gate.grid"]');
-        if (o) o.disabled = false;      // 流里见到 gate 字段（GATE_ENABLED）才有真数据
+        // 流里见到 gate 字段（GATE_ENABLED）才有真数据：基缓冲与**每条会话派生的那份**一起放开
+        for (const o of document.querySelectorAll('#inputSel option')) {
+            if (/(^|\/)gate\.grid$/.test(o.value)) o.disabled = false;
+        }
         try { syncEditors(false); } catch (e) {}   // 编辑器里的 InputSourcePicker 也重解析 options（gate 从置灰到放开）
     }
-    // InputSourcePicker 的选项 hook：页面把源清单（含可用性）声明给控件库 —— 控件不认识 /api/sources，只认这个。
-    // 收 role=input 的全部（含 spec.raw 变长源，标注区分）；顶栏全局选择器仍只认 vec12（全局默认必须 12 通道）
-    window.dspInputSources = () => Buffers.all().filter((b) => b.role === 'input').map((b) => ({
-        v: b.id,
-        t: b.label + (b.inputShape === 'vec12' ? '' : '（变长）'),
-        disabled: !!(b.avail && !b.avail()),
-    }));
+    /* InputSourcePicker 的选项 hook：页面把源清单（含可用性）声明给控件库 —— 控件不认识 /api/sources，只认这个。
+     *
+     * 主段是**会话派生的缓冲**：capSession0/spec.fft 这样写。链的 input 级选的就是"吃哪一路采集"，
+     * 而采集归会话 —— 所以选项按会话列，值带命名空间（与存档、与 capSession 卡里列出的 id 同一个写法）。
+     * 次段保留**基缓冲**（spec.fft 这种旧写法）：老存档里 p.src 就是它，删掉会让存量链静默改源；
+     * 数据上两者是同一块环（服务端还没按会话分叉），所以并存不会出现"选哪个值不一样"。
+     * 顺序：会话在前 —— 那才是推荐写法；基缓冲垫底，标注清楚。 */
+    window.dspInputSources = () => {
+        const out = [];
+        const seen = new Set();
+        for (const c of capsOf()) {
+            for (const d of CAP_DERIVES) {
+                if (c.derives && c.derives[d.key] === false) continue;
+                const b = Buffers.get(d.buffer);
+                if (!b || b.role !== 'input') continue;       // wave.pcm 不是链输入
+                const v = capBufferId(c.id, d.buffer);
+                if (seen.has(v)) continue;
+                seen.add(v);
+                out.push({
+                    v,
+                    t: `${c.id} · ${d.label}${b.inputShape === 'vec12' ? '' : '（变长）'}`,
+                    disabled: !!(b.avail && !b.avail()),
+                });
+            }
+        }
+        return out;
+    };
     // OpPicker 的选项 hook：把 OPS 注册表摊成"按 category 分组"的选项（◇ = plain/sink，⧉ = vector）。
     // 与 dspInputSources 同一个套路 —— 控件不认识算子，只认这个 hook；编辑器卡头"换算子"与
     // 「+」插入一级弹的是同一份清单（同一个 GroupedMenu 浮层），两边永远一致。
@@ -4872,31 +4931,53 @@ get: () => spec.dst[spec.key],
             title: op.description || '',
         };
     });
-    async function initInputSel() {
+    let inputMeta = null;          // /api/sources 的缓存：只取一次，之后加会话/改派生就地重摆选项
+    // 把源清单摆进顶栏选择器。加会话、勾/取消派生、删会话都会调到 —— 选项必须跟着会话走，
+    // 否则"取消了派生，下拉里还列着它"，选下去 bufOf 给 null 变成静默不换（最坏的那种 bug）。
+    function fillInputSel() {
         const sel = document.getElementById('inputSel');
-        let meta = null;
-        try { meta = await (await fetch('/api/sources', { cache: 'no-store' })).json(); } catch (e) { /* 清单拿不到就只剩占位，不挡主流程 */ }
-        // 对账（Buffers 迁移第 2 步）：服务端目录 ↔ 客户端缓冲注册表，对不上 = 有人改了单边
-        if (meta && window.Buffers) {
-            const sids = new Set((meta.sources || []).map((s) => s.id));
-            for (const b of Buffers.all()) if (!sids.has(b.id)) console.warn('[meta] 缓冲', b.id, '不在 /api/sources 清单里');
-            for (const s of (meta.sources || [])) if (!Buffers.get(s.id)) console.warn('[meta] /api/sources 的', s.id, '没有对应缓冲模块');
-        }
-        // 先恢复存档里的选择（保存的时候 gate 可能还开着，这次启动 --no-gate → 回落 SFM）
-        inputSrc = (DOC.view && Buffers.get(DOC.view.input)) ? DOC.view.input : 'sfm.matrix';
-        for (const s of ((meta && meta.sources) || [])) {
-            if (s.shape !== 'vec12' || !Buffers.get(s.id)) continue;   // wave.pcm 喂不进链；没注册的 id 不进选择器
+        if (!sel) return;
+        sel.textContent = '';
+        const add = (v, t, disabled) => {
             const o = document.createElement('option');
-            o.value = s.id;
-            o.textContent = s.label;
-            const b = Buffers.get(s.id);
-            if (b.avail && !b.avail()) o.disabled = true;              // --no-gate 的 gate 置灰
+            o.value = v; o.textContent = t;
+            if (disabled) o.disabled = true;
             sel.appendChild(o);
+        };
+        // 会话派生的在前（推荐写法）：全局默认也必须 12 通道，变长源不进这里
+        for (const c of capsOf()) {
+            for (const d of CAP_DERIVES) {
+                if (c.derives && c.derives[d.key] === false) continue;
+                const b = Buffers.get(d.buffer);
+                if (!b || b.inputShape !== 'vec12') continue;
+                add(capBufferId(c.id, d.buffer), `${c.id} · ${d.label}`, !!(b.avail && !b.avail()));
+            }
         }
+        // 没有"基缓冲垫底"这一段了：输入源只有会话写法。存量的基缓冲 id 由
+        // tools/conv-input-src.js 线下搬过；没搬的会在 bufIdOk 那一步被丢掉、回落默认会话，
+        // 而不是在这里又长出一套旧选项。
         const cur = sel.querySelector(`option[value="${inputSrc}"]`);
-        if (!cur || cur.disabled) { inputSrc = 'sfm.matrix'; }
+        if (!cur || cur.disabled) inputSrc = defaultInputId();   // 存档里那条会话没了/派生关了 → 回默认会话
         sel.value = inputSrc;
-        sel.addEventListener('change', () => chooseInput(sel.value));
+    }
+    // 会话表/派生变了之后：顶栏与各编辑器的源清单一起重解析
+    function refreshInputOptions() {
+        fillInputSel();
+        try { syncEditors(false); } catch (e) {}
+    }
+    async function initInputSel() {
+        try { inputMeta = await (await fetch('/api/sources', { cache: 'no-store' })).json(); } catch (e) { /* 清单拿不到就只剩占位，不挡主流程 */ }
+        // 对账（Buffers 迁移第 2 步）：服务端目录 ↔ 客户端缓冲注册表，对不上 = 有人改了单边
+        if (inputMeta && window.Buffers) {
+            const sids = new Set((inputMeta.sources || []).map((s) => s.id));
+            for (const b of Buffers.all()) if (!sids.has(b.id)) console.warn('[meta] 缓冲', b.id, '不在 /api/sources 清单里');
+            for (const s of (inputMeta.sources || [])) if (!Buffers.get(s.id)) console.warn('[meta] /api/sources 的', s.id, '没有对应缓冲模块');
+        }
+        // 先恢复存档里的选择（保存的时候 gate 可能还开着，这次启动 --no-gate → 回落 SFM）。
+        // 会话命名空间也认：capSession0/spec.fft（bufOf 会在会话没了/派生关掉时给 null）
+        inputSrc = (DOC.view && bufOf(DOC.view.input)) ? DOC.view.input : defaultInputId();
+        fillInputSel();
+        document.getElementById('inputSel').addEventListener('change', (ev) => chooseInput(ev.target.value));
     }
     initInputSel();
     // 全局播放控制

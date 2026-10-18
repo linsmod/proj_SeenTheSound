@@ -27,8 +27,11 @@ registerFunction({
   category: '输入',
   tags: '输入 input source 源 选择',
 
+  // src 的取值是**会话派生的缓冲 id**（capSession0/spec.fft 这种），由页面按会话表现算；
+  // 默认留空 = 跟随顶栏的全局默认源（也是会话写法）。这里不能写死某个基缓冲 id ——
+  // 那等于把"哪一路采集"钉在算子里，而采集归会话。
   paramSchema: [
-    { name: 'src', label: '输入源', type: 'select', def: 'sfm.matrix',
+    { name: 'src', label: '输入源', type: 'select', def: '',
       control: { type: 'InputSourcePicker' } },
   ],
 
