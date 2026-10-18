@@ -513,9 +513,16 @@
     }
     function isDspFile(file) { return dirOf(file) === DIR_DSP; }
     function isCmpvFile(file) { return typeof file === 'string' && file.endsWith('.cmpv'); }   // 对比视图
+    // 编辑器的 pane key 与其它视图**同一种东西**：content/ 下的路径（content/My dsps/<id>.json）。
+    // 以前它装的是裸 id，于是同一份 pane.key 在两个槽位里有两种含义 —— 存档、树选中态、重命名、
+    // 标签摘除各自要翻译一遍，是那堆 if/else 的来源。现在只有一种含义。
+    // 文档模型内部（DOC.charts / drafts）暂时还以 id 索引（第 5 步才拆），所以留这两个翻译口。
+    const editKeyOf = (id) => DIR_DSP + id + '.json';
+    // 老存档里的右栏标签写的是裸 id：不是路径的就当成 id 补上路径，迁移在 restoreRight 里一次性做
+    const editIdOf = (key) => (isDspFile(key) ? stemOf(key) : key);
     // 各面板的标签状态：面板名 → { tabs: 打开顺序, active: 活跃那个 }。
-    //   center（内容面板）的 key = content/ 下的路径（文件或目录）；right（编辑器）的 key = 条目 id。
-    // 两个槽位同一种形状（存档键沿用 center / right，与代码里的 SLOT.mid / SLOT.right 一一对应）
+    //   两个槽位的 key 现在都是 content/ 下的路径，形状与口径完全一致。
+    // 存档键沿用 center / right（与代码里的 SLOT.mid / SLOT.right 一一对应）。
     function emptyPanels() { return { center: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 }, right: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 } }; }
     // expanded：目录的展开清单（目录默认收起，只记展开的）；paused/shots/panels 同理，都是视图状态
     function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: 'sfm.matrix' }; }
@@ -552,7 +559,9 @@
         // isFileKey 留着（纯形态判定，不查清单）：存档里指向已被删掉的文件的标签宁可留着，
         // 视图里显示读不到也比刷新就把用户的标签清光强。
         const pathOk = (k) => typeof k === 'string' && (isFileKey(k) || Resources.has(k) || (DIR_KEY_RE.test(k) && k !== CONTENT_ROOT));
-        const idOk = (k) => typeof k === 'string' && set.has(k);
+        // 右栏白名单：set 里是条目 id，老存档里写的是裸 id、现在写的是路径 —— editIdOf 两边都收。
+        // （不做归一：归一在 restoreRight 里做一次，白名单只管认。）
+        const idOk = (k) => typeof k === 'string' && set.has(editIdOf(k));
         const pIn = (raw.panels && typeof raw.panels === 'object') ? raw.panels : null;
         const cIn = (pIn && pIn.center && typeof pIn.center === 'object') ? pIn.center : null;
         const rIn = (pIn && pIn.right && typeof pIn.right === 'object') ? pIn.right : null;
@@ -731,6 +740,8 @@
     // drafts: id → { d: 该格的深拷贝, base: 克隆那一刻 DOC 的快照 JSON }
     //   按需建（没点过的格子不占内存）、切换目标不清（在 ② ③ 之间来回切，两边改动各自留着）
     //   每份草稿连各级 p 都是新对象 —— 右栏永远碰不到 DOC 里的原始对象
+    // 键是 **id**（文档模型的身份），不是 pane key：这一层还没拆，id 是 drafts / DOC.charts 的索引。
+    // 调用方（标签脏点、编辑器视图）递进来的是 pane key（路径），由 editIdOf 在这一层翻译一次。
     // 声明放在这里（编辑器初始化之前）：刷新编辑器状态要用 draftDirty() 判断草稿是否脏
     const drafts = new Map();
     let DRAFT = null;             // 当前选中格那一份草稿的引用，省得逐级卡/输入框到处按 id 取
@@ -738,7 +749,9 @@
     // 之后所有编辑代码（dspeditview 的加级/清空/逐级卡、cloneAsNew、saveDoc 写回）
     // 都可以直接当它是数组用，不必各处写 && 兜底 —— 少一个"某处忘了兜"的机会。
     function cloneEntry(e) { return { id: e.id, title: e.title, desc: e.desc, from: e.from, stages: (e.stages || []).map(cloneStage), readonly: !!e.readonly }; }
-    function draftOf(id) {
+    // key 收路径或裸 id 都行：路径是现在的常态，裸 id 是老存档/内部调用，两边等价
+    function draftOf(key) {
+        const id = editIdOf(key);
         let r = drafts.get(id);
         if (!r) {
             const e = entryOf(id);          // 走 entryOf 而不是 DOC.charts：只读的原始输入格也在其中
@@ -750,7 +763,7 @@
         return r;
     }
     function bindDraft() { const r = draftOf(selected()); DRAFT = r ? r.d : null; }
-    function draftDirty(id) { const r = drafts.get(id || selected()); return !!r && entryJson(r.d) !== r.base; }
+    function draftDirty(key) { const r = drafts.get(editIdOf(key || selected())); return !!r && entryJson(r.d) !== r.base; }
     function pendingIds() { const out = []; for (const id of drafts.keys()) if (draftDirty(id)) out.push(id); return out; }
 
     const chartCount = CHART_N;   // 固定满窗（滚动示波器式，与主面板一致）
@@ -2300,7 +2313,7 @@ get: () => spec.dst[spec.key],
                 const tabs = take(gi && gi.tabs);
                 if (!tabs.length) continue;                       // 空组不还原（空组本来就会被撤掉）
                 const g = newGroup(tabs);
-                g.active = tabs.indexOf(gi.active) >= 0 ? gi.active : tabs[0];
+            g.active = tabs.indexOf(norm(gi.active || '')) >= 0 ? norm(gi.active || '') : tabs[0];
                 g.size = (Number.isFinite(gi.size) && gi.size > 0.15 && gi.size < 1.85) ? gi.size : 1;
                 gs.push(g);
             }
@@ -2339,11 +2352,14 @@ get: () => spec.dst[spec.key],
         else if (pr && Array.isArray(pr.tabs)) src = [{ tabs: pr.tabs, active: pr.active, size: 1 }];
         else if (Array.isArray(legacyTabs) && legacyTabs.length) src = [{ tabs: legacyTabs, active: '', size: 1 }];
         const groups = [];
+        // 存档迁移：老版本右栏标签写的是裸 id（'untitled-3'），现在统一是路径。两种都收，
+        // 裸 id 在这里补成路径 —— 只此一处，之后右栏标签与内容面板标签同一种形态。
+        const norm = (k) => (isDspFile(k) ? k : editKeyOf(k));
         for (const gi of (src || [])) {
-            const raw = take(gi && gi.tabs);
+            const raw = take(gi && gi.tabs).map(norm);
             if (!raw.length) continue;
-            // charts 还没从磁盘合进来时 entryOf 认不出这些 id —— 先原样收下，等 pruneTabs 再清
-            const tabs = DOC.charts.length ? raw.filter((id) => !!entryOf(id)) : raw;
+            // charts 还没从磁盘合进来时 entryOf 认不出这些 key —— 先原样收下，等 pruneTabs 再清
+            const tabs = DOC.charts.length ? raw.filter((k) => !!entryOf(editIdOf(k))) : raw;
             if (!tabs.length) continue;
             const g = newGroup(tabs);
             g.active = tabs.indexOf(gi.active) >= 0 ? gi.active : tabs[0];
@@ -2648,26 +2664,19 @@ get: () => spec.dst[spec.key],
         const c = DOC.charts.find((x) => x.id === oldStem);
         if (c) c.id = newStem;
         if (drafts.has(oldStem)) { drafts.set(newStem, drafts.get(oldStem)); drafts.delete(oldStem); }
-        // 右栏标签的身份是条目 id：正开着它 → key / 顺序 / 活跃项 / pane 一起搬过去
-        for (const g of SLOT.right.groups) {
-            const ti = g.tabs.indexOf(oldStem);
-            if (ti >= 0) g.tabs[ti] = newStem;
-            if (g.active === oldStem) g.active = newStem;
+        // 右栏与中栏的标签身份现在都是路径：正开着它就一起搬（哪个槽位开着就改哪个槽位）
+        for (const S of [SLOT.right, center]) {
+            for (const g of S.groups) {
+                const ti = g.tabs.indexOf(oldPath);
+                if (ti >= 0) g.tabs[ti] = newPath;
+                if (g.active === oldPath) g.active = newPath;
+            }
+            const sp = S.panes.get(oldPath);
+            if (sp) { S.panes.delete(oldPath); sp.key = newPath; S.panes.set(newPath, sp); }
         }
-        const ep = SLOT.right.panes.get(oldStem);
-        if (ep) { SLOT.right.panes.delete(oldStem); ep.key = newStem; SLOT.right.panes.set(newStem, ep); }
         if (treeSel.has(oldPath)) { treeSel.delete(oldPath); treeSel.add(newPath); }
         if (treeAnchor === oldPath) treeAnchor = newPath;
         for (const [, p] of center.panes) if (p.sel === oldPath) p.sel = newPath;   // 列表里的选中态跟着改名
-        // 内容面板的标签身份就是路径：正开着它 → key / 顺序 / 活跃项一起搬过去
-        const cp = center.panes.get(oldPath);
-        if (cp) { center.panes.delete(oldPath); cp.key = newPath; center.panes.set(newPath, cp); }
-        // 内容面板的标签身份就是路径：哪一组开着它就改哪一组（顺序与活跃项一起搬）
-        for (const g of center.groups) {
-            const cti = g.tabs.indexOf(oldPath);
-            if (cti >= 0) g.tabs[cti] = newPath;
-            if (g.active === oldPath) g.active = newPath;
-        }
         savePanels();
         const v = viewOf();
         v.paused = v.paused.map((k) => (k === oldPath ? newPath : k));
@@ -3235,24 +3244,22 @@ get: () => spec.dst[spec.key],
     // 「保存」= 把草稿深拷贝回各自 DOC 条目 + 落盘；标签栏 ✕ = 关掉那个标签（脏的先问保存/丢弃/取消）。
     // 与中间面板共用 OPS / buildParams / dspHost，同一条执行路径 —— 右栏只是"另一个编辑入口"。
     // 标签标题取"草稿上的"（有草稿就是正在编辑的标题，跟输入框同步），没草稿才落回条目本身
-    function tabTitle(id) {
-        const r = drafts.get(id);
-        const e = r ? r.d : entryOf(id);
+    // drafts.get 而不是 draftOf：标签条**不该**顺手建一份草稿（每渲一条标签就建一份，内存白涨）
+    function tabTitle(key) {
+        const r = drafts.get(editIdOf(key));
+        const e = r ? r.d : entryOf(editIdOf(key));
         return (e && e.title) || '未命名';
     }
     // 右栏标签条：与内容面板共用同一套 makeTabStrip（右上 ✕ / 中键关闭 / 脏点 / 顺位激活都在那里）
     // 右栏 = 槽位 SLOT.right：标签条与 pane 全部由槽位机制生成（groupTabsOf / layoutGroups），
     // 这里只声明它那一条的**口径**：标题取草稿、脏点看草稿、关之前问人（VIEW_IMPL 里那对钩子）。
-    // 标签 = DOC 条目 id，不是文件路径 —— 所以 editorOpen 显式给 viewer。
+    // key 与内容面板一样是路径，所以 reveal 直接把它自己往树上定位，不用再拼 DIR_DSP。
     SLOT.right.strip = {
         title: tabTitle,
         dirty: draftDirty,
         icon: () => '✎',
-        hint: (id) => id,
-        reveal: (id) => {
-            const file = DIR_DSP + id + '.json';
-            setTreeSel([file]); treeAnchor = file; revealInTree(file);
-        },
+        hint: (key) => key,
+        reveal: (key) => { setTreeSel([key]); treeAnchor = key; revealInTree(key); },
     };
     // 右栏当前那条（= selected）；没有标签时是空串
     const selected = () => SLOT.right.active;
@@ -3261,7 +3268,7 @@ get: () => spec.dst[spec.key],
     // slot 可换成中栏 —— 编辑器不是右栏专属，只是在右栏默认落点。
     function editorOpen(id, slot) {
         if (!entryOf(id)) return;
-        open({ file: id, viewer: 'dspeditview', slot: slot || SLOT.right });
+        open({ file: editKeyOf(id), viewer: 'dspeditview', slot: slot || SLOT.right });
     }
     // 页面 → 视图：编辑器视图实例清单（编辑器可能开在任一槽位，所以两个槽位都扫一遍）
     function editViews() {
@@ -3274,8 +3281,8 @@ get: () => spec.dst[spec.key],
     function syncEditors(rebuild) { for (const vi of editViews()) vi.sync(rebuild); }
     // 当前那条（右栏活跃标签）的编辑器视图：状态位文案只给它
     function currentEditView() {
-        const id = selected();
-        const p = id && SLOT.right.panes.get(id);
+        const key = selected();
+        const p = key && SLOT.right.panes.get(key);
         if (p && p._vi) return p._vi;
         return editViews()[0] || null;
     }
@@ -3325,16 +3332,16 @@ get: () => spec.dst[spec.key],
     // 别的格的待写回状态各有各的位置：卡片上是 ✎、树上是 ✎；右栏在空态时补一句"N 格待写回"当提醒。
     // 成品侧（卡片调参 / 增删格，内存里已生效但磁盘上没有）单独用"未落盘"区分开。
     function refreshDirty() {
-        const sel = selected();
+        const sel = selected();                    // 现在是路径
         const mine = !!sel && draftDirty(sel);
-        const others = pendingIds().filter((id) => id !== sel);
+        const others = pendingIds().filter((id) => editKeyOf(id) !== sel);
         const n = pendingIds().length;
         const unsaved = entryDocJson(DOC) !== lastSaved;      // 成品侧没存进服务端（草稿不算：那是"未保存"）
         const text = storeState === 'error' ? '存盘失败'
             : storeState === 'offline' ? '离线'
             : saving ? '保存中…'
             : !sel ? (n ? `${n} 处待写回` : (unsaved ? '未落盘' : ''))
-            : mine ? `${ordOf(sel)} 未保存` : (unsaved ? '未落盘' : '');
+            : mine ? `${ordOf(editIdOf(sel))} 未保存` : (unsaved ? '未落盘' : '');
         const tip = storeMsg || (mine && others.length
             ? `另有 ${others.length} 处待写回：${others.map(ordOf).join(' ')}`
             : (!sel && n ? '还有未写回的草稿' : ''));
@@ -3371,12 +3378,11 @@ get: () => spec.dst[spec.key],
             if (ok && JSON.stringify(DOC.view) !== sentView) viewAutoSave();
         });
     }
-    // 各面板的标签状态进存档：内容面板照抄，右栏剔除自由草稿（它不是文档条目）。
+    // 各面板的标签状态进存档：两个槽位同一种口径（标签都是路径），照抄即可。
     // 活跃项也一起记：重开时回到上次看到的那一条。
     function savePanels() {
         const v = viewOf();
         if (!v.panels) v.panels = emptyPanels();
-        // 两个槽位同一种形状（{ groups, focus }）—— right 只是标签是条目 id、且不记自由草稿
         v.panels.center = slotArchive(center);
         v.panels.right = slotArchive(SLOT.right);
     }
@@ -3391,15 +3397,15 @@ get: () => spec.dst[spec.key],
         const S = SLOT.right;
         let changed = false;
         for (const g of S.groups) {
-            const left = g.tabs.filter((id) => !!entryOf(id));
+            const left = g.tabs.filter((k) => !!entryOf(editIdOf(k)));
             if (left.length === g.tabs.length) continue;
             changed = true;
-            for (const id of g.tabs) {
-                if (entryOf(id)) continue;
-                const p = S.panes.get(id);
+            for (const k of g.tabs) {
+                if (entryOf(editIdOf(k))) continue;
+                const p = S.panes.get(k);
                 paneDetach(p, S);
                 if (p && p.el && p.el.parentNode) p.el.parentNode.removeChild(p.el);
-                S.panes.delete(id);
+                S.panes.delete(k);
             }
             g.tabs = left;
             if (g.tabs.indexOf(g.active) < 0) g.active = g.tabs[0] || '';
@@ -3410,7 +3416,8 @@ get: () => spec.dst[spec.key],
     }
     // 关编辑器标签前的最后一问（VIEW_IMPL.dspeditview.confirmClose）：干净的直接放行；
     // 脏的问 保存 / 丢弃 / 取消。真正的"关"由 centerRequestClose 在拿到 true 之后做。
-    async function closeEditTab(id) {
+    async function closeEditTab(key) {
+        const id = editIdOf(key);
         if (!id || !entryOf(id) || !draftDirty(id)) return true;
         const pick = await ask({
             title: `${ordOf(id)} 未保存`,
@@ -3538,8 +3545,10 @@ get: () => spec.dst[spec.key],
         drafts.delete(id);
         const fi = FILES.findIndex((it) => stemOf(it.file) === id);
         if (fi >= 0) FILES.splice(fi, 1);
-        if (SLOT.right.panes.has(id)) centerClose(id, SLOT.right);   // 编辑器里开着它 → 那条标签一起关
-        if (center.panes.has(DIR_DSP + id + '.json')) centerClose(DIR_DSP + id + '.json');   // 正开着它 → 连标签一起关
+        // 右栏与中栏的身份都是这条文件的路径：开着就一起关
+        const key = editKeyOf(id);
+        if (SLOT.right.panes.has(key)) centerClose(key, SLOT.right);
+        if (center.panes.has(key)) centerClose(key);
         if (!center.tabs.length) open({ file: DIR_DSP });                                    // 关空了 → 落回「我的图」目录
         postDsp('/api/dsps/' + encodeURIComponent(id + '.json'), 'DELETE');
         buildTree();
