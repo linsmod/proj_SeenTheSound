@@ -62,7 +62,7 @@ python server.py
 | `GET /api/tree` | 扫 `content/` 返回目录树 + 全部 `.json` 条目 —— DSP 页左栏文件树与其索引的唯一来源 |
 | `GET /api/item?path=content/…json` | 按完整相对路径取单个 DSP 文件条目 |
 | `GET/POST/DELETE /api/shots/<name>.png` | 画布快照：GET 取图 / POST 存图（体内 `data:image/png;base64,…`）/ DELETE 删除，落在 `content/Snapshots/` |
-| `GET /api/doc` · `POST /api/doc` | 读取 / 整份写回 `content/ViewState/dsp-lab.json`（图表 + 视图状态） |
+| `GET /api/doc` · `POST /api/doc` | 读取 / 整份写回 `content/ViewState/$dsp-lab.json`（图表 + 视图状态） |
 | `GET /api/templates` · `GET /api/templates/<name>` | 列出 / 读取 `content/Templates/` 下的只读预设 |
 | `GET /api/dsps` · `POST /api/dsps[/<name>]` · `DELETE /api/dsps/<name>` | 列出 / 新建 / 写回 / 删除 `content/My dsps/` 下的「我的图」 |
 | `POST /api/cmpv` · `DELETE /api/cmpv/<name>` | 新建 / 删除对比视图 `content/Compares/<name>.cmpv`（内容为所选 DSP 的路径列表） |
@@ -83,7 +83,7 @@ mySoundZoneGrid/
 │   ├── Templates/          # 出厂预设（只读）
 │   ├── My dsps/            # 我的图（可读写，一个 id 一个 .json）
 │   ├── Snapshots/          # 画布快照 PNG（暂停时落盘，恢复播放时删除）
-│   ├── ViewState/          # dsp-lab.json：DSP 页的图表 + 视图状态
+│   ├── ViewState/          # $dsp-lab.json：DSP 页的图表 + 视图状态
 │   ├── Compares/           # 对比视图（.cmpv）：只记要比哪几条 DSP，打开时按卡片列表渲染
 │   ├── Favorates/          # 预留分类目录
 │   └── Recents/            # 预留分类目录

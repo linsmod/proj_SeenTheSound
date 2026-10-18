@@ -335,7 +335,7 @@
             <div class="pipe" id="labPipe"></div>
             <canvas class="mx" id="labCanvas"></canvas>
             <div class="ltools">
-                <button class="lbtn primary" id="labSave" type="button" title="把所有格子待写回的草稿一次性写回中间卡片，并存到服务端 content/ViewState/dsp-lab.json">💾 保存</button>
+                <button class="lbtn primary" id="labSave" type="button" title="把所有格子待写回的草稿一次性写回中间卡片，并存到服务端 content/ViewState/$dsp-lab.json">💾 保存</button>
                 <button class="lbtn edit-only" id="labAdd" type="button" title="在链尾追加一级（上限 8 级，12 音级 × 250 点远超够用）">+ 加一级</button>
                 <button class="lbtn edit-only" id="labClear" type="button" title="清空级联 = 不做任何变换（保存后该格将与 0 号输入同图）">清空</button>
             </div>
@@ -642,7 +642,7 @@
         return { v: DOC_V, charts, view: sanitizeView(raw.view, ids) };
     }
     function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-    // ---------- 存档：走后端 /api/doc，落点是 content/ViewState/dsp-lab.json ----------
+    // ---------- 存档：走后端 /api/doc，落点是 content/ViewState/$dsp-lab.json ----------
     // 左栏 = 带预览的文件列表，右栏 = 编辑器标签页；文档本体只有一份，跟着项目走。
     // 这里是异步的，所以页面先用出厂配置把 UI 立起来，拿到文档再整块重建。
     let DOC = defaultDoc();

@@ -665,7 +665,7 @@ def stream():
 # 左栏 = 带预览的文件列表，右栏 = 编辑器标签页；保存/读取都走后端，
 # 存档跟着项目走（换浏览器、清缓存都不丢），也方便直接用编辑器/git 看 diff。
 # 落盘用"先写临时文件再改名"的原子替换：写到一半断电不会留下半个坏 JSON。
-DOC_PATH = os.path.join(HERE, "content", "ViewState", "dsp-lab.json")
+DOC_PATH = os.path.join(HERE, "content", "ViewState", "$dsp-lab.json")
 
 
 # ---------- 数据源元数据：流水线里有哪些原始数据、在哪个接口、什么格式 ----------
@@ -763,7 +763,7 @@ def api_doc_post():
 #   content/Templates/  出厂预设，只读（要改由前端「从模板新建」克隆成自己的图）
 #   content/My dsps/    我的图，可读写（新建 / 改名 / 改链 / 删除）
 #   content/Snapshots/  画布快照 PNG（暂停时落盘，恢复播放时删掉）
-#   content/ViewState/  dsp-lab.json（页面文档：图表 + 视图状态）
+#   content/ViewState/  $dsp-lab.json（页面文档：图表 + 视图状态）
 # 前端左栏的树直接扫 content/ 生成（/api/tree），只列 .json；目录结构即磁盘结构。
 CONTENT_DIR = os.path.join(HERE, "content")
 CONTENT_PREFIX = "content/"
@@ -859,7 +859,7 @@ def _dsp_write(name, body):
 
 
 def _dsp_migrate_once():
-    """首次访问我的图：把 content/ViewState/dsp-lab.json 里的用户图（非内置 id）搬成 content/My dsps/*.json。
+    """首次访问我的图：把 content/ViewState/$dsp-lab.json 里的用户图（非内置 id）搬成 content/My dsps/*.json。
     目录里已经有文件就什么都不做 —— 迁移只发生一次，之后文件才是真相。"""
     try:
         if any(n.endswith(".json") for n in os.listdir(DSP_DIR)):

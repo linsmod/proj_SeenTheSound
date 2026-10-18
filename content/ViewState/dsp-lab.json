@@ -2,17 +2,30 @@
   "v": 1,
   "charts": [
     {
-      "id": "untitled",
-      "title": "untitled",
+      "id": "InputSwitch",
+      "title": "输入源接入 副本",
       "desc": "",
       "stages": [
         {
-          "id": "lowpass",
+          "id": "input",
           "on": true,
           "p": {
-            "tau": 0.25
-          },
-          "collapsed": false
+            "src": "spec.fft"
+          }
+        }
+      ]
+    },
+    {
+      "id": "untitled-10",
+      "title": "输入源接入 副本",
+      "desc": "",
+      "stages": [
+        {
+          "id": "input",
+          "on": true,
+          "p": {
+            "src": "sfm.matrix"
+          }
         }
       ]
     },
@@ -142,116 +155,44 @@
       "stages": []
     },
     {
-      "id": "InputSwitch",
-      "title": "输入源接入 副本",
+      "id": "untitled",
+      "title": "untitled",
       "desc": "",
       "stages": [
         {
-          "id": "input",
+          "id": "lowpass",
           "on": true,
           "p": {
-            "src": "spec.fft"
-          }
-        }
-      ]
-    },
-    {
-      "id": "untitled-10",
-      "title": "输入源接入 副本",
-      "desc": "",
-      "stages": [
-        {
-          "id": "input",
-          "on": true,
-          "p": {
-            "src": "sfm.matrix"
-          }
+            "tau": 0.25
+          },
+          "collapsed": false
         }
       ]
     }
   ],
   "view": {
-    "paused": [
-      "content/My dsps/untitled-4.json",
-      "content/My dsps/untitled-6.json",
-      "content/My dsps/untitled-7.json",
-      "content/My dsps/untitled-8.json",
-      "content/My dsps/untitled-9.json",
-      "content/My dsps/untitled.json",
-      "content/My dsps/untitled-5.json",
-      "content/Snapshots/content_My_dsps_untitled-3.json.json"
-    ],
-    "shots": {
-      "content/My dsps/untitled-4.json": "/api/shots/content_My_dsps_untitled-4.json.png",
-      "content/My dsps/untitled-5.json": "/api/shots/content_My_dsps_untitled-5.json.png",
-      "content/My dsps/untitled-6.json": "/api/shots/content_My_dsps_untitled-6.json.png",
-      "content/My dsps/untitled-7.json": "/api/shots/content_My_dsps_untitled-7.json.png",
-      "content/My dsps/untitled-8.json": "/api/shots/content_My_dsps_untitled-8.json.png",
-      "content/My dsps/untitled-9.json": "/api/shots/content_My_dsps_untitled-9.json.png",
-      "content/My dsps/untitled.json": "/api/shots/content_My_dsps_untitled.json.png",
-      "content/Snapshots/content_My_dsps_untitled-3.json.json": "/api/shots/content_Snapshots_content_My_dsps_untitled-3.json.json.png"
-    },
-    "expanded": [
-      "content/Favorates/",
-      "content/Recents/",
-      "content/Functions/Log01.js",
-      "content/Functions/Lowpass.js",
-      "content/Functions/Pow.js",
-      "content/Functions/Rank.js",
-      "content/Functions/Rescale.js",
-      "content/Functions/Inv.js",
-      "content/Functions/Log.js",
-      "content/UIControls/DropdownList.js",
-      "content/Functions/Id.js",
-      "content/Functions/TopK.js",
-      "content/Buffers/gate.grid.js",
-      "content/Buffers/sfm.matrix.js",
-      "content/Buffers/spec.fft.js",
-      "content/Buffers/spec.raw.js",
-      "content/Buffers/wave.pcm.js",
-      "content/ViewState/",
-      "content/Views/",
-      "content/Views/textview.js"
-    ],
+    "paused": [],
+    "shots": {},
+    "expanded": [],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/Views/bufview.js#bufview",
-              "content/Views/bufview.js",
-              "content/Views/textview.js",
-              "content/ViewState/dsp-lab.json",
-              "content/Templates/",
-              "content/Snapshots/content_My_dsps_untitled-4.json.json",
-              "content/Snapshots/content_My_dsps_untitled-7.json.json"
+              "content/Templates/"
             ],
-            "active": "content/Snapshots/content_My_dsps_untitled-4.json.json",
+            "active": "content/Templates/",
             "size": 1
           }
         ],
         "focus": 0
       },
       "right": {
-        "tabs": [
-          "untitled-3",
-          "untitled",
-          "untitled-9",
-          "InputSwitch",
-          "untitled-2"
-        ],
-        "active": "untitled-2"
+        "tabs": [],
+        "active": ""
       }
     },
-    "render": {
-      "content/My dsps/InputSwitch.json": "table",
-      "content/My dsps/untitled-10.json": "bandwidth",
-      "content/My dsps/untitled-2.json": "wave",
-      "content/My dsps/untitled.json": "line",
-      "content/Templates/inv+log+rescale.json": "line",
-      "content/Templates/inv+pow+rescale.json": "line",
-      "content/ViewState/dsp-lab.json": "bars"
-    },
+    "render": {},
     "input": "sfm.matrix"
   }
 }
