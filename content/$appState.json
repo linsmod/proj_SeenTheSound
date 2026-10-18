@@ -12,17 +12,15 @@
       "content/Modules/inv+rescale.json",
       "content/Modules/inv+zscore.json",
       "content/Modules/inv.json",
-      "content/My Modules/untitled-10.json",
-      "content/My Modules/untitled-2.json",
       "content/My Modules/untitled-11.json",
       "content/My Modules/untitled-4.json",
       "content/My Modules/untitled-3.json",
       "content/My Modules/untitled-5.json",
       "content/My Modules/untitled-6.json",
-      "content/My Modules/untitled-9.json"
+      "content/My Modules/untitled-9.json",
+      "content/My Modules/untitled-2.json"
     ],
     "shots": {
-      "content/My Modules/untitled-10.json": "/api/shots/content_My_Modules_untitled-10.png",
       "content/My Modules/untitled-11.json": "/api/shots/content_My_Modules_untitled-11.png",
       "content/My Modules/untitled-2.json": "/api/shots/content_My_Modules_untitled-2.png",
       "content/My Modules/untitled-3.json": "/api/shots/content_My_Modules_untitled-3.png",
@@ -54,7 +52,6 @@
         "groups": [
           {
             "tabs": [
-              "content/Buffers/",
               "content/Buffers/gate.grid.js",
               "content/Buffers/sfm.matrix.js",
               "content/Buffers/spec.fft.js",
@@ -78,9 +75,9 @@
               "content/My Modules/untitled.json",
               "content/My Modules/untitled-6.json",
               "content/Captures/",
-              "content/My Modules/untitled-13.json"
+              "content/My Modules/untitled-12.json"
             ],
-            "active": "content/My Modules/untitled-13.json",
+            "active": "content/My Modules/untitled-10.json",
             "size": 1
           }
         ],
@@ -89,8 +86,10 @@
       "right": {
         "groups": [
           {
-            "tabs": [],
-            "active": "",
+            "tabs": [
+              "content/My Modules/untitled-12.json"
+            ],
+            "active": "content/My Modules/untitled-12.json",
             "size": 1
           }
         ],
@@ -106,6 +105,11 @@
       "content/My Modules/untitled.json": "line"
     },
     "input": "sfm.matrix",
-    "unsaved": []
+    "unsaved": [
+      {
+        "res": "content/My Modules/untitled-12.json",
+        "unsaved": null
+      }
+    ]
   }
 }

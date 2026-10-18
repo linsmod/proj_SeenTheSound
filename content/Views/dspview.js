@@ -1,15 +1,16 @@
 'use strict';
 
 /* ============================================================
- * dspview —— 单个文件的链路视图：大画布 + 逐级算子铭牌 + 入口按钮 + 参数条/播放条
+ * dspview —— 单个文件的链路视图：大画布 + 逐级算子铭牌 + 参数条/播放条
  *
  * 与 dsplistview 的分工：那一个是"一屏很多条、每条一格小画布"，这一个把**一条**摊开讲：
  * 文件标题/说明、整条链的实时大图、每一级的算子铭牌（kind / 参数），底部是共享的参数条。
  *
- * 只读与否由文件所在目录决定（页面的规矩）：
- *   content/My Modules/   可改可存 → 保存 / 编辑 / 复制 / 删除
- *   content/Modules/ 只读     → 从模板新建
- * 具体动作都走 dspHost 的条目级接口，视图本身不碰文档模型。
+ * **没有入口按钮行**：保存 / 编辑 / 复制 / 删除 / 从模板新建都在左树那一行的右键菜单里，
+ * 回列表与关标签是标签条自己的事。同一个动作在两个地方都能按，只会让人猜"这两个有没有区别"。
+ *
+ * 只读与否由文件所在目录决定（页面的规矩）：content/Modules/ 是出厂预设，
+ * 参数照改但落不了盘，要固化就走右键「从模板新建」。
  *
  * 契约：mount(p) → 往 p.el 摆 DOM；画布走 dspHost.addChart 登记给页面主循环。
  * ============================================================ */
@@ -43,31 +44,9 @@
         return stbox;
     }
 
-    // 入口按钮一行：我的模块给"保存/编辑/复制/删除"，模板只给"从模板新建"；末尾是"回列表 / 关闭"。
-    function entryTools(host, t, dir) {
-        const h = H();
-        const tools = document.createElement('div'); tools.className = 'vtools';
-        const mk = (txt, title, fn, cls) => {
-            const b = document.createElement('button');
-            b.type = 'button'; b.className = 'lbtn' + (cls ? ' ' + cls : ''); b.textContent = txt; b.title = title;
-            b.addEventListener('click', fn);
-            tools.appendChild(b);
-            return b;
-        };
-        const id = h.stemOf(t.file);
-        if (dir === h.DIR_DSP) {
-            mk('💾 保存', '把这一条（含调过的参数）写回 ' + t.file, () => h.saveDspFile(t), 'primary');
-            mk('✎ 编辑', '在右栏编辑器里改标题 / 说明 / 级联', () => h.editDsp(id));
-            mk('复制', '克隆成新的一条', () => h.cloneAsNew(id));
-            mk('删除', '从 content/My Modules/ 里删掉这一条', () => h.deleteChart(id), 'danger');
-        } else {
-            mk('从模板新建', '按当前这份（含你调过的参数）克隆一份可编辑的「我的模块」', () => h.newFromStagesFile(t), 'primary');
-        }
-        mk('← 列表', '回到 ' + dir + ' 的列表视图', () => h.open({ file: dir }));
-        mk('✕ 关闭', '回到默认目录列表（content/Modules/）', () => h.open({ file: '' }));
-        host.appendChild(tools);
-        return tools;
-    }
+    // （这里原本有一行入口按钮：保存 / 编辑 / 复制 / 删除 / 从模板新建 / 回列表 / 关闭。
+    //   全删了 —— 条目级动作在左树那一行的右键菜单里，回列表与关标签归标签条，
+    //   同一个动作两个入口只会让人猜"有没有区别"。见文件头。）
 
     Views.registerView({
         id: 'dspview',
@@ -95,7 +74,6 @@
             const ch = Bz.newChart({ file, stages, cv, height: Bz.ONE_C_H, card: host });
             Bz.chartFoot(host, t, ch);                       // 参数条 + 播放/还原：与列表卡片同一套
             stageChips(host, stages);
-            entryTools(host, t, h.dirOf(file));
 
             Bz.finish(p, cv, ch, Bz.ONE_C_H);
             Bz.refitIfVisible(p);        // 这次渲染跨了 await（切走时容器是 0 宽量的），补一次位图
