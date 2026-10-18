@@ -194,10 +194,8 @@
       "right": {
         "groups": [
           {
-            "tabs": [
-              "InputSwitch"
-            ],
-            "active": "InputSwitch",
+            "tabs": [],
+            "active": "",
             "size": 1
           }
         ],

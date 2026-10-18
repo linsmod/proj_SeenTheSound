@@ -89,6 +89,11 @@
     /* 面板之间的拖拽分割条（VSCode 那套）：拖左栏 / 右栏宽度，中间面板自动吃剩余；双击复位。
        命中区 10px（好抓），可见的只是中间 2px 那根线（常态是一条淡分隔线，hover / 拖动时亮成青色）。 */
     .split { position: relative; flex: 0 0 5px; align-self: stretch; cursor: col-resize; user-select: none; touch-action: none; }
+/* 显隐用 hidden 属性：作者样式里的 display 会盖过 UA 的 [hidden]{display:none}，凡是可能被 hidden
+       的盒子都要显式写一条。漏了 .pgroup 的后果特别隐蔽：空组照占位置，右栏占位看着就没居中。 */
+.lab[hidden], .split[hidden], .pgroup[hidden] { display: none; }
+    /* 右栏空着时的占位（不是提示文案）：绝对定位铺满整栏 → 四边都居中，不受旁边盒子影响 */
+.lab-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #3f4b6b; font-size: 12px; user-select: none; pointer-events: none; }
     .split::after { content: ''; position: absolute; left: 0px; top: 0; bottom: 0; width: 2px;  background: rgba(255,255,255,0.09); }
     .split:hover::after, .split.drag::after { background: rgba(74,224,255,0.26); }   /* 只提示"这里能拖"，不刺眼 */
     /* 不再有 sticky / 换行 / narrow 那套：三栏常驻、等宽等高，滚动全在栏内（见 body / .wrap 的外壳规则）。 */
@@ -98,6 +103,8 @@
     .gctl { display: inline-flex; align-items: center; gap: 4px; }
     .gctl button { background: #141d34; color: #8fa2c8; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; font-size: 12px; padding: 2px 8px; cursor: pointer; }
     .gctl button:hover { background: #263a60; color: #fff; }
+.gctl button.off { color: #4d5a80; border-color: rgba(255,255,255,0.06); }   /* 已收起/无内容时的样子 */
+.gctl button.off:hover { background: #263a60; color: #bcc8e8; }
     /* 下半身的工具条（保存 / 级联编排 / 复制 / 导入导出；删除与恢复出厂在格子的 ⋯ 菜单里） */
     .ltools { flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
     .lbtn.primary { border-color: rgba(74,224,255,0.45); color: #cbeeff; }
@@ -297,6 +304,7 @@
     <span class="pbar" id="globalBar"></span>
     <span class="gctl">
         <button id="gPlay" type="button" title="全局播放 / 暂停（暂停时每格各存一张快照到存档）">⏸ 全部暂停</button>
+        <button id="gRight" type="button" title="收起 / 展开右栏">⟩ 收起右栏</button>
     </span>
     <span class="status" id="status">⏳ 连接后端…</span>
     <a href="/">← 主面板</a>
@@ -1162,21 +1170,73 @@ get: () => spec.dst[spec.key],
     const SPLIT_DEF = { tree: 216, lab: 372 };
     const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const splits = (() => {
-        const d = { ...SPLIT_DEF };
+        const d = { ...SPLIT_DEF, labHidden: false };    // labHidden = 用户手动收起右栏（不是"没内容自动收起"）
         let raw = null;
         try { raw = JSON.parse(safeGet(SPLIT_KEY) || 'null'); } catch (e) { raw = null; }
         if (raw && typeof raw === 'object') {
             for (const k of ['tree', 'lab']) {
                 if (Number.isFinite(raw[k])) d[k] = clampNum(raw[k], SPLIT_LIM[k][0], SPLIT_LIM[k][1]);
             }
+            if (raw.labHidden === true) d.labHidden = true;
         }
         return d;
     })();
+    // 右栏容器 + 它左边那根分割条（显隐时一起藏）
+    const rightSlotEl = document.getElementById('rightSlot');
+    const rightSplitEl = document.querySelector('.split[data-fixed="lab"]');
     function applySplits() {
         const r = document.documentElement.style;
         r.setProperty('--w-tree', splits.tree + 'px');
         r.setProperty('--w-lab', splits.lab + 'px');
         // 三栏常驻、不换行：窗口再窄也只是中间那栏被压扁，不需要 .narrow 那套降级开关了。
+    }
+    /* 右栏的显隐 —— 两个标志，各管一件事：
+     *   splits.labHidden   手动开关（顶栏按钮），存本机 localStorage，跨会话保留
+     *   panels.right.tabs  有没有打开的条目（存进项目 DOC 的视图状态，随文档走）
+     * 开关只看手动那个：**空栏也允许被手动展开**（就让它空着，没有文案提示）。
+     * 自动收起只有两个触发点，都在"内容刚变成 0"的当口：
+     *   ① 载入存档后右栏一条都没有 → 收（两个标志一起判断：没内容就是收，与手动标志无关）
+     *   ② 运行中最后一个视图被卸载（标签全关 / 条目被删）→ 收
+     * 收起不动那些视图：pane 与画布还挂着（显隐由 paneShow 管），展开即回来。
+     */
+    function rightVisible() { return !splits.labHidden; }
+    function applyRightVisible() {
+        const on = rightVisible();
+        rightSlotEl.hidden = !on;
+        rightSplitEl.hidden = !on;
+        // 空栏放一个占位（不是"请先从模板新建"那类提示）：水平垂直都居中，吃掉整栏高度。
+        // 它挂在栏上而不是组里 —— 组在没标签时整块 hidden（layoutGroups），挂进去就跟着藏了。
+        let ph = rightSlotEl.querySelector('.lab-empty');
+        if (on && !SLOT.right.tabs.length) {
+            if (!ph) {
+                ph = document.createElement('div');
+                ph.className = 'lab-empty';
+                ph.textContent = 'This is Right Panel';
+            }
+            rightSlotEl.appendChild(ph);        // 每次贴到末尾：layoutGroups 清过栏内容
+        } else if (ph) ph.remove();
+        const b = document.getElementById('gRight');
+        if (b) {
+            b.textContent = on ? '⟩ 收起右栏' : '⟨ 展开右栏';
+            b.title = on ? '收起右栏（编辑器照样开着，回来还在）'
+                : (SLOT.right.tabs.length ? '展开右栏' : '右栏现在是空的 —— 展开后可以从「我的图」里挑一条来编辑');
+            b.classList.toggle('off', !on);
+        }
+    }
+    // 手动开关：空栏也允许展开，不替用户去开别的东西（那会改他的中栏）
+    function toggleRight() {
+        splits.labHidden = !splits.labHidden;
+        applyRightVisible();
+        persistSplits();
+        refitAll();          // 中栏变宽 / 变窄 → 位图按实测宽重建
+    }
+    // 自动收起：只由"内容归零"触发（载入后为空 / 最后一个视图卸载）。已经收起就别重复写本机存储。
+    function autoCollapseRight() {
+        if (splits.labHidden) return;
+        splits.labHidden = true;
+        applyRightVisible();
+        persistSplits();
+        refitAll();
     }
     function persistSplits() { try { localStorage.setItem(SPLIT_KEY, JSON.stringify(splits)); } catch (e) {} }
     for (const sp of document.querySelectorAll('.split')) {
@@ -1610,6 +1670,10 @@ get: () => spec.dst[spec.key],
         });
         renderGroupTabs(true, S);
         updateSlotEmpty(S);
+        // 右栏显隐：手动标志管开关，"内容归零"这一刻自动收一次
+        // （载入存档后为空、最后一个视图卸载，都会走到这里）
+        if (S === SLOT.right && !S.tabs.length) autoCollapseRight();
+        else applyRightVisible();
     }
     // 组间分割条：拖动只改两组的 flex-grow（不重建 DOM —— 重建会把正在拖的这根条自己换掉）
     function buildGroupSplit(S) {
@@ -3567,6 +3631,8 @@ get: () => spec.dst[spec.key],
     initInputSel();
     // 全局播放控制
     document.getElementById('gPlay').addEventListener('click', () => setAllPaused(!allPaused()));
+    document.getElementById('gRight').addEventListener('click', toggleRight);
+    applyRightVisible();     // 起手就把"右栏没内容"这一条落实（按钮文案也跟着）
     // 编辑器的空态由视图自己管（右栏没有标签时 pane 都不存在，视图自然不挂）——这里只刷一次状态位
     refreshDirty();
     applyView();          // 起手就按存档里的播放状态冻结（并把快照画回来）
