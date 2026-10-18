@@ -4304,7 +4304,8 @@ get: () => spec.dst[spec.key],
             draft: (id) => { const r = draftOf(id); return r ? r.d : null; },
             dirty: () => refreshDirty(),                 // 状态位 / 脏点重算
             ordOf, maxStages: () => MAX_STAGES,
-            save: () => saveDoc(),
+            // 这里曾经有 save: () => saveDoc()：编辑器工具条上那个「💾 保存」用的。
+            // 按钮删了（Ctrl+S / 树右键 / 关标签三处都已覆盖），门面就不该再留着没人调的入口。
             ask,                                        // 页面自绘模态（追加一级 / 关标签问人共用）
         },
     };

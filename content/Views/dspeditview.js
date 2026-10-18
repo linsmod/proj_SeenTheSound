@@ -74,7 +74,9 @@
                 tools.appendChild(b);
                 return b;
             };
-            mkBtn('💾 保存', '把没写进正式文件的改动写回 content/My Modules/，并清掉 content/Unsaved/ 里的副本（Ctrl/Cmd+S）', () => E().save(), 'primary');
+            // 工具条不留「保存」：Ctrl/Cmd+S、左树那一行的右键「保存」、关标签时的「保存并关闭」
+            // 都已经覆盖了同一个动作，再摆一个按钮只会让人猜"这三个有没有区别"。
+            // （没写进正式文件的改动本来就会自动落到 content/Unsaved/，保存是"提升"不是"抢救"。）
             const addBtn = mkBtn('+ 加一级', '在链尾追加一级（上限 8 级，12 音级 × 250 点远超够用）；想插在中间就点某一级卡头的「+」', (ev) => openInsertMenu(ev, -1), 'edit-only');
             mkBtn('清空', '清空级联 = 不做任何变换（保存后该格将与 0 号输入同图）', () => {
                 const d = E().draft(p.key); if (!d) return;
