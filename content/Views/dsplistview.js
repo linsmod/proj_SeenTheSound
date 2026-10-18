@@ -34,12 +34,12 @@
     // 对比视图：读它列的目标文件。个别目标不在 → 原位占一张缺失卡；全都找不到才只给一句提示。
     async function cmpvSource(p) {
         const h = H();
-        const doc = await h.getItem(p.key);
-        const targets = (doc && Array.isArray(doc.targets)) ? doc.targets : [];
+        const viewState = await h.getItem(p.key);
+        const targets = (viewState && Array.isArray(viewState.targets)) ? viewState.targets : [];
         const items = [];
         for (const tf of targets) items.push({ file: tf, item: await h.getItem(tf), cmpv: false });
         const missing = items.filter((x) => !x.item).length;
-        const head = `${(doc && (doc.title || doc.name)) || h.stemOf(p.key)} · 对比 ${targets.length} 项`
+        const head = `${(viewState && (viewState.title || viewState.name)) || h.stemOf(p.key)} · 对比 ${targets.length} 项`
             + (missing ? ` · 缺失 ${missing}` : '');
         // asyncLoad：这次渲染跨了 await，期间可能切走了 → 画完整屏要补一次位图
         return { head, items, missing, targets, asyncLoad: true };

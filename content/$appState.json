@@ -85,12 +85,15 @@
       "right": {
         "groups": [
           {
-            "tabs": [],
-            "active": "",
+            "tabs": [
+              "content/My Modules/InputSwitch.json"
+            ],
+            "active": "content/My Modules/InputSwitch.json",
             "size": 1
           }
         ],
-        "focus": 0
+        "focus": 0,
+        "hidden": false
       }
     },
     "render": {
@@ -113,6 +116,15 @@
         }
       }
     ],
-    "unsaved": []
+    "splits": [
+      346.3999938964844,
+      499.1998291015625
+    ],
+    "unsaved": [
+      {
+        "res": "content/My Modules/InputSwitch.json",
+        "unsaved": null
+      }
+    ]
   }
 }

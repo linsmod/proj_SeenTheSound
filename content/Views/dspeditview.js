@@ -242,7 +242,7 @@
             }
 
             /* 唯一的编辑收口：空态切换 + 刷标题说明/管道摘要 + 重建或只刷标签。
-             * 页面侧的 refreshDirty / saveDoc 等都通过 dspHost.edit 回调本函数。 */
+             * 页面侧的 refreshDirty / saveViewState 等都通过 dspHost.edit 回调本函数。 */
             function sync(rebuild) {
                 const d = E().draft(p.key);
                 pipe.textContent = d ? h.pipeSummary({ stages: d.stages }) : '';

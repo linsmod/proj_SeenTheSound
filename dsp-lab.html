@@ -491,7 +491,7 @@
     //   stages  按 id 查 OPS 注册表；非法 id / 越界参数在 sanitizeStages 里就地纠正
     // 内容真相全在 content/ 下：Modules/ 只读预设、My Modules/ 我的模块；DOC 只跟磁盘同步 + 存视图状态。
     // lastSavedContent 是最近一次写进 content/My Modules/*.json 的那份；与工作副本不等 = 状态位报"未落盘"。
-    const DOC_V = 1, LEGACY_BROWSER_KEY = 'matrixDoc';
+    const DOC_V = 1, LEGACY_BROWSER_KEY = 'matrixViewState';
     const MAX_STAGES = 8;                        // 与"加一级"上限一致
     const VS_MAX_ENTRIES = 64;                   // viewstate 里记多少条链（手改过的存档不可信，封顶）
     // 历史内置 id（旧文档里的 c1…c8 / lab / input）：加载时丢弃，也不当"我的模块"处理
@@ -509,14 +509,14 @@
      * 一条 DSP 有两副面孔：
      *   · 落盘的那一份   content/My Modules/<id>.json —— **正式文件**，跨会话、跨浏览器、能用 git 看 diff
      *   · 内存里的这一份 DOC.charts —— 本次会话的工作副本，卡片上调参数 / 增删图都直接改它
-     * 工作副本由 mergeDspsIntoDoc() 从文件装进来（启动、增删改之后），改完由 saveDoc 写回文件。
+     * 工作副本由 mergeDspsIntoViewState() 从文件装进来（启动、增删改之后），改完由 saveViewState 写回文件。
      * **DOC.charts 不再落盘** —— 早期版本把它也存进 $appState.json，于是每条链有两个文件两个真相。
      * 现在存档只管 view（开着哪些标签 / 展开哪些目录 / 暂停与快照 / 输入源 / 渲染方式）。
      *
      * 没写进正式文件的改动不靠"记得按保存"：防抖落一份到 content/Unsaved/<id>.json（写时复制），
      * 刷新 / 崩溃 / 结构性操作都丢不了。app 级新建（Ctrl+N）直接落在那儿（res = null）；
      * 树上的新建有明确目录，当场建正式文件 —— 两种落点见 addUserChart。 */
-    function defaultDoc() {
+    function defaultViewState() {
         return { v: DOC_V, charts: [], view: emptyView() };
     }
     // 工作副本的序列化：只用来算"内容有没有落盘"（对比 lastSavedContent），与存档格式无关。
@@ -566,9 +566,12 @@
     // 各面板的标签状态：面板名 → { tabs: 打开顺序, active: 活跃那个 }。
     //   两个槽位的 key 现在都是 content/ 下的路径，形状与口径完全一致。
     // 存档键沿用 center / right（与代码里的 SLOT.mid / SLOT.right 一一对应）。
-    function emptyPanels() { return { center: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 }, right: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 } }; }
+    // right.hidden = 右栏被手动收起（布局意图，与"标签归零自动收起"共用这一个位）。
+    function emptyPanels() { return { center: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 }, right: { groups: [{ tabs: [], active: '', size: 1 }], focus: 0, hidden: false } }; }
     // expanded：目录的展开清单（目录默认收起，只记展开的）；paused/shots/panels 同理，都是视图状态
-    function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: 'sfm.matrix', viewstate: [] }; }
+    // splits = [左栏宽, 右栏宽]：面板尺寸也是**本机视图状态**，与其它视图字段一起走 $appState.json
+    // （localStorage 只当第一次迁移的来源）。用数组而不是对象：只有两个数，位置即语义。
+    function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: 'sfm.matrix', viewstate: [], splits: [] }; }
     // 存档里没有 charts 了 → 没有"已知 id 清单"可用。暂停 / 快照的 key 一律按**形态**认：
     // content/ 下的 .json / .cmpv（内容条目），或某个代码目录下的 .js（源码文件的画面）。
     // 清单还没拉到时也认得 —— 宁可留一条打不开的记录，也不要把用户的暂停态/快照悄悄丢掉。
@@ -655,10 +658,11 @@
                 groups: cGroups.length ? cGroups : [{ tabs: [], active: '', size: 1 }],
                 focus: (cIn && Number.isInteger(cIn.focus)) ? Math.max(0, Math.min(cIn.focus, Math.max(0, cGroups.length - 1))) : 0,
             },
-            // 右栏与中栏同一种形状（{ groups, focus }）；旧的 { tabs, active } 在上面已并进 rSrc
+            // 右栏与中栏同一种形状（{ groups, focus } + hidden）；旧的 { tabs, active } 在上面已并进 rSrc
             right: {
                 groups: rTabs.length ? [{ tabs: rTabs, active: pick(rTabs, rIn && (rIn.active || (rIn.groups && rIn.groups[0] && rIn.groups[0].active))), size: 1 }] : [{ tabs: [], active: '', size: 1 }],
                 focus: 0,
+                hidden: !!(rIn && rIn.hidden === true),
             },
         };
         if (raw.shots && typeof raw.shots === 'object') {
@@ -697,12 +701,21 @@
                 if (v.viewstate.length >= VS_MAX_ENTRIES) break;
             }
         }
+        // 面板尺寸 [左栏, 右栏]：两位都得是有限数才认，各按 SPLIT_LIM 钳一次。
+        // 缺一个 / 不是数组 → 当没存过，用出厂值（不猜）。
+        if (Array.isArray(raw.splits) && raw.splits.length === 2) {
+            const t = Number(raw.splits[0]), l = Number(raw.splits[1]);
+            if (Number.isFinite(t) && Number.isFinite(l)) {
+                v.splits = [clampNum(t, SPLIT_LIM.tree[0], SPLIT_LIM.tree[1]),
+                            clampNum(l, SPLIT_LIM.lab[0], SPLIT_LIM.lab[1])];
+            }
+        }
         return v;
     }
     // 整份存档的入口校验。存档里现在**只有 view**（内容在 content/My Modules/*.json），
-    // 所以这里不再解析 charts —— 老存档带的那份直接忽略，mergeDspsIntoDoc 会用文件把工作副本装满。
+    // 所以这里不再解析 charts —— 老存档带的那份直接忽略，mergeDspsIntoViewState 会用文件把工作副本装满。
     // 非对象 → 判无效（退回默认）；view 缺省/不成对象 → 用出厂视图。
-    function sanitizeDoc(raw) {
+    function sanitizeViewState(raw) {
         if (!raw || typeof raw !== 'object') return null;
         const view = (raw.view && typeof raw.view === 'object') ? raw.view : {};
         return { v: DOC_V, charts: [], view: sanitizeView(view) };
@@ -711,35 +724,35 @@
     // ---------- 存档：走后端 /api/viewstate，落点是 content/$app.json ----------
     // 这张存档只装**视图状态**；DSP 内容走 content/My Modules/*.json（每条一个文件）。
     // 这里是异步的，所以页面先用出厂配置把 UI 立起来，拿到存档再整块重建。
-    let DOC = defaultDoc();
+    let DOC = defaultViewState();
     // 内容（DOC.charts）的已落盘基线 —— 对的是 content/My Modules/*.json。
     // 这里**不**调 contentJson：投影区的字段表（SCHEMA_*/projectStage）在下文才初始化，
     // 此刻求值会撞 TDZ —— 现在能跑只是因为"这时 charts 恰好为空"，太脆。空文档的签名就是空串，
-    // 真实基线由 mergeDspsIntoDoc 装完文件后置上。
+    // 真实基线由 mergeDspsIntoViewState 装完文件后置上。
     let lastSavedContent = '';
     let storeState = 'load';              // load → ok | offline | error，用于状态位与提示
     let storeMsg = '';
     // 内容有没有落盘 = 工作副本与「上次写进文件的那份」不一致。
     // 与视图状态分开记：两边写的地方不同（/api/dsps/* vs /api/viewstate），失败要各退各的基线。
     function contentDirty() { return contentJson(DOC) !== lastSavedContent; }
-    async function loadDocFromServer() {
+    async function loadViewStateFromServer() {
         let res;
         try {
             res = await fetch('/api/viewstate', { cache: 'no-store' });
         } catch (e) {
             storeState = 'offline'; storeMsg = '连不上后端，本次改动只在内存里';
-            return { doc: legacyOrDefault(), migrate: null, legacyCharts: [] };
+            return { viewState: legacyOrDefault(), migrate: null, legacyCharts: [] };
         }
         let body = null;
         try { body = await res.json(); } catch (e) { body = null; }
-        if (res.ok && body && body.exists && body.doc) {
-            const doc = sanitizeDoc(body.doc);
-            if (doc) {
+        if (res.ok && body && body.exists && body.viewState) {
+            const viewState = sanitizeViewState(body.viewState);
+            if (viewState) {
                 storeState = 'ok';
-                return { doc, migrate: null, legacyCharts: [] };
+                return { viewState, migrate: null, legacyCharts: [] };
             }
             storeState = 'error'; storeMsg = '服务端存档结构不对，已退回出厂配置';
-            return { doc: defaultDoc(), migrate: null, legacyCharts: [] };
+            return { viewState: defaultViewState(), migrate: null, legacyCharts: [] };
         }
         if (res.ok && body && body.exists === false) {
             // 服务端还没有存档：把浏览器里旧版本地存档顶上去（迁移只做一次），没有就用出厂配置。
@@ -748,19 +761,19 @@
             const raw = parseMaybe(safeGet(LEGACY_BROWSER_KEY));
             const legacyCharts = (raw && Array.isArray(raw.charts)) ? raw.charts.filter((c) => c && typeof c === 'object') : [];
             storeState = 'ok';
-            return { doc: legacyOrDefault(), migrate: sanitizeDoc(raw), legacyCharts };
+            return { viewState: legacyOrDefault(), migrate: sanitizeViewState(raw), legacyCharts };
         }
         storeState = 'error';
         storeMsg = (body && body.error) ? String(body.error).slice(0, 80) : `服务端返回 ${res.status}`;
-        return { doc: legacyOrDefault(), migrate: null, legacyCharts: [] };
+        return { viewState: legacyOrDefault(), migrate: null, legacyCharts: [] };
     }
     function parseMaybe(s) { try { return JSON.parse(s || 'null'); } catch (e) { return null; } }
-    // 老版本地存档（matrixDoc）→ 出厂配置
+    // 老版本地存档（matrixViewState）→ 出厂配置
     function legacyOrDefault() {
-        return sanitizeDoc(parseMaybe(safeGet(LEGACY_BROWSER_KEY))) || defaultDoc();
+        return sanitizeViewState(parseMaybe(safeGet(LEGACY_BROWSER_KEY))) || defaultViewState();
     }
     // 老 localStorage 里的链 → content/My Modules/<id>.json（各 POST 一次）。
-    // 之后 loadTree() + mergeDspsIntoDoc() 会把它们当普通文件认领，这条路只管"先落到盘上"。
+    // 之后 loadTree() + mergeDspsIntoViewState() 会把它们当普通文件认领，这条路只管"先落到盘上"。
     async function adoptLegacyCharts(charts) {
         for (const c of charts) {
             const id = typeof c.id === 'string' ? c.id : '';
@@ -774,17 +787,17 @@
         }
     }
     // 视图状态存档：整份覆盖写到服务端 /api/viewstate（= content/$appState.json）。
-    // 只送 view —— 送达的 doc 里没有 charts 这一半，服务端也会再收敛一次。
-    // 静默写：不动"保存中…"（那个状态位只归用户按保存的内容存盘，见 saveDoc），
-    // 失败由 storeState 报"存盘失败"。saving 标志也由 saveDoc 独享，这里不碰。
+    // 只送 view —— 送达的 viewState 里没有 charts 这一半，服务端也会再收敛一次。
+    // 静默写：不动"保存中…"（那个状态位只归用户按保存的内容存盘，见 saveViewState），
+    // 失败由 storeState 报"存盘失败"。saving 标志也由 saveViewState 独享，这里不碰。
     let saving = false;
-    async function saveDocToServer() {
-        const doc = { v: DOC_V, view: DOC.view || emptyView() };
+    async function saveViewStateToServer() {
+        const viewState = { v: DOC_V, view: DOC.view || emptyView() };
         try {
             const res = await fetch('/api/viewstate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(doc),
+                body: JSON.stringify(viewState),
             });
             const body = await res.json().catch(() => null);
             if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
@@ -798,20 +811,30 @@
             refreshDirty();
         }
     }
-    function adoptDoc(doc) {
-        DOC = doc;
+    // 正在从存档恢复（adoptViewState 期间）。用来区分"恢复挂载"与"用户真的要用右栏"。
+    let restoringViewState = false;
+    function adoptViewState(viewState) {
+        DOC = viewState;
         drafts.clear();
         // 还原各面板开着的标签。mid 只需摆状态（活跃那条由随后的 renderCenter() 挂上，其余等被点开再挂）；
         // right 同理，活跃的那个默认取第一个，一个都不剩就回空态。
-        // charts 此刻还可能是空的（本文档的 charts 由 mergeDspsIntoDoc 从磁盘填）——那种情况下先原样收下，
-        // 等 mergeDspsIntoDoc() 里的 pruneTabs() 拿真实条目清单清掉已删的那些。
+        // charts 此刻还可能是空的（本文档的 charts 由 mergeDspsIntoViewState 从磁盘填）——那种情况下先原样收下，
+        // 等 mergeDspsIntoViewState() 里的 pruneTabs() 拿真实条目清单清掉已删的那些。
         // 快照索引接进资源层：shot: 的条目就是 view.shots 的那些 key（页面独有，所以页面来绑）。
         Resources.bindShots(() => (DOC.view && DOC.view.shots) || {});
-        const pv = (doc.view && doc.view.panels) || null;
-        restoreCenter(pv && pv.center);
-        restoreRight(pv && pv.right, (doc.view && doc.view.unsaved) || null);
-        applyView();          // 还原播放状态 + 把存档里的快照画回画布
-        restoreInput();       // 存档里存过输入源 → 现在才拿得到（initInputSel 执行时文档多半还没回来）
+        const pv = (viewState.view && viewState.view.panels) || null;
+        // 恢复期间挂出来的视图**不算**用户意图：别让它们把"手动收起的右栏"叫出来
+        // （labHidden 是本机布局偏好，恢复过程不该改写它）。
+        restoringViewState = true;
+        try {
+            applySplitsFromViewState();      // 先定布局（栏宽 + 右栏显隐），下面还原标签时按它摆
+            restoreCenter(pv && pv.center);
+            restoreRight(pv && pv.right, (viewState.view && viewState.view.unsaved) || null);
+            applyView();          // 还原播放状态 + 把存档里的快照画回画布
+            restoreInput();       // 存档里存过输入源 → 现在才拿得到（initInputSel 执行时文档多半还没回来）
+        } finally {
+            restoringViewState = false;
+        }
         refreshDirty();
     }
     // 从（已消毒的）视图存档恢复输入源选择；选择器 DOM 还没建好时只摆状态，initInputSel 会照它摆 UI
@@ -837,7 +860,7 @@
     const drafts = new Map();
     let DRAFT = null;             // 当前选中格那一份草稿的引用，省得逐级卡/输入框到处按 id 取
     // 草稿是"格子的深拷贝"，也是**编辑器唯一的数据入口**：stages 在这里补齐成数组，
-    // 之后所有编辑代码（dspeditview 的加级/清空/逐级卡、cloneAsNew、saveDoc 写回）
+    // 之后所有编辑代码（dspeditview 的加级/清空/逐级卡、cloneAsNew、saveViewState 写回）
     // 都可以直接当它是数组用，不必各处写 && 兜底 —— 少一个"某处忘了兜"的机会。
     function cloneEntry(e) { return { id: e.id, title: e.title, desc: e.desc, from: e.from, stages: (e.stages || []).map(cloneStage), readonly: !!e.readonly }; }
     // key 收路径或裸 id 都行：路径是现在的常态，裸 id 是老存档/内部调用，两边等价
@@ -1316,8 +1339,9 @@ get: () => spec.dst[spec.key],
     const charts = [];              // 参与主循环绘制的全部画布（各槽位里各视图登记进来的）
     // 右栏当前活跃标签与打开着的标签 = SLOT.right 的组（见 SLOT / editorOpen），这里不再另存一份。
     // ---------- 多面板：两条分割条拖宽度（中间面板自动吃剩余） ----------
-    // 宽度只存本机（localStorage）—— 面板尺寸是"这台机器这块屏"的偏好，跟项目走的 DOC 不是一回事（同 a4Ref）。
-    const SPLIT_KEY = 'dspLabSplits';
+    // 面板尺寸 / 右栏显隐属于**本机视图状态** —— 真相在 $appState.json 的 view.splits / panels.right.hidden。
+    // localStorage 只当**第一次迁移的来源**：老版本存在这里，读到就顶进存档（见 applySplitsFromViewState）。
+    const SPLIT_KEY = 'dspLabSplits';   // 仅迁移用
     const SPLIT_LIM = { tree: [140, 560], lab: [240, 760] };
     const SPLIT_DEF = { tree: 216, lab: 372 };
     const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -1343,7 +1367,7 @@ get: () => spec.dst[spec.key],
         // 三栏常驻、不换行：窗口再窄也只是中间那栏被压扁，不需要 .narrow 那套降级开关了。
     }
     /* 右栏的显隐 —— 三个来源，各管一件事：
-     *   splits.labHidden   手动开关（顶栏按钮），存本机 localStorage，跨会话保留
+     *   splits.labHidden   手动开关（顶栏按钮），存 view.panels.right.hidden（$appState.json），跨会话保留
      *   rightReqs          请求队列：调用方表达"我要用右栏"的一次性意图（见 requestRightPanel）
      *   panels.right.tabs  有没有打开的条目（存进项目 DOC 的视图状态，随文档走）
      * 决策分工：
@@ -1393,7 +1417,32 @@ get: () => spec.dst[spec.key],
         persistSplits();
         refitAll();
     }
-    function persistSplits() { try { localStorage.setItem(SPLIT_KEY, JSON.stringify(splits)); } catch (e) {} }
+    // 写 → 视图存档（不再写 localStorage：那是浏览器档，换浏览器就没了，也不在 $appState.json 里）
+    function persistSplits() {
+        const v = viewOf();
+        v.splits = [splits.tree, splits.lab];
+        if (!v.panels) v.panels = emptyPanels();
+        if (!v.panels.right) v.panels.right = { groups: [{ tabs: [], active: '', size: 1 }], focus: 0 };
+        v.panels.right.hidden = !!splits.labHidden;
+        viewAutoSave();
+    }
+    // 把存档里的布局搬进运行时的 splits，再应用回去（adoptViewState 里、还原标签之前调一次）。
+    // 存档里还没有（splits 为空数组）→ 保留 localStorage 那批老值，并立刻写进存档：这就是一次性迁移。
+    function applySplitsFromViewState() {
+        const v = viewOf();
+        const arr = Array.isArray(v.splits) ? v.splits : [];
+        if (arr.length === 2 && Number.isFinite(arr[0]) && Number.isFinite(arr[1])) {
+            splits.tree = clampNum(arr[0], SPLIT_LIM.tree[0], SPLIT_LIM.tree[1]);
+            splits.lab = clampNum(arr[1], SPLIT_LIM.lab[0], SPLIT_LIM.lab[1]);
+        }
+        splits.labHidden = !!(v.panels && v.panels.right && v.panels.right.hidden === true);
+        applySplits();
+        applyRightVisible();
+        if (arr.length !== 2) {                   // 老浏览器档 → 顶进存档，然后这份浏览器档就可以扔了
+            persistSplits();
+            try { localStorage.removeItem(SPLIT_KEY); } catch (e) {}
+        }
+    }
     /* 请求制显示：tag 进队，微任务里统一决策一次并清空。
      * 异步是为了一批意图只决策一次（一次任务里连点几下 ⇝ 一次 apply），且决策时触发它的
      * open() 已全部完工 —— pane 建在了仍隐藏的容器里，靠 flush 的 refitAll 按真实宽度重建。
@@ -1401,6 +1450,8 @@ get: () => spec.dst[spec.key],
     const rightReqs = new Set();
     let rightFlushQueued = false;
     function requestRightPanel(tag) {
+        // 恢复期间发来的"我要用右栏"是挂载带出来的，不是用户点出来的 → 不覆盖手动收起的偏好。
+        if (restoringViewState) return;
         rightReqs.add(tag);
         if (rightFlushQueued) return;
         rightFlushQueued = true;
@@ -1664,7 +1715,7 @@ get: () => spec.dst[spec.key],
     // 槽位的宿主容器：各组的 .pgroup 往这里摆（左/右栏同理）
     center.hostEl = midGroupsEl;
     SLOT.right.hostEl = document.getElementById('rightSlot');
-    // 起手就先摆上出厂预设目录那条标签：服务端没有存档时 adoptDoc 不会被调，中间区域不该是空的
+    // 起手就先摆上出厂预设目录那条标签：服务端没有存档时 adoptViewState 不会被调，中间区域不该是空的
     const newGroup = (tabs) => ({ tabs: tabs || [], active: (tabs && tabs[0]) || '', size: 1, el: null, tabsEl: null, bodyEl: null, render: null });
     SLOT.mid.groups.push(newGroup([HOME_DIR]));
     SLOT.right.groups.push(newGroup([]));   // 右栏起手是空的（没有存档就没人可编辑；有存档时 restorePanels 填）
@@ -2078,11 +2129,11 @@ get: () => spec.dst[spec.key],
     // view 名 → 样式类名（路由用；每个视图各有立户的样式类，不蹭 .dspview）
     const VIEW_CLASS = { dsplistview: 'dsplist', dspview: 'dspview', fnview: 'fnview', bufview: 'bufview', srcview: 'srcview', dspeditview: 'dspedit' };
     // ---------- View 注册表 ----------
-    // 面板不再认识具体视图名，只认这张表。一个 view 就是"怎么把 doc 画进 pane"：
+    // 面板不再认识具体视图名，只认这张表。一个 view 就是"怎么把 viewState 画进 pane"：
     //   mount(p)         往 p.el 里建 DOM（画布必须走 addPaneChart(p, ch)，否则不会被注销）
     //   isDirty(p)       有没有未保存改动
     //   confirmClose(p)  脏的时候问一句；true = 可以关（可以是 async）
-    // 这样"关闭语义"就跟着 doc 走，而不是跟着"哪块面板"走 —— 内容面板的预览视图恒 false 直接关，
+    // 这样"关闭语义"就跟着 viewState 走，而不是跟着"哪块面板"走 —— 内容面板的预览视图恒 false 直接关，
     // 右栏那种可写视图将来接进来，只需在自己那份实现里问人。
     const VIEW_IMPL = {
         // 这两个视图本体在 content/Views/（dsplistview.js / dspview.js），这里只留"派发 + 生命周期"的壳：
@@ -2712,7 +2763,7 @@ get: () => spec.dst[spec.key],
     // **文件是唯一真相**：每一条都按文件重写（内存里改过、没存的参数在这里一并被覆盖掉，
     // 这就是"刷新即回到磁盘上那份"的保证）；文件里没有的条目 = 已经在别处删掉了 → 摘掉。
     // 每次增删改之后都调它，所以它也是"重新读盘"的唯一入口。
-    function mergeDspsIntoDoc() {
+    function mergeDspsIntoViewState() {
         const mine = FILES.filter((it) => isDspFile(it.file));
         const keep = new Set(mine.map((it) => stemOf(it.file)));
         // 文件为准，但**不摘新建还没保存的那几条**：它们的正式文件还不存在（res = null），
@@ -3046,7 +3097,7 @@ get: () => spec.dst[spec.key],
         await putDsp(id, { title: e.title, desc: e.desc, stages: e.stages });
     }
     // 保存：把每一条我的模块各自写回 content/My Modules/<id>.json —— **内容只有这一条路**。
-    // 存档 $appState.json 只收视图状态（saveDocToServer），两条路各写各的，不存在双写。
+    // 存档 $appState.json 只收视图状态（saveViewStateToServer），两条路各写各的，不存在双写。
     async function saveAllDspFiles() {
         for (const c of DOC.charts) {
             // 请求体按 schema 投影（见 chartPayload）：collapsede 这类界面状态不进文件
@@ -3827,7 +3878,7 @@ get: () => spec.dst[spec.key],
         ch.playBtn.title = on ? '继续播放（快照会一起清掉）' : '暂停（画面停住，并存一张快照到存档）';
         if (ch.card) ch.card.classList.toggle('paused', on);
     }
-    // 载入 / adoptDoc 之后：把暂停状态贴到各块画布上，并把存档里的快照画回来
+    // 载入 / adoptViewState 之后：把暂停状态贴到各块画布上，并把存档里的快照画回来
     function applyView() {
         for (const ch of charts) {
             const k = keyOf(ch);
@@ -3850,7 +3901,7 @@ get: () => spec.dst[spec.key],
         [{ key: 'win', label: '平坦窗(秒)', type: 'range', min: 0.02, max: 1, step: 0.02, def: 0.2, dst: gState }],
         () => { sfmWinK = Math.max(1, Math.round(gState.win * CHART_HZ)); });
 
-    // ---------- 级联存档的清洗（供文档模型 sanitizeDoc / defaultScratchEntry 调用） ----------
+    // ---------- 级联存档的清洗（供文档模型 sanitizeViewState / defaultScratchEntry 调用） ----------
     // 与「内容投影」（projectStage / chartPayload）成对：那边是**写/比**（严格只留 schema 声明的键），
     // 这边是**读**（宽容：丢掉非法 stage、按 OPS 参数把 p 补全），所以不能合并成同一个函数。
     // 存的是纯数据（id/on/p），非法 id 与越界参数在这里就地纠正。
@@ -4025,7 +4076,7 @@ get: () => spec.dst[spec.key],
         if (viewSaving) return;                            // 在途：等这次完成后由尾部补发
         const sentView = JSON.stringify(DOC.view);
         viewSaving = true;
-        saveDocToServer().then((ok) => {
+        saveViewStateToServer().then((ok) => {
             viewSaving = false;
             // 在途期间 view 又变了 → 补一次（view 停变即收敛）
             if (ok && JSON.stringify(DOC.view) !== sentView) viewAutoSave();
@@ -4038,6 +4089,9 @@ get: () => spec.dst[spec.key],
         if (!v.panels) v.panels = emptyPanels();
         v.panels.center = slotArchive(center);
         v.panels.right = slotArchive(SLOT.right);
+        // slotArchive 只装 groups/focus —— 显隐是另一个来源（顶栏按钮 / 内容归零），
+        // 这里整块重写时必须把它补回去，否则切一次标签就把"收起右栏"冲成展开。
+        v.panels.right.hidden = !!splits.labHidden;
         // unsaved：右栏标签的**投影**（顺序以 panels.right 为准，这里只做登记用）——
         // 每一项 { res, unsaved }：res = 正式文件路径（新建还没保存的那条为 null），
         // unsaved = 这一条当前的 Unsaved 副本路径（干净时为 null）。
@@ -4103,7 +4157,7 @@ get: () => spec.dst[spec.key],
                 { text: '取消', value: '' },
             ],
         });
-        if (pick === 'save') { await saveDoc(); return true; }
+        if (pick === 'save') { await saveViewState(); return true; }
         if (pick === 'drop') {
             drafts.delete(id);
             if (has) {
@@ -4120,7 +4174,7 @@ get: () => spec.dst[spec.key],
     // 提交：把待写回的草稿深拷贝回各自 DOC 条目，再写回 content/My Modules/*.json。
     // 视图状态不走这条路 —— 它由 viewAutoSave 在每次视图变动时顺手落盘，两条路各写各的。
     // 存盘失败不吞：lastSavedContent 保持旧值 → 状态位继续报"未落盘"。
-    async function saveDoc(commitDrafts) {
+    async function saveViewState(commitDrafts) {
         const commit = commitDrafts !== false;
         if (commit) {
             for (const [id, r] of drafts) {
@@ -4153,7 +4207,7 @@ get: () => spec.dst[spec.key],
         // 放在补存之前 —— 补存成功后自己会再调一次（那时它是空转）。
         if (okContent) await clearUnsaved();
         // 请求期间内容又改了 → 补一次。不补的话"连点保存"最后一下永远落不了盘，刷新就回退。
-        if (okContent && contentDirty()) saveDoc(false);
+        if (okContent && contentDirty()) saveViewState(false);
     }
     // id = 文件名（untitled、untitled-2…，与对比视图同一套命名），所以要把磁盘清单里的名字也避开。
     // 还要避开 Unsaved/ 里已占用的名字 —— 新建的链此刻只存在于那儿，撞名会让两份暂存互相覆盖。
@@ -4523,7 +4577,7 @@ get: () => spec.dst[spec.key],
             draft: (id) => { const r = draftOf(id); return r ? r.d : null; },
             dirty: () => refreshDirty(),                 // 状态位 / 脏点重算
             ordOf, maxStages: () => MAX_STAGES,
-            // 这里曾经有 save: () => saveDoc()：编辑器工具条上那个「💾 保存」用的。
+            // 这里曾经有 save: () => saveViewState()：编辑器工具条上那个「💾 保存」用的。
             // 按钮删了（Ctrl+S / 树右键 / 关标签三处都已覆盖），门面就不该再留着没人调的入口。
             ask,                                        // 页面自绘模态（追加一级 / 关标签问人共用）
         },
@@ -4583,7 +4637,7 @@ get: () => spec.dst[spec.key],
     // 要加动作就往 SHORTCUT_CMDS 里加一条，JSON 那边引用它的名字即可 —— 改 JSON 刷新即生效。
     // 文件不在树里（content/.hidden 的 $*），服务端按固定路径读，走 /api/raw（纯文本）。
     const SHORTCUT_CMDS = {
-        save: { title: '保存', run: () => saveDoc() },
+        save: { title: '保存', run: () => saveViewState() },
         // app 级新建：没有目标位置 → 只落 content/Unsaved/（res = null），保存才成为正式文件。
         // 树上的新建不走这条（那个有明确目录，当场建正式文件，见 FOLDER(DIR_DSP).newFile）。
         new: { title: '新建', run: () => addUserChart({ title: 'untitled', desc: '', stages: [] }, 'unsaved') },
@@ -4639,14 +4693,17 @@ get: () => spec.dst[spec.key],
     (async () => {
         // 投影字段表先就位：下面每一步（迁移落文件 / 脏判定 / 落盘）都要按 schema 投影内容
         await loadSchema();
-        const { doc, migrate, legacyCharts } = await loadDocFromServer();
-        if (JSON.stringify(doc) !== JSON.stringify(DOC)) adoptDoc(doc);
+        const { viewState, migrate, legacyCharts } = await loadViewStateFromServer();
+        if (JSON.stringify(viewState) !== JSON.stringify(DOC)) adoptViewState(viewState);
         if (migrate) {
             storeState = 'load';
-            const ok = await saveDocToServer();   // 老 localStorage 只有 view 能进存档；链由下面落成文件
-            if (ok) adoptDoc(migrate);
+            const ok = await saveViewStateToServer();   // 老 localStorage 只有 view 能进存档；链由下面落成文件
+            if (ok) adoptViewState(migrate);
         }
         if (legacyCharts.length) await adoptLegacyCharts(legacyCharts);   // 老链 → content/My Modules/*.json
+        // 迁移收尾：服务端已经在存视图了，浏览器里那份旧档（matrixViewState）就没用了。
+        // 留着只会让人以为它还在生效 —— 真正的存档现在是 $appState.json。
+        if (storeState === 'ok') { try { localStorage.removeItem(LEGACY_BROWSER_KEY); } catch (e) {} }
         await loadTree();          // content/ 的目录树 + .json 清单（树 / 模板 / 我的模块一次拉回）
         refreshDevices();          // 树里的设备虚拟叶子（content/Devices/ 下）：异步补上，到了再重建一次树
         // 写时复制：先把 Unsaved/ 里的副本合进来，**再**做"文件为准"的合并。
@@ -4654,10 +4711,10 @@ get: () => spec.dst[spec.key],
         // 此刻只有 Unsaved 副本、没有正式文件，反了就会被当成"条目没了"摘掉。
         // 对"正式文件 + 副本"的条目，先合进来也让 merge 认出它已挂副本从而跳过覆盖。
         await loadUnsaved();
-        mergeDspsIntoDoc();        // 文件为准 → 装进工作副本（内容真相只有 content/My Modules/*.json）
+        mergeDspsIntoViewState();        // 文件为准 → 装进工作副本（内容真相只有 content/My Modules/*.json）
         renderCenter();            // 挂上内容面板当前活跃的那条标签（没存档时就是 Modules 目录列表）
         refreshDirty();
-        // 快捷键放到最后：命令跑的是 saveDoc 这类要读 DOC/草稿的动作，
+        // 快捷键放到最后：命令跑的是 saveViewState 这类要读 DOC/草稿的动作，
         // 文档没就绪就绑上，等于给一个空工作副本开存盘通道。
         loadShortcuts();
     })();

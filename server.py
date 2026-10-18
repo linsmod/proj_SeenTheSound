@@ -850,12 +850,12 @@ DOC_PATH = os.path.join(HERE, "content", "$appState.json")
 DOC_V = 1
 
 
-def _doc_view_only(doc):
+def _viewState_view_only(viewState):
     """把任意一份存档收敛成 {v, view}：charts 一律丢掉（内容在 content/My Modules/ 下）。
 
     老存档（带 charts）也走这里，所以升级后第一次写盘就自动瘦身，不用手工清理。
     """
-    view = doc.get("view") if isinstance(doc, dict) else None
+    view = viewState.get("view") if isinstance(viewState, dict) else None
     return {"v": DOC_V, "view": view if isinstance(view, dict) else {}}
 
 
@@ -1345,10 +1345,10 @@ def api_capture():
 
 
 @app.route("/api/viewstate", methods=["GET"])
-def api_doc_get():
+def api_viewState_get():
     """读视图状态存档。不存在返回 exists:false（前端退回出厂配置），损坏则返回 500 而不是空文档。
 
-    只回 view：内容真相全在 content/My Modules/*.json（见 _doc_view_only）。
+    只回 view：内容真相全在 content/My Modules/*.json（见 _viewState_view_only）。
     老存档里的 charts 一并丢掉 —— 页面启动时本来就会用文件覆盖它，留在存档里只是第二份真相。
     """
     try:
@@ -1357,16 +1357,16 @@ def api_doc_get():
     except FileNotFoundError:
         return jsonify({"exists": False})
     try:
-        doc = json.loads(raw)
+        viewState = json.loads(raw)
     except json.JSONDecodeError as e:
         return jsonify({"error": f"{DOC_PATH} 不是合法 JSON：{e}"}), 500
-    if not isinstance(doc, dict):
+    if not isinstance(viewState, dict):
         return jsonify({"error": f"{DOC_PATH} 不是合法 JSON 对象"}), 500
-    return jsonify({"exists": True, "doc": _doc_view_only(doc), "path": DOC_PATH})
+    return jsonify({"exists": True, "viewState": _viewState_view_only(viewState), "path": DOC_PATH})
 
 
 @app.route("/api/viewstate", methods=["POST"])
-def api_doc_post():
+def api_viewState_post():
     """整份覆盖写回（内容只有视图状态这一块）。前端已做清洗，这里只兜住非法体与超大体积。
 
     请求体是 {view:{…}}：没有 charts 字段 —— 一条 DSP 的身份与内容由 content/My Modules/<id>.json
@@ -1378,7 +1378,7 @@ def api_doc_post():
     tmp = DOC_PATH + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(_doc_view_only(body), f, ensure_ascii=False, indent=2)
+            json.dump(_viewState_view_only(body), f, ensure_ascii=False, indent=2)
         os.replace(tmp, DOC_PATH)     # 同目录改名是原子的：读到的要么是旧的完整文档，要么是新的完整文档
     except OSError as e:
         try:
@@ -1594,12 +1594,12 @@ def _dsp_migrate_once():
         pass
     try:
         with open(DOC_PATH, "r", encoding="utf-8") as f:
-            doc = json.load(f)
+            viewState = json.load(f)
     except (OSError, json.JSONDecodeError):
         return
-    if not isinstance(doc, dict):
+    if not isinstance(viewState, dict):
         return
-    charts = doc.get("charts") or []
+    charts = viewState.get("charts") or []
     if not any(isinstance(c, dict) for c in charts):
         return
     for c in charts:
@@ -1614,7 +1614,7 @@ def _dsp_migrate_once():
     tmp = DOC_PATH + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(_doc_view_only(doc), f, ensure_ascii=False, indent=2)
+            json.dump(_viewState_view_only(viewState), f, ensure_ascii=False, indent=2)
         os.replace(tmp, DOC_PATH)
     except OSError:
         try:

@@ -328,7 +328,7 @@
     }
     // 一份源文件 → { $schema, title, $defs: { <算子id>: pSchema } }。文件里的算子按 list() 扫，
     // 与 childrenOf 同一口径（先 srcDir 切前缀、再比 srcFile），两个目录同名文件不会串。
-    function pschemaDocOf(path) {
+    function pschemaViewStateOf(path) {
         const src = pschemaSrcOf(path);
         const owner = src ? ownerOf(src) : null;
         if (!owner) return null;
@@ -354,12 +354,12 @@
     R.register({
         scheme: 'pschema', label: '算子参数 schema', srcDir: '',
         list: () => [],                                  // 纯虚拟：不进左栏树，挂上去只是噪音
-        get: (path) => pschemaDocOf(path),
+        get: (path) => pschemaViewStateOf(path),
         exists: (path) => !!pschemaSrcOf(path),
         // 给别人看的地址（textview 之类要 fetch 一个 URL）。content/ 下没有这个文件，
         // /api/raw 取不到，所以只能给 data: —— 契约没破：read 本来就"返回地址，不返回内容"。
         read: (path) => {
-            const d = pschemaDocOf(path);
+            const d = pschemaViewStateOf(path);
             return d ? 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(d, null, 2)) : '';
         },
     });
@@ -371,7 +371,7 @@
     R.schemaOf = function (key) {
         const res = R.parse(key);
         if (!res) return null;
-        if (res.scheme === 'pschema') return pschemaDocOf(res.path);
+        if (res.scheme === 'pschema') return pschemaViewStateOf(res.path);
         const prov = R.provider(res.scheme);
         if (!prov || !res.fragment) return null;         // 实体（.js 本体）没有"参数"这回事
         const raw = prov.get(res.fragment);
