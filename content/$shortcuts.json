@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "desc": "键盘快捷键：combo → cmd。改完刷新页面即生效，不用改代码 —— 页面经 /api/raw 读这份文件，命令表在 dsp-lab.html 的 SHORTCUT_CMDS 里（要加动作就往那里加一条，这里引用它的名字）。combo 用 + 连接、顺序不限：ctrl / meta / alt / shift + 键名（一律小写）；mod = ctrl 或 meta（Mac 上自动用 meta，所以跨平台统一写 mod）。键名：a-z、0-9、f1-f12、up/down/left/right、esc、enter、space、tab、backspace、delete、home、end、pageup、pagedown。preventDefault 缺省 true（像 ctrl+s 这种必须拦掉浏览器默认行为）。这份文件不进左栏树（content/.hidden 的 $* 规则）。",
+  "keys": [
+    { "combo": "mod+s", "cmd": "save", "title": "保存（写回 content/My Modules 并清掉 Unsaved 里的副本）" },
+    { "combo": "mod+n", "cmd": "new", "title": "新建（落在 content/Unsaved/，保存才成为正式文件）" }
+  ]
+}

@@ -3,11 +3,26 @@
   "desc": "",
   "stages": [
     {
+      "id": "id",
+      "on": true,
+      "p": {},
+      "collapsed": false
+    },
+    {
       "id": "input",
       "on": true,
       "p": {
         "src": "spec.fft"
-      }
+      },
+      "collapsed": true
+    },
+    {
+      "id": "tanh",
+      "on": true,
+      "p": {
+        "k": 6
+      },
+      "collapsed": true
     }
   ]
 }

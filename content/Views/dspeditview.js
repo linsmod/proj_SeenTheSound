@@ -48,11 +48,9 @@
             host.textContent = '';
 
             /* ---- DOM（视图自建，跟 dsplistview / dspview 一个规矩；页面不再留静态骨架） ---- */
+            // 不给"未保存"文字提示：脏标记在标签条（黄点）与左树（✎）各有一份，
+            // 面板里再顶一行等于同一件事说三遍。
             const body = document.createElement('div'); body.className = 'lbody';
-            const etop = document.createElement('div'); etop.className = 'etop';
-            const dirtyEl = document.createElement('span'); dirtyEl.className = 'dirty';
-            etop.appendChild(dirtyEl);
-
             const erow = document.createElement('div'); erow.className = 'erow';
             const ordEl = document.createElement('span'); ordEl.className = 'ord';
             const titleEl = document.createElement('input');
@@ -76,7 +74,7 @@
                 tools.appendChild(b);
                 return b;
             };
-            mkBtn('💾 保存', '把所有格子待写回的草稿一次性写回中间卡片，并存到服务端 content/$app.json', () => E().save(), 'primary');
+            mkBtn('💾 保存', '把没写进正式文件的改动写回 content/My Modules/，并清掉 content/Unsaved/ 里的副本（Ctrl/Cmd+S）', () => E().save(), 'primary');
             const addBtn = mkBtn('+ 加一级', '在链尾追加一级（上限 8 级，12 音级 × 250 点远超够用）；想插在中间就点某一级卡头的「+」', (ev) => openInsertMenu(ev, -1), 'edit-only');
             mkBtn('清空', '清空级联 = 不做任何变换（保存后该格将与 0 号输入同图）', () => {
                 const d = E().draft(p.key); if (!d) return;
@@ -84,11 +82,11 @@
             }, 'edit-only');
 
             const charts = document.createElement('div'); charts.className = 'lcharts';
-            body.append(etop, erow, descEl, pipe, cv, tools, charts);
+            body.append(erow, descEl, pipe, cv, tools, charts);
             host.appendChild(body);
 
             /* ---- 运行时 ---- */
-            const inst = { p, out: null, cards: [], sync, setDirty, tick };
+            const inst = { p, out: null, cards: [], sync, tick };
 
             // 输出图：跑完整条链，独立于逐级卡
             const out = {
@@ -278,13 +276,6 @@
                 sync(true);
             }
 
-            // 状态位文案由页面算（存档口径在那边），这里只负责显示
-            function setDirty(text, title) {
-                dirtyEl.textContent = text;
-                dirtyEl.hidden = !text;
-                dirtyEl.title = title || '';
-            }
-
             /* 每帧：把"收起 = 不画"这条状态重新按一遍。
              * 为什么需要：面板的 pane 切走/切回时 syncPaneVisibility 会把**所有**画布 hidden 置位，
              * 切回来再全部放开 —— 收起的级也会被一起放开。逐帧兜住，成本是几次 classList 读。 */
@@ -300,7 +291,7 @@
             // 打开路径（editorOpen → open → centerActivate → paneMount）上没有人调 syncEditors，
             // 不在这儿自灌的话，新开的编辑器要等下一次保存 / 改名 / 合并才有内容。
             // 注：此刻 p._vi 还没被宿主赋值（mountView 是 p._vi = V.mount(p)），sync 里的
-            // E().dirty() 找不到本实例 → 状态位文案由随后 centerActivate 的 refreshDirty 补上。
+            // E().dirty() 找不到本实例 —— 脏标记不归面板管（标签黄点 / 树上 ✎），这里无需补。
             inst.sync(true);
             LIVE.push(inst);
             return inst;

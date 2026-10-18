@@ -1401,6 +1401,10 @@ TPL_DIR = os.path.join(CONTENT_DIR, "Modules")
 TPL_PREFIX = "content/Modules/"
 DSP_DIR = os.path.join(CONTENT_DIR, "My Modules")
 DSP_PREFIX = "content/My Modules/"
+# 未存盘副本的暂存区（写时复制）：改动先落这里，显式「保存」才提升成 My Modules/ 里的正式文件。
+# 与 $appState.json 同一档——都是"状态"不是"内容"，所以 content/.hidden 里整目录藏掉，不进左栏树。
+UNSAVED_DIR = os.path.join(CONTENT_DIR, "Unsaved")
+UNSAVED_PREFIX = "content/Unsaved/"
 SHOT_DIR = os.path.join(CONTENT_DIR, "Snapshots")
 SHOT_PREFIX = "content/Snapshots/"
 CMPV_DIR = os.path.join(CONTENT_DIR, "Compares")
@@ -1538,21 +1542,24 @@ def _dir_list(dirpath, prefix):
     return [i for i in (_dir_item(dirpath, prefix, n) for n in names) if i]
 
 
-def _dsp_path(name):
-    """名字带不带 .json 都认（URL 里传的是完整文件名），只认 id 形态的 stem。"""
+def _dsp_path(name, dirpath=None):
+    """名字带不带 .json 都认（URL 里传的是完整文件名），只认 id 形态的 stem。
+    dirpath 可换成 Unsaved 暂存区 —— 同一套命名规则（id = 文件名），换目录不换口径。"""
     stem = name[:-5] if isinstance(name, str) and name.endswith(".json") else name
     if not stem or not DSP_NAME_RE.match(stem):
         return None
-    return os.path.join(DSP_DIR, stem + ".json")
+    return os.path.join(dirpath or DSP_DIR, stem + ".json")
 
 
-def _dsp_write(name, body):
+def _dsp_write(name, body, dirpath=None, prefix=None):
     """原子写：先写 .tmp 再改名。返回写完读回的条目。"""
-    p = _dsp_path(name)
+    dirpath = dirpath or DSP_DIR
+    prefix = prefix or DSP_PREFIX
+    p = _dsp_path(name, dirpath)
     if not p:
         return None
     stem = os.path.basename(p)[:-5]
-    os.makedirs(DSP_DIR, exist_ok=True)
+    os.makedirs(dirpath, exist_ok=True)
     out = {
         "title": body.get("title") if isinstance(body.get("title"), str) else name,
         "desc": body.get("desc") if isinstance(body.get("desc"), str) else "",
@@ -1570,7 +1577,7 @@ def _dsp_write(name, body):
         except OSError:
             pass
         return None
-    return _dir_item(DSP_DIR, DSP_PREFIX, stem + ".json")
+    return _dir_item(dirpath, prefix, stem + ".json")
 
 
 def _dsp_migrate_once():
@@ -2267,6 +2274,45 @@ def api_dsp_delete(name):
         os.remove(p)
     except FileNotFoundError:
         return jsonify({"error": "这一条已经不在了"}), 404
+    except OSError as e:
+        return jsonify({"error": f"删除失败：{e}"}), 500
+    return jsonify({"ok": True, "name": name})
+
+
+# ---- 未存盘副本（content/Unsaved/）：写时复制的落点 ----
+# 与 /api/dsps 同一套文件格式与命名规则，只换目录。三个动作对应前端的三种时机：
+#   变化时（防抖）→ POST 写一份暂存；显式保存成功 → DELETE 掉；
+#   还原 / 改动回到与正式文件一致 → 也 DELETE（暂存区不允许留着与正式文件相同的副本）。
+# 目录整棵藏在 content/.hidden 里（不进树、不进 /api/tree），所以这里没有"列清单给用户看"的UI，
+# GET 只服务前端启动时认领自己那份暂存。
+@app.route("/api/unsaved")
+def api_unsaved_list():
+    return jsonify({"dir": UNSAVED_PREFIX, "items": _dir_list(UNSAVED_DIR, UNSAVED_PREFIX)})
+
+
+@app.route("/api/unsaved/<path:name>", methods=["POST"])
+def api_unsaved_save(name):
+    """写 / 覆盖一份未存盘副本（标题 / 说明 / 级联，与正式文件同格式）。"""
+    if not _dsp_path(name, UNSAVED_DIR):
+        return jsonify({"error": "文件名不合法"}), 400
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "请求体必须是对象"}), 400
+    item = _dsp_write(name, body, UNSAVED_DIR, UNSAVED_PREFIX)
+    if not item:
+        return jsonify({"error": "写入失败"}), 500
+    return jsonify({"item": item})
+
+
+@app.route("/api/unsaved/<path:name>", methods=["DELETE"])
+def api_unsaved_delete(name):
+    p = _dsp_path(name, UNSAVED_DIR)
+    if not p:
+        return jsonify({"error": "文件名不合法"}), 400
+    try:
+        os.remove(p)
+    except FileNotFoundError:
+        return jsonify({"error": "这一条已经没有未存盘副本"}), 404
     except OSError as e:
         return jsonify({"error": f"删除失败：{e}"}), 500
     return jsonify({"ok": True, "name": name})

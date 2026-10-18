@@ -2,7 +2,6 @@
   "v": 1,
   "view": {
     "paused": [
-      "content/Snapshots/content_My_dsps_untitled-3.json.json",
       "content/Modules/input.json",
       "content/Modules/inv+log+rescale.json",
       "content/Modules/inv+pow+rescale.json",
@@ -78,9 +77,10 @@
               "content/My Modules/untitled-9.json",
               "content/My Modules/untitled.json",
               "content/My Modules/untitled-6.json",
-              "content/Captures/"
+              "content/Captures/",
+              "content/My Modules/untitled-13.json"
             ],
-            "active": "content/My Modules/InputSwitch.json",
+            "active": "content/My Modules/untitled-13.json",
             "size": 1
           }
         ],
@@ -89,10 +89,8 @@
       "right": {
         "groups": [
           {
-            "tabs": [
-              "content/My Modules/InputSwitch.json"
-            ],
-            "active": "content/My Modules/InputSwitch.json",
+            "tabs": [],
+            "active": "",
             "size": 1
           }
         ],
@@ -107,6 +105,7 @@
       "content/My Modules/untitled-2.json": "wave",
       "content/My Modules/untitled.json": "line"
     },
-    "input": "sfm.matrix"
+    "input": "sfm.matrix",
+    "unsaved": []
   }
 }

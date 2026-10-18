@@ -72,7 +72,7 @@
     .tree .tnode:hover .to, .tree .tnode.sel .to { opacity: 0.85; }     /* 交互时只微调——亮色突变太吵 */
     .tree .tnode .tn { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tree .tnode .tk { flex: none; font-size: 10px; color: #ffb347; }        /* ● 与出厂不同 */
-    .tree .tnode .tk.p { color: #4ae0ff; }                                   /* ✎ 有未保存草稿 */
+    .tree .tnode .tk.p { color: #4ae0ff; }                                   /* ✎ 有 Unsaved 改动 */
     /* 模板行：非用户创建，只能「从模板新建」出自己的副本，所以整行压暗一档以示只读 */
     .tree .tnode.tpl .tn { color: #9fb0d6; }
     .tree .tnode.tpl .to { color: #6d7fa6; }
@@ -81,7 +81,7 @@
     /* 中栏 = 编辑器组容器：组头（标签条）固定在上，组体（.pgbody）自己滚 */
     .mid { flex: 1 1 auto; min-width: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
     /* 右栏编辑器（dspEditorView）外壳：背景/圆角/描边/纵向流。
-       .etop/.erow/.dsc 是编辑头（改标题说明），画布是"当前链的最终结果"，再往下是工具条与逐级卡。 */
+       .erow/.dsc 是编辑头（改标题说明），画布是"当前链的最终结果"，再往下是工具条与逐级卡。 */
     .lab { box-sizing: border-box; background: #0b1226; border: 0; border-radius: 0; display: flex; flex-direction: column; padding: 0 8px 8px; flex: 0 0 var(--w-lab, 372px); min-width: 0; overflow: hidden; position: relative; }
     /* 右栏的滚动区：标签条钉在栏顶（与中栏组头同一条水平线：栏自身不留上内边距），下面这块自己滚 */
     /* 编辑器内部：滚动交给外层 pane 容器（.pgbody），这里只是竖排 —— 两层都滚会出现双滚动条 */
@@ -134,9 +134,7 @@
     .lcard-body { margin-top: 4px; }
     .lcard.collapsed .lcard-body { display: none; }
     .lctl { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-bottom: 4px; }
-    /* 右栏编辑器头部：状态位 + 关闭按钮（关掉就回到"没在编辑任何一格"的空态） */
-    .dspedit .etop { flex: none; display: flex; gap: 6px; align-items: center; margin-bottom: 4px; font-size: 11px; color: #8fa2c8; }
-    .dspedit .dirty { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ffb347; }
+    /* 右栏编辑器头部：编辑头（标题 / 说明）没有单独的状态行 —— 脏标记在标签条黄点与左树 ✎ 上 */
     .dspedit .xbtn { flex: none; width: 20px; height: 18px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px; color: #8fa2c8; font-size: 12px; line-height: 1; cursor: pointer; }
     .dspedit .xbtn:hover { background: #263a60; color: #fff; border-color: rgba(255,255,255,0.15); }
     /* 通用标签条（VSCode 那套，右栏编辑器与中间内容面板共用）：
@@ -172,7 +170,7 @@
     }
     .panetab .ti { flex: none; font-size: 10px; line-height: 1; opacity: 0.9; }        /* 类型图标（目录 / 文件 / 对比） */
     .panetab .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .panetab .td { flex: none; width: 5px; height: 5px; border-radius: 50%; background: #ffb347; }   /* 有未保存改动 */
+    .panetab .td { flex: none; width: 5px; height: 5px; border-radius: 50%; background: #ffb347; }   /* 有 Unsaved 改动 */
     .panetab .tx {
         flex: none; width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center;
         border-radius: 3px; color: #5a6c94; font-size: 10px; line-height: 1; opacity: 0.35;
@@ -326,6 +324,8 @@
     <span class="status" id="status">⏳ 连接后端…</span>
     <a href="/">← 主面板</a>
     <button class="lbtn" id="sourcesBtn" type="button" title="流水线里有哪些原始数据：接口 / 格式 / 维度 / 状态">数据源</button>
+    <!-- app 级新建：没有目标位置，落在 content/Unsaved/（树上的新建有明确目录，走右键菜单，当场建正式文件） -->
+    <button class="lbtn" id="newBtn" type="button" title="新建一条链（Ctrl/Cmd+N）—— 先落在 content/Unsaved/，按保存才成为 content/My Modules/ 下的正式文件">＋ 新建</button>
     <label class="isrc" title="链的输入源：各源都是 12 音级 × 250 列同布局、0~1 同值域，切换即时生效（画布接着滚动，不用重开）">输入
         <select id="inputSel"></select>
     </label>
@@ -500,14 +500,15 @@
     /* ---- 文档模型：页面这一侧的**工作副本**，不是存档 ----
      *
      * 一条 DSP 有两副面孔：
-     *   · 落盘的那一份   content/My Modules/<id>.json —— **唯一真相**，跨会话、跨浏览器、能用 git 看 diff
+     *   · 落盘的那一份   content/My Modules/<id>.json —— **正式文件**，跨会话、跨浏览器、能用 git 看 diff
      *   · 内存里的这一份 DOC.charts —— 本次会话的工作副本，卡片上调参数 / 增删图都直接改它
      * 工作副本由 mergeDspsIntoDoc() 从文件装进来（启动、增删改之后），改完由 saveDoc 写回文件。
      * **DOC.charts 不再落盘** —— 早期版本把它也存进 $appState.json，于是每条链有两个文件两个真相。
      * 现在存档只管 view（开着哪些标签 / 展开哪些目录 / 暂停与快照 / 输入源 / 渲染方式）。
      *
-     * **没有临时草稿**：想试一条链就从 content/Modules/ 里「从模板新建」成一条「我的模块」，
-     * 那条链就有 id、有文件、能存能分享 —— 临时链与正式链两套东西只会让人分不清哪个才是真的。 */
+     * 没写进正式文件的改动不靠"记得按保存"：防抖落一份到 content/Unsaved/<id>.json（写时复制），
+     * 刷新 / 崩溃 / 结构性操作都丢不了。app 级新建（Ctrl+N）直接落在那儿（res = null）；
+     * 树上的新建有明确目录，当场建正式文件 —— 两种落点见 addUserChart。 */
     function defaultDoc() {
         return { v: DOC_V, charts: [], view: emptyView() };
     }
@@ -596,13 +597,27 @@
         const pathOk = (k) => typeof k === 'string' && (isFileKey(k) || Resources.has(k) || (DIR_KEY_RE.test(k) && k !== CONTENT_ROOT));
         // 右栏白名单：标签归一后必须是 content/My Modules/ 下的路径（老存档里的裸 id 也认）。
         // 真实存在与否交给 restoreRight —— 那时工作副本已经从磁盘装满了，entryOf 才说得上话。
+        // unsaved 的项有三代：纯字符串（最老）、{ res, unsaved }（写时复制后的登记投影）。
+        // 取 key 的优先级：res → 没有 res（新建还没保存）就从 unsaved 的文件名反推 id；
+        // unsaved 那份内容由 loadUnsaved 从磁盘认领（磁盘才是真相，登记表只是提示）。
         const idOk = (k) => typeof k === 'string' && (isDspFile(k) || isDspFile(editKeyOf(k)));
+        const keyOfTab = (k) => {
+            if (typeof k === 'string') return k;
+            if (k && typeof k === 'object') {
+                if (typeof k.res === 'string' && k.res) return k.res;
+                if (typeof k.unsaved === 'string' && k.unsaved) return editKeyOf(stemOf(k.unsaved));
+            }
+            return '';
+        };
         const pIn = (raw.panels && typeof raw.panels === 'object') ? raw.panels : null;
         const cIn = (pIn && pIn.center && typeof pIn.center === 'object') ? pIn.center : null;
         const rIn = (pIn && pIn.right && typeof pIn.right === 'object') ? pIn.right : null;
-        // 只有一根 openedTabs 的老存档：那时只有右栏有标签 → 整根迁到 panels.right
-        const rSrc = (rIn && Array.isArray(rIn.groups) ? rIn.groups.map((g) => g && g.tabs) : rIn && rIn.tabs) || raw.openedTabs;
-        const rTabs = dedup(rSrc, idOk);
+        // 只有一根 unsaved 的老存档：那时只有右栏有标签 → 整根迁到 panels.right
+        // rSrc 可能是二维的（groups[].tabs）也可能是一维的（rIn.tabs / unsaved）→ 先摊平再归一。
+        // 少了 flat() 是个存量 bug：dedup 逐项过 idOk，数组项一律 false → 右栏标签永远恢复不出来
+        // （症状：刷新后右栏总是空的，得手动再开一次编辑器）。
+        const rSrc = (rIn && Array.isArray(rIn.groups) ? rIn.groups.map((g) => g && g.tabs) : rIn && rIn.tabs) || raw.unsaved;
+        const rTabs = dedup((rSrc || []).flat().map(keyOfTab).filter((k) => k && idOk(k)), idOk);
         const pick = (list, want) => (list.indexOf(want) >= 0 ? want : (list[0] || ''));
         // 内容面板两代形态都收：{ groups:[{tabs,active,size}], focus } 或旧的 { tabs, active }（整根当单组）。
         // 一条 key 只能属于一组 —— 手改过的存档里可能重复，跨组去重。
@@ -763,7 +778,7 @@
         Resources.bindShots(() => (DOC.view && DOC.view.shots) || {});
         const pv = (doc.view && doc.view.panels) || null;
         restoreCenter(pv && pv.center);
-        restoreRight(pv && pv.right, (doc.view && doc.view.openedTabs) || null);
+        restoreRight(pv && pv.right, (doc.view && doc.view.unsaved) || null);
         applyView();          // 还原播放状态 + 把存档里的快照画回画布
         restoreInput();       // 存档里存过输入源 → 现在才拿得到（initInputSel 执行时文档多半还没回来）
         refreshDirty();
@@ -1646,7 +1661,19 @@ get: () => spec.dst[spec.key],
     };
     function fileNameOf(file) { const i = file.lastIndexOf('/'); return i < 0 ? file : file.slice(i + 1); }
     // 这个目录里的 .json 条目（各目录结构相同，渲染代码完全共用）
-    function itemsOf(dir) { return FILES.filter((t) => dirOf(t.file) === dir); }
+    // 「我的模块」目录的条目 = 磁盘上的正式文件 + **新建还没保存的那几条**（res = null，
+    // 只活在 Unsaved/ 里）。不合成的话"新建完在列表里找不到"，看着就像新建失败了。
+    // 合成条目的 stages 只是兜底 —— stagesOfItem 对能查到 DOC 的一律返回 DOC 那一格。
+    function itemsOf(dir) {
+        const out = FILES.filter((t) => dirOf(t.file) === dir);
+        if (dir !== DIR_DSP) return out;
+        const seen = new Set(out.map((t) => stemOf(t.file)));
+        for (const c of DOC.charts) {
+            if (seen.has(c.id) || itemOf(editKeyOf(c.id))) continue;
+            out.push({ file: editKeyOf(c.id), name: c.id, title: c.title, desc: c.desc, stages: c.stages, _unsavedOnly: true });
+        }
+        return out;
+    }
     function itemOf(file) { return FILES.find((t) => t.file === file) || null; }
     // 标签标题：目录取末段，文件优先用磁盘条目里的标题，取不到退回文件名（stem）
     function docTitle(key) {
@@ -1741,7 +1768,9 @@ get: () => spec.dst[spec.key],
                 const b = document.createElement('button');
                 b.type = 'button';
                 b.className = 'panetab' + (id === opts.active() ? ' on' : '') + (opts.dirty(id) ? ' dirty' : '');
-                b.title = opts.hint ? opts.hint(id) : id;
+                // 黄点的含义在这儿说清（它是全页面唯一解释"这个点是什么"的地方）：
+                // 有改动没写进正式文件，此刻躺在 content/Unsaved/ 里。
+                b.title = (opts.hint ? opts.hint(id) : id) + (opts.dirty(id) ? ' · 有 Unsaved 改动' : '');
                 const ic = opts.icon ? opts.icon(id) : '';
                 if (ic) { const g = document.createElement('span'); g.className = 'ti'; g.textContent = ic; b.appendChild(g); }
                 const t = document.createElement('span'); t.className = 'tt'; t.textContent = opts.title(id);
@@ -2047,7 +2076,9 @@ get: () => spec.dst[spec.key],
             requestPanel: true,
             mount: (p) => mountView(p, 'dspeditview'),
             destroy: (p) => unmountView(p),
-            isDirty: (p) => draftDirty(p && p.key),
+            // 有 Unsaved 改动 = 编辑器里改到一半，或这一条还挂着 Unsaved/ 里的副本
+            // （写时复制下"改过但没保存"不再只发生在右栏，中栏卡片上拖一下滑杆也算）
+            isDirty: (p) => draftDirty(p && p.key) || chartDirty(editIdOf(p && p.key)),
             confirmClose: (p) => closeEditTab(p && p.key),
         },
         fnview: {
@@ -2451,7 +2482,9 @@ get: () => spec.dst[spec.key],
     function renderRight() {
         const S = SLOT.right;
         if (!S.groups.length || !S.groups[0].el) layoutGroups(S);
-        for (const g of S.groups) if (g.active) paneMount(paneOf(g.active, S));
+        // 右栏的标签**都是编辑器**：pane 必须显式给 viewer。不传的话 paneOf 会按 key 的形态
+        // 推成 dspview（.json → 文件预览），恢复出来的就是一个只读视图 —— 改不了、也没有脏标记。
+        for (const g of S.groups) if (g.active) paneMount(paneOf(g.active, S, 'dspeditview'));
         renderGroupTabs(false, S);
         updateSlotEmpty(S);
     }
@@ -2544,7 +2577,7 @@ get: () => spec.dst[spec.key],
      * 右栏与中栏是同一个槽位机制，只是标签是"条目 id"而不是路径 —— 所以校验口径不同：
      * 中栏认路径形态（isFileKey / 目录 / fn 叶子），右栏认「这条条目还在不在」（entryOf）。
      * 存档形态两代都认：新 { groups:[{tabs,active,size}], focus }，旧 { tabs, active } → 整根当单组，
-     * 再旧一档只有一维 openedTabs（v.panels 之前的老字段）也认。
+     * 再旧一档只有一维 unsaved（v.panels 之前的老字段）也认。
      */
     function restoreRight(pr, legacyTabs) {
         const S = SLOT.right;
@@ -2606,7 +2639,9 @@ get: () => spec.dst[spec.key],
     // 列表/大图卡片上的 ↺ 走这条（dspHost.resetItemParams → 视图的参数条按钮）。
     function resetItemParams(t) {
         const e = isDspFile(t.file) ? entryOf(stemOf(t.file)) : null;
-        if (e) e.stages = sanitizeStages(t.stages) || [];
+        // 没有正式文件（app 级新建还没保存的那条）→ 没有"文件里那份"可回，↺ 是空操作
+        if (!e || !itemOf(t.file)) return;
+        e.stages = sanitizeStages(t.stages) || [];
         delete t._stages;
         // 全部 pane 标脏：同一文件可能同时开在多张卡上（列表 + 大图、分屏两组），
         // 只重挂活跃的那张会让其余卡继续攥着旧参数引用 —— centerInvalidate 就是干这个的。
@@ -2648,12 +2683,18 @@ get: () => spec.dst[spec.key],
     function mergeDspsIntoDoc() {
         const mine = FILES.filter((it) => isDspFile(it.file));
         const keep = new Set(mine.map((it) => stemOf(it.file)));
-        DOC.charts = DOC.charts.filter((c) => keep.has(c.id));        // 文件为准：磁盘上没有的一律摘掉
+        // 文件为准，但**不摘新建还没保存的那几条**：它们的正式文件还不存在（res = null），
+        // 唯一真相在 Unsaved/ 里。摘掉就等于"新建完做一次结构性操作，新链凭空消失"。
+        DOC.charts = DOC.charts.filter((c) => keep.has(c.id) || unsaved.has(c.id));
         const fresh = [];        // 新文件补到末尾
         for (const it of mine) {
             const id = stemOf(it.file);
             const stages = sanitizeStages(it.stages) || [];
             const e = DOC.charts.find((c) => c.id === id);
+            // 有未存盘副本的这一条：内存里那份 = 正式文件 + 改动，比文件新 → 别被覆盖。
+            // 否则"新建一张图 / 删一张图"这种结构性操作会把别的图的改动冲掉，
+            // 那正是写时复制要解决的事（改动已经在 Unsaved/ 里了，合并不该丢它）。
+            if (e && unsaved.has(id)) continue;
             if (e) { e.title = it.title; e.desc = it.desc; e.stages = stages; }
             else fresh.push({ id, title: it.title, desc: it.desc, stages });
         }
@@ -2703,6 +2744,136 @@ get: () => spec.dst[spec.key],
         upsertItem(item);
         storeState = 'ok'; storeMsg = ''; refreshDirty();
         return item;
+    }
+    // ---- 写时复制：改动先落 content/Unsaved/，显式「保存」才提升成正式文件 ----
+    // 为什么：以前"没保存"只存在于内存（编辑器那份快照），刷新 / 崩溃 / 结构性操作（新建、改名）
+    // 都会把它冲掉。现在任何变化都防抖落一份 Unsaved 副本，正式文件一个字节不动，
+    // 于是"关掉页面再回来"和"先存盘再走"变成同一件事。
+    //
+    // 三件事各说一遍：
+    //   ① 算不算有 Unsaved 改动 —— 内存这份与 My Modules/ 里那份（resContentOf）比，不一致就是有。
+    //      与"副本落了没有"无关，所以标签黄点即时亮，不用等防抖那 500ms。
+    //   ② 什么时候写 —— refreshDirty 发现"内容签名变了"才排一次防抖 flush；
+    //      签名没变不排（否则 viewAutoSave → refreshDirty → flush 会自己转圈）。
+    //   ③ 启动认领 —— GET /api/unsaved 把磁盘上的副本合进 DOC（崩溃 / 直接关页面都不丢），
+    //      名字永远存不进正式文件的当场删掉，Unsaved/ 里不留没人认领的东西。
+    const UNSAVED_DIR = 'content/Unsaved/';
+    const UNSAVED_API = '/api/unsaved/';      // 单条的读写删：/api/unsaved/<id>.json
+    const UNSAVED_LIST = '/api/unsaved';      // 清单：没有尾斜杠（那条路由就是 /api/unsaved）
+    const unsavedPathOf = (id) => UNSAVED_DIR + id + '.json';
+    // 与服务端 DSP_NAME_RE 同口径：Unsaved/ 里的文件名就是图的 id，
+    // 认这个形态的名字才能保证"将来提升成正式文件"时服务端收得下。
+    const DSP_OK_ID = /^[A-Za-z0-9_-]+$/;
+    // id → { file, json }：这一条当前挂在 Unsaved/ 下的那份。json 是落盘时的内容快照，
+    // 用来省掉"内容没变还重复写"的请求；内存镜像，不重新读盘。
+    const unsaved = new Map();
+    let lastSig = '';
+    // 内容序列化：只算**内容**（标题 / 说明 / 各级 id·on·p），不算 collapsed 这类界面状态 ——
+    // 收起一张卡不该被当成"改了链"去写一份 Unsaved 副本。
+    function chartContent(c) {
+        return JSON.stringify({
+            title: c.title || '',
+            desc: c.desc || '',
+            stages: (c.stages || []).map((s) => ({ id: s.id, on: s.on !== false, p: s.p || {} })),
+        });
+    }
+    // 正式文件（My Modules/）里那份的内容：从 FILES 导出 —— loadTree / upsertItem / putDsp
+    // 都会刷新它，所以它始终等于"上次写进文件的内容"。形状与 chartContent 一致才有的比。
+    function resContentOf(id) {
+        const it = FILES.find((x) => isDspFile(x.file) && stemOf(x.file) === id);
+        if (!it) return null;
+        return chartContent({ title: it.title, desc: it.desc, stages: sanitizeStages(it.stages) || [] });
+    }
+    function chartDirty(id) {
+        const e = entryOf(id);
+        if (!e) return false;
+        const res = resContentOf(id);
+        return res == null || chartContent(e) !== res;      // 文件不在（刚建还没落盘）也算脏
+    }
+    // 这两个不走 postDsp：那个失败会调 refreshDirty → 又排一次 flush，失败时自己转圈。
+    // 副本写失败只 warn（标签黄点还亮着，下一次变化会重试），不打扰用户。
+    async function putUnsaved(id, body) {
+        try {
+            const res = await fetch(UNSAVED_API + encodeURIComponent(id + '.json'), {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            return res.ok ? await res.json().catch(() => null) : null;
+        } catch (e) { return null; }
+    }
+    async function delUnsaved(id) {
+        try {
+            const res = await fetch(UNSAVED_API + encodeURIComponent(id + '.json'), { method: 'DELETE' });
+            return res.ok;
+        } catch (e) { return false; }
+    }
+    let flushTimer = 0, flushing = false;
+    function scheduleFlush() {
+        clearTimeout(flushTimer);
+        flushTimer = setTimeout(flushUnsaved, 500);
+    }
+    async function flushUnsaved() {
+        if (flushing) return;                       // 在途：这次的结果由上一位负责；内容又变了自会再排
+        flushing = true;
+        let changed = false;
+        try {
+            for (const c of DOC.charts.slice()) {
+                const cur = chartContent(c);
+                const res = resContentOf(c.id);
+                const st = unsaved.get(c.id);
+                if (cur === res) {                  // 与正式文件一致了 → 副本该消失（还原 / 改回去都走这条）
+                    if (st && await delUnsaved(c.id)) { unsaved.delete(c.id); changed = true; }
+                    continue;
+                }
+                if (st && st.json === cur) continue;                 // 已经落过同一份，别再写
+                const b = await putUnsaved(c.id, { title: c.title, desc: c.desc, stages: c.stages });
+                if (b && b.item) { unsaved.set(c.id, { file: unsavedPathOf(c.id), json: cur }); changed = true; }
+                else console.warn('[unsaved] 副本写入失败：', c.id);
+            }
+            if (changed) { savePanels(); viewAutoSave(); }            // 登记表跟着变（res/unsaved）
+        } finally { flushing = false; }
+    }
+    // 显式保存成功后：Unsaved 副本的使命结束，逐条删掉并清登记
+    async function clearUnsaved() {
+        let changed = false;
+        for (const id of [...unsaved.keys()]) {
+            if (await delUnsaved(id)) { unsaved.delete(id); changed = true; }
+            else console.warn('[unsaved] 暂存清理失败：', id);
+        }
+        if (changed) { savePanels(); viewAutoSave(); }
+    }
+    // 启动认领：磁盘上有的 Unsaved 副本一律合进来（不只认 appState 里登记的那些 —— 崩溃时登记还没写）。
+    // 两种形态：
+    //   ① 有正式文件 → 覆盖层：这一条 = 正式文件 + 没保存的改动
+    //   ② 没有正式文件 → **新建还没保存的那条**（res = null）：按副本内容建成 DOC 条目
+    // 名字不合法的副本永远存不进正式文件，留着只会每启动报一次 → 直接清掉。
+    async function loadUnsaved() {
+        let items = [];
+        try {
+            const res = await fetch(UNSAVED_LIST, { cache: 'no-store' });
+            const b = await res.json().catch(() => null);
+            items = (b && Array.isArray(b.items)) ? b.items : [];
+        } catch (e) { return; }
+        let changed = false;
+        for (const it of items) {
+            const id = stemOf(it.file);
+            const stages = sanitizeStages(it.stages) || [];
+            if (!DSP_OK_ID.test(id)) { await delUnsaved(id); changed = true; continue; }
+            let e = entryOf(id);
+            if (!e) {
+                e = { id, title: it.title, desc: it.desc, stages };      // ② 新建未保存
+                DOC.charts.push(e);
+            } else {
+                e.title = it.title;                                      // ① 覆盖层
+                e.desc = it.desc;
+                e.stages = stages;
+            }
+            unsaved.set(id, { file: it.file, json: chartContent(e) });
+            // drafts 里那份是按克隆那一刻建的快照：内容被副本换掉了，旧快照就成了另一份真相
+            drafts.delete(id);
+            changed = true;
+        }
+        if (changed) { bindDraft(); syncEditors(true); centerInvalidate(); refreshDirty(); }
     }
     // ---- 对比视图（.cmpv）：多选 → content/Compares/untitled.cmpv，内容是所选 DSP 的路径 ----
     function nextCmpvName() {
@@ -2880,6 +3051,9 @@ get: () => spec.dst[spec.key],
         const c = DOC.charts.find((x) => x.id === oldStem);
         if (c) c.id = newStem;
         if (drafts.has(oldStem)) { drafts.set(newStem, drafts.get(oldStem)); drafts.delete(oldStem); }
+        // Unsaved 副本按旧名字作废（内容还在内存里，flush 会按新 id 重写一份）——
+        // 不搬文件是因为"改名"在用户语义里就是换身份，留着旧名只会变成孤儿
+        if (unsaved.has(oldStem)) { delUnsaved(oldStem); unsaved.delete(oldStem); }
         // 右栏与中栏的标签身份现在都是路径：正开着它就一起搬（哪个槽位开着就改哪个槽位）
         for (const S of [SLOT.right, center]) {
             for (const g of S.groups) {
@@ -3544,7 +3718,7 @@ get: () => spec.dst[spec.key],
     // key 与内容面板一样是路径，所以 reveal 直接把它自己往树上定位，不用再拼 DIR_DSP。
     SLOT.right.strip = {
         title: tabTitle,
-        dirty: draftDirty,
+        dirty: (k) => draftDirty(k) || chartDirty(editIdOf(k)),
         icon: () => '✎',
         hint: (key) => key,
         reveal: (key) => { setTreeSel([key]); treeAnchor = key; revealInTree(key); },
@@ -3567,16 +3741,6 @@ get: () => spec.dst[spec.key],
         return out;
     }
     function syncEditors(rebuild) { for (const vi of editViews()) vi.sync(rebuild); }
-    // 当前那条（右栏活跃标签）的编辑器视图：状态位文案只给它。
-    // 活跃 pane 在但 _vi 还没注册（mount 窗口中：p._vi = V.mount(p) 赋值发生在 mount 返回之后）
-    // → 返回 null 而不是退而求其次：那一刻 setDirty 会写到别的编辑器上，切回去才纠正。
-    // 窗口随后由 centerActivate 的 refreshDirty 接上（paneMount 返回后就该看到了）。
-    function currentEditView() {
-        const key = selected();
-        const p = key && SLOT.right.panes.get(key);
-        if (p) return p._vi || null;
-        return editViews()[0] || null;   // 右栏空着：中栏那条编辑器
-    }
     // ---- 自绘模态：ask({ title, body, buttons:[{ text, cls, value }] }) → Promise<value>
     // 一律走页面自己的遮罩 + 面板，不用浏览器原生 dialog / alert / confirm；点遮罩或 Esc = 取消（resolve undefined）
     const modalEl = document.getElementById('modal');
@@ -3623,24 +3787,19 @@ get: () => spec.dst[spec.key],
     // 未保存提示按格归属：只报"当前这一格"的草稿状态。
     // 之前是一盏全局灯：改完 ② 再去点 ③，右边还挂着"未保存"，读起来像是 ③ 没保存 —— 其实脏的是 ②。
     // 别的格的待写回状态各有各的位置：卡片上是 ✎、树上是 ✎；右栏在空态时补一句"N 格待写回"当提醒。
-    // 成品侧（卡片调参 / 增删格，内存里已生效但磁盘上没有）单独用"未落盘"区分开。
+    // 成品侧（卡片调参 / 增删图，内存里已生效但磁盘上没有）单独用"未落盘"区分开。
     // 视图状态不参与：它自动存，见 viewAutoSave。
+    // 面板里不再写文字状态行（"未保存 / 存盘失败…"）：标签条黄点 + 树上 ✎ 已经是同一件事的标记，
+    // 三处各说一遍只是噪音。storeState / storeMsg 仍照旧记（viewAutoSave 的 load 守卫要用，
+    // 排错时看控制台与变量），要恢复文字提示就把它加回当前编辑器视图。
     function refreshDirty() {
-        const sel = selected();                    // 现在是路径
-        const mine = !!sel && draftDirty(sel);
-        const n = pendingIds().length;
-        const text = storeState === 'error' ? '存盘失败'
-            : storeState === 'offline' ? '离线'
-            : saving ? '保存中…'
-            : mine ? `${ordOf(editIdOf(sel))} 未保存`
-            : contentDirty() ? '未落盘'
-            : n ? `${n} 处待写回` : '';
-        // 文案算在页面（存档口径在这儿），显示交给当前那条编辑器视图
-        const vi = currentEditView();
-        if (vi) vi.setDirty(text, storeMsg);
         renderGroupTabs();                    // 标签栏：活跃态 / 脏点 / 标题跟着刷
         renderGroupTabs(false, SLOT.right);          // 右栏那一条也是标签条（编辑器的标题 / 脏点）
         syncTreeFiles();                     // 树上文件行的选中态也跟着刷
+        // 写时复制的落点：内容签名变了才排一次防抖 flush。拿签名当闸门是必须的 ——
+        // flush 自己会走 viewAutoSave → refreshDirty，没有这道闸它就是每 500ms 自己转圈。
+        const sig = contentJson(DOC);
+        if (sig !== lastSig) { lastSig = sig; scheduleFlush(); }
     }
     // 打开 / 切到某一条来编辑 —— 见 editorOpen（编辑器是个普通视图，右栏只是它的默认落点）。
     // 视图状态落盘：panels/paused/shots/expanded/input/render → content/$appState.json。
@@ -3669,6 +3828,21 @@ get: () => spec.dst[spec.key],
         if (!v.panels) v.panels = emptyPanels();
         v.panels.center = slotArchive(center);
         v.panels.right = slotArchive(SLOT.right);
+        // unsaved：右栏标签的**投影**（顺序以 panels.right 为准，这里只做登记用）——
+        // 每一项 { res, unsaved }：res = 正式文件路径（新建还没保存的那条为 null），
+        // unsaved = 这一条当前的 Unsaved 副本路径（干净时为 null）。
+        // 跨会话要知道"哪一条还挂着没保存的副本、哪一条还没成为正式文件"，所以在此落一份；
+        // 读的时候 panels.right 优先，unsaved 只兜老存档（那时它是纯字符串数组）。
+        v.unsaved = rightTabKeys().map((k) => {
+            const st = unsaved.get(editIdOf(k));
+            return { res: itemOf(k) ? k : null, unsaved: st ? st.file : null };
+        });
+    }
+    // 右栏（编辑器）当前开着的标签 key：按组顺序摊平
+    function rightTabKeys() {
+        const out = [];
+        for (const g of SLOT.right.groups) for (const k of g.tabs) if (out.indexOf(k) < 0) out.push(k);
+        return out;
     }
     function slotArchive(S, mapTabs) {
         return {
@@ -3699,22 +3873,37 @@ get: () => spec.dst[spec.key],
         if (changed) { layoutGroups(S); syncPaneVisibility(S); }
     }
     // 关编辑器标签前的最后一问（VIEW_IMPL.dspeditview.confirmClose）：干净的直接放行；
-    // 脏的问 保存 / 丢弃 / 取消。真正的"关"由 centerRequestClose 在拿到 true 之后做。
+    // 有改动没写进正式文件的问 保存 / 放弃 / 取消。真正的"关"由 centerRequestClose 拿到 true 之后做。
+    // 口径与标签黄点一致：编辑器里改到一半，或这一条还挂着 Unsaved/ 里的副本（写时复制）。
     async function closeEditTab(key) {
         const id = editIdOf(key);
-        if (!id || !entryOf(id) || !draftDirty(id)) return true;
+        if (!id || !entryOf(id) || !(draftDirty(id) || chartDirty(id))) return true;
+        const has = !!itemOf(editKeyOf(id));          // 有没有正式文件（app 级新建的那条还没有）
         const pick = await ask({
-            title: `${ordOf(id)} 未保存`,
-            body: `「${tabTitle(id)}」还有没保存的改动。\n保存 = 写回并落盘；丢弃 = 只丢掉这份草稿。`
-                + (archiveDirty() ? '\n另外还有改动没落盘（参数调整 / 增删图），保存会一并写盘。' : ''),
+            title: `${ordOf(id)} · Unsaved`,
+            body: `「${tabTitle(id)}」还有改动没写进正式文件（content/My Modules/）。\n`
+                + '没写进的改动落在 content/Unsaved/ 里，刷新页面也丢不了。\n'
+                + (has
+                    ? '保存 = 写回正式文件并清掉 Unsaved 那份；放弃 = 回到正式文件那份，Unsaved 里的一起丢。'
+                    : '这条还没有正式文件：保存 = 成为 content/My Modules/ 下的一条；放弃 = 丢掉它（连 Unsaved 里那份）。')
+                + (archiveDirty() ? '\n另外还有别的图也没写进正式文件，保存会一并写回。' : ''),
             buttons: [
                 { text: '保存并关闭', cls: 'primary', value: 'save' },
-                { text: '丢弃改动', value: 'drop' },
+                { text: '放弃改动', value: 'drop' },
                 { text: '取消', value: '' },
             ],
         });
         if (pick === 'save') { await saveDoc(); return true; }
-        if (pick === 'drop') { drafts.delete(id); return true; }
+        if (pick === 'drop') {
+            drafts.delete(id);
+            if (has) {
+                const it = itemOf(editKeyOf(id));
+                if (it) resetItemParams(it);      // 回到正式文件那份；flush 发现"与文件一致"会清掉 Unsaved 副本
+            } else {
+                removeChart(id);                  // 从没成为正式文件 → "丢掉这些改动"就是删掉这一条
+            }
+            return true;
+        }
         return false;
     }
     // 关标签只有一个入口：标签条上那个 ✕（关的是那一条本身，语义比"关当前"更准）。
@@ -3750,12 +3939,16 @@ get: () => spec.dst[spec.key],
         }
         lastSavedContent = okContent ? sentContent : prevContent;
         refreshDirty();
+        // Unsaved 副本的使命结束：正式文件已经是这份内容了，逐条删掉并清登记表。
+        // 放在补存之前 —— 补存成功后自己会再调一次（那时它是空转）。
+        if (okContent) await clearUnsaved();
         // 请求期间内容又改了 → 补一次。不补的话"连点保存"最后一下永远落不了盘，刷新就回退。
         if (okContent && contentDirty()) saveDoc(false);
     }
-    // id = 文件名（untitled、untitled-2…，与对比视图同一套命名），所以要把磁盘清单里的名字也避开
+    // id = 文件名（untitled、untitled-2…，与对比视图同一套命名），所以要把磁盘清单里的名字也避开。
+    // 还要避开 Unsaved/ 里已占用的名字 —— 新建的链此刻只存在于那儿，撞名会让两份暂存互相覆盖。
     function newChartId() {
-        const used = (id) => DOC.charts.some((c) => c.id === id) || FILES.some((it) => stemOf(it.file) === id);
+        const used = (id) => DOC.charts.some((c) => c.id === id) || FILES.some((it) => stemOf(it.file) === id) || unsaved.has(id);
         if (!used('untitled')) return 'untitled';
         let i = 2;
         while (used('untitled-' + i)) i++;
@@ -3772,30 +3965,48 @@ get: () => spec.dst[spec.key],
             stages: src.stages,
         });
     }
-    // 落一份新的我的模块：深克隆 → 与来源没有任何共享引用。
-    // 同步在 content/My Modules/<id>.json 建文件；文件建好后跳到那一条（新建完总得看到它）。
-    function addUserChart(spec) {
+    // 落一条新的链：深克隆 → 与来源没有任何共享引用。
+    // 两种落点，按"用户是在哪儿发起的新建"分：
+    //   at = 'res'（缺省） 树上的新建 / 从模板新建 / 复制 —— 有明确的目标位置，
+    //                     当场在 content/My Modules/<id>.json 建正式文件（res = 那个路径）
+    //   at = 'unsaved'    app 级新建（Ctrl+N / 顶栏「新建」）—— 没有目标位置，
+    //                     只落 content/Unsaved/<id>.json（res = null），显式保存才提升
+    // 于是"从模板新建"得到的是真文件，"随手开一条"得到的是 Unsaved 里的一条，两者不混。
+    async function addUserChart(spec, at) {
         const id = newChartId();
         const e = { id, title: spec.title, desc: spec.desc, stages: spec.stages.map(cloneStage) };
         DOC.charts.push(e);
-        editorOpen(e.id);
+        editorOpen(e.id);                       // 右栏编辑器先开着，用户立刻能接着改
         refreshDirty();
-        postDsp('/api/dsps', 'POST', { name: id, title: e.title, desc: e.desc, stages: e.stages })
-            .then((b) => {
-                if (!b || !b.item) return;                 // 建文件失败：内存里这一条还在，提示已经在状态位上
+        if (at === 'unsaved') {
+            // 立刻落一份 Unsaved（不等防抖）：列表、标签、登记表都以此为准，
+            // 否则"新建完顺手关掉标签"会留下一条哪儿都不存在的链。
+            const b = await putUnsaved(id, { title: e.title, desc: e.desc, stages: e.stages });
+            if (b && b.item) unsaved.set(id, { file: unsavedPathOf(id), json: chartContent(e) });
+            else console.warn('[unsaved] 新建内容写入失败：', id);
+        } else {
+            const b = await postDsp('/api/dsps', 'POST', { name: id, title: e.title, desc: e.desc, stages: e.stages });
+            if (b && b.item) {
                 upsertItem(b.item);
-                open({ file: b.item.file });               // 文件就位了再跳，避免视图去取一个还没落盘的文件
-            });
+                open({ file: b.item.file });    // 正式文件就位了再跳过去看（新建完总得看见它）
+            } else {
+                console.warn('[dsp] 新建文件失败：', id);   // 内存里这一条还在，刷新后会按磁盘合一并消失
+            }
+        }
+        savePanels();
+        viewAutoSave();
         return e;
     }
     // 删除：从 DOC 摘掉 + 删掉它的文件。文件删掉就是删掉，没有"刷新恢复"这回事了。
     async function deleteChart(id) {
         const e = DOC.charts.find((c) => c.id === id);
         if (!e) return;
-        const lostDraft = draftDirty(id) ? '\n（这一条还有未保存的草稿，会一起丢掉）' : '';
+        const has = !!itemOf(editKeyOf(id));
+        const lost = draftDirty(id) || chartDirty(id);
         const ok = await ask({
             title: `删除「${e.title}」？`,
-            body: `会连 content/My Modules/${id}.json 一起删掉。` + lostDraft,
+            body: (has ? `会连 content/My Modules/${id}.json 一起删掉。` : '这条还没有正式文件（只在 content/Unsaved/ 里），删掉就没了。')
+                + (lost ? '\n没写进正式文件的改动也一并丢掉。' : ''),
             buttons: [
                 { text: '删除', cls: 'danger', value: true },
                 { text: '取消', value: false },
@@ -3803,7 +4014,7 @@ get: () => spec.dst[spec.key],
         });
         if (!ok) return;
         removeChart(id);
-        if (lostDraft) await ask({ title: '已删除', body: '该条未保存的草稿一并丢弃' + lostDraft, buttons: [{ text: '知道了', cls: 'primary', value: true }] });
+        if (lost) await ask({ title: '已删除', body: '没写进正式文件的改动已一并丢掉。', buttons: [{ text: '知道了', cls: 'primary', value: true }] });
     }
     // 批量删除（树里多选后走这条）：只弹一次确认，我的模块与对比视图各按自己的删法逐条删，最后清空选择
     async function deleteTreeSelection(ids, cmpvs) {
@@ -3811,7 +4022,7 @@ get: () => spec.dst[spec.key],
         const cmps = cmpvs.filter(isCmpvFile);
         if (!list.length && !cmps.length) return;
         const body = [
-            list.length ? '会连 content/My Modules/ 下对应的 .json 一起删掉，未保存的草稿也一并丢弃。' : '',
+            list.length ? '会连 content/My Modules/ 下对应的 .json 一起删掉，没写进正式文件的改动也一并丢掉。' : '',
             cmps.length ? '对比视图只删这份视图本身，被引用的 DSP 文件不动。' : '',
         ].filter(Boolean).join('\n');
         const ok = await ask({
@@ -3840,7 +4051,11 @@ get: () => spec.dst[spec.key],
         if (SLOT.right.panes.has(key)) centerClose(key, SLOT.right);
         if (center.panes.has(key)) centerClose(key);
         if (!center.tabs.length) open({ file: DIR_DSP });                                    // 关空了 → 落回「我的模块」目录
-        postDsp('/api/dsps/' + encodeURIComponent(id + '.json'), 'DELETE');
+        // 正式文件可能本来就不存在（app 级新建还没保存的那条）—— 没有就不用发 DELETE，
+        // 否则一次"删掉没保存的新链"会换来一个 404 和一条报错状态。
+        if (itemOf(editKeyOf(id))) postDsp('/api/dsps/' + encodeURIComponent(id + '.json'), 'DELETE');
+        // Unsaved 副本跟着一起没：留着就是没人认领的东西（下次启动 loadUnsaved 也会清，这里顺手）
+        if (unsaved.has(id)) { delUnsaved(id); unsaved.delete(id); }
         buildTree();
         syncEditors(true); refreshDirty();
     }
@@ -3873,6 +4088,8 @@ get: () => spec.dst[spec.key],
         await ask({ title: '数据源（流水线的输入将来从这里选）', bodyNode: tbl, buttons: [{ text: '关闭', cls: 'primary', value: 1 }] });
     }
     document.getElementById('sourcesBtn').addEventListener('click', showSources);
+    // app 级新建（顶栏按钮 = Ctrl+N 的可见入口）：落 Unsaved，见 SHORTCUT_CMDS.new
+    document.getElementById('newBtn').addEventListener('click', () => SHORTCUT_CMDS.new.run());
     window.dspSources = async () => console.table((await (await fetch('/api/sources', { cache: 'no-store' })).json()).sources);
     // ---------- 输入源选择器 ----------
     // 换源 = 换 inputBuf() 指向：三个源同布局同值域，画布接着滚，链和自检全部无感。
@@ -4142,6 +4359,61 @@ get: () => spec.dst[spec.key],
         if (mq.addEventListener) mq.addEventListener('change', refitAll);
         else if (mq.addListener) mq.addListener(refitAll);   // 旧版 Safari
     }
+    // ---------- 键盘快捷键：content/$shortcuts.json ----------
+    // 声明与实现分开：JSON 里只写"哪个组合键 → 哪个命令"，命令表在这里。
+    // 要加动作就往 SHORTCUT_CMDS 里加一条，JSON 那边引用它的名字即可 —— 改 JSON 刷新即生效。
+    // 文件不在树里（content/.hidden 的 $*），服务端按固定路径读，走 /api/raw（纯文本）。
+    const SHORTCUT_CMDS = {
+        save: { title: '保存', run: () => saveDoc() },
+        // app 级新建：没有目标位置 → 只落 content/Unsaved/（res = null），保存才成为正式文件。
+        // 树上的新建不走这条（那个有明确目录，当场建正式文件，见 FOLDER(DIR_DSP).newFile）。
+        new: { title: '新建', run: () => addUserChart({ title: 'untitled', desc: '', stages: [] }, 'unsaved') },
+    };
+    // ev.key 的别名 → 规范键名（JSON 里写规范名，不写 ' ' / 'ArrowUp' 这些原始值）
+    const KEY_ALIAS = { ' ': 'space', arrowup: 'up', arrowdown: 'down', arrowleft: 'left', arrowright: 'right', escape: 'esc' };
+    const keyNameOf = (ev) => KEY_ALIAS[String(ev.key || '').toLowerCase()] || String(ev.key || '').toLowerCase();
+    function comboMatch(spec, ev) {
+        const parts = String(spec || '').toLowerCase().split('+').map((s) => s.trim()).filter(Boolean);
+        if (!parts.length) return false;
+        const key = parts.pop();
+        if (key !== keyNameOf(ev)) return false;
+        const want = { ctrl: false, meta: false, alt: false, shift: false, mod: false };
+        for (const m of parts) { if (!(m in want)) return false; want[m] = true; }   // 不认识的修饰键 → 不匹配
+        // mod = ctrl 或 meta（Windows/Linux 前者、Mac 后者）；其余修饰键必须逐个对上
+        if (want.mod ? !(ev.ctrlKey || ev.metaKey) : (want.ctrl !== ev.ctrlKey || want.meta !== ev.metaKey)) return false;
+        return want.alt === ev.altKey && want.shift === ev.shiftKey;
+    }
+    async function loadShortcuts() {
+        let list = [];
+        try {
+            const res = await fetch('/api/raw?path=' + encodeURIComponent('content/$shortcuts.json'), { cache: 'no-store' });
+            if (res.ok) {
+                const d = JSON.parse(await res.text());
+                if (d && Array.isArray(d.keys)) list = d.keys;
+            }
+        } catch (e) { /* 没这份文件 / 不是合法 JSON → 就是没有快捷键，不挡页面 */ }
+        const binds = [];
+        for (const b of list) {
+            const cmd = b && SHORTCUT_CMDS[b.cmd];
+            if (!b || !b.combo || !cmd) { console.warn('[shortcuts] 跳过（缺 combo 或命令未注册）：', b); continue; }
+            binds.push({ combo: String(b.combo), cmd, title: b.title || cmd.title, prevent: b.preventDefault !== false });
+        }
+        window.addEventListener('keydown', (ev) => {
+            // 输入框里的**裸键**不抢（打字优先）；带修饰键的组合键照常生效
+            // （Ctrl+S 存盘不该被"正在改名"挡掉，反过来 ctrl+a 这类也不该被输入框吞了）
+            const t = ev.target;
+            const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable === true);
+            for (const b of binds) {
+                if (!comboMatch(b.combo, ev)) continue;
+                if (typing && !(ev.ctrlKey || ev.metaKey || ev.altKey)) return;
+                if (b.prevent) ev.preventDefault();
+                b.cmd.run();
+                return;
+            }
+        });
+        window.dspShortcuts = binds;      // 给将来的"快捷键帮助"浮层用（控制台也能看当前绑了哪些）
+        return binds;
+    }
     connectSSE();
     // 文档从服务端拉（异步）：先用出厂配置把 UI 立起来，拿到再整块换掉。
     // 服务端还没有文档时，把浏览器里的旧 localStorage 存档顶上去（迁移只发生一次）。
@@ -4156,9 +4428,17 @@ get: () => spec.dst[spec.key],
         if (legacyCharts.length) await adoptLegacyCharts(legacyCharts);   // 老链 → content/My Modules/*.json
         await loadTree();          // content/ 的目录树 + .json 清单（树 / 模板 / 我的模块一次拉回）
         refreshDevices();          // 树里的设备虚拟叶子（content/Devices/ 下）：异步补上，到了再重建一次树
+        // 写时复制：先把 Unsaved/ 里的副本合进来，**再**做"文件为准"的合并。
+        // 顺序不能反 —— merge 里的 pruneTabs 按 entryOf 摘右栏标签，新建还没保存的那几条
+        // 此刻只有 Unsaved 副本、没有正式文件，反了就会被当成"条目没了"摘掉。
+        // 对"正式文件 + 副本"的条目，先合进来也让 merge 认出它已挂副本从而跳过覆盖。
+        await loadUnsaved();
         mergeDspsIntoDoc();        // 文件为准 → 装进工作副本（内容真相只有 content/My Modules/*.json）
         renderCenter();            // 挂上内容面板当前活跃的那条标签（没存档时就是 Modules 目录列表）
         refreshDirty();
+        // 快捷键放到最后：命令跑的是 saveDoc 这类要读 DOC/草稿的动作，
+        // 文档没就绪就绑上，等于给一个空工作副本开存盘通道。
+        loadShortcuts();
     })();
     // ---------- 新处理核心自检：旧 computeChart vs 新 compileChart + DSPRun ----------
     // 只读：不碰任何画布、不改 DOC。口径与 content/Functions/_equiv.js 完全一致

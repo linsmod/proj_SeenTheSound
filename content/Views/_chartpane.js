@@ -39,7 +39,8 @@
 
     /* 条目底部那条 = 参数条 + 播放按钮（画面在上、控件在下）。
      * 参数改的是内存里这一条链：模板是只读文件（要固化就「从模板新建」）；
-     * 我的模块直接改到 DOC 那一格上（文件就是它自己的存档），按「保存」才落盘。 */
+     * 我的模块直接改到 DOC 那一格上，没写进正式文件的改动落在 content/Unsaved/ 里，
+     * 按「保存」才写回文件。 */
     B.chartFoot = function (host, t, ch) {
         const h = H();
         const foot = document.createElement('div'); foot.className = 'foot';
