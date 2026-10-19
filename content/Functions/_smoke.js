@@ -68,11 +68,11 @@ console.log('TopK / 端口');
 console.log('寄存器 / 接线');
 {
   registerFunction({
-    id: 'W', kind: 'plain', io: { in: 'num[]', out: 'num[]' },
+    id: 'W', kind: 'plain', io: { in: { rank: 1 }, out: { rank: 1 } },
     f: (fs) => { fs.write('mid', fs.INPUT.reduce((a, b) => a + b, 0)); return fs.INPUT; },
   });
   registerFunction({
-    id: 'R', kind: 'plain', io: { in: 'num[]', out: 'scalar' },
+    id: 'R', kind: 'plain', io: { in: { rank: 1 }, out: { scalar: true } },
     f: (fs) => fs.read('mid') * 2,
   });
   const r = runChain([{ mod: getFunction('W') }, { mod: getFunction('R') }], Float64Array.from([1, 2, 3]));
@@ -84,15 +84,15 @@ console.log('可重入 fs.run');
 {
   const sub = [{ functions: () => [(fs) => fs.INPUT * 2] }];
   registerFunction({
-    id: 'MapEach', kind: 'plain', io: { in: 'num[]', out: 'num[]' },
+    id: 'MapEach', kind: 'plain', io: { in: { rank: 1 }, out: { rank: 1 } },
     f: (fs) => Array.from(fs.INPUT, (x) => fs.run(fs.FS_ARGS.sub, x)),
   });
   registerFunction({
-    id: 'Plus1', kind: 'plain', io: { in: 'num[]', out: 'num[]' },
+    id: 'Plus1', kind: 'plain', io: { in: { rank: 1 }, out: { rank: 1 } },
     f: (fs) => Array.from(fs.INPUT, (x) => x + 1),
   });
   registerFunction({
-    id: 'Times10', kind: 'plain', io: { in: 'num[]', out: 'num[]' },
+    id: 'Times10', kind: 'plain', io: { in: { rank: 1 }, out: { rank: 1 } },
     f: (fs) => Array.from(fs.INPUT, (x) => x * 10),
   });
   const r = runChain(
@@ -145,14 +145,14 @@ console.log('跳转');
 console.log('错误隔离');
 {
   registerFunction({
-    id: 'Boom', kind: 'plain', io: { in: 'any', out: 'any' },
+    id: 'Boom', kind: 'plain', io: {},
     f: () => { throw new Error('炸了'); },
   });
   registerFunction({
-    id: 'BadShape', kind: 'plain', io: { in: 'any', out: 'vec12' },
+    id: 'BadShape', kind: 'plain', io: { in: {}, out: { rank: 1, size: 12 } },
     f: () => [1, 2, 3],
   });
-  registerFunction({ id: 'Identity', kind: 'plain', io: { in: 'any', out: 'any' }, f: (fs) => fs.INPUT });
+  registerFunction({ id: 'Identity', kind: 'plain', io: {}, f: (fs) => fs.INPUT });
 
   const r = runChain([{ mod: getFunction('Boom') }, { mod: getFunction('Identity') }], Float64Array.from([7, 8]));
   ok('抛错的级被旁路，链继续', eq(Array.from(r.out), [7, 8]), Array.from(r.out));
@@ -175,7 +175,7 @@ console.log('输入历史 / fs.FN_IN');
 {
   let seen = null;
   registerFunction({
-    id: 'InHist', kind: 'plain', io: { in: 'num[]', out: 'any' }, needsFrames: true,
+    id: 'InHist', kind: 'plain', io: { in: { rank: 1 }, out: {} }, needsFrames: true,
     f: (fs) => { seen = fs.FN_IN; return fs.INPUT; },
   });
   const st = mkFS();
@@ -188,7 +188,7 @@ console.log('输入历史 / fs.FN_IN');
   const rd = seen.read();
   ok('read() 老→新（3×3）', seen && eq(Array.from(seen.read()), [0, 10, 20, 1, 11, 21, 2, 12, 22]));
   ok('read() 拼成二维 [t, ch]', rd && eq(nm(rd), ['t', 'ch']) && eq((axOf(rd) || []).map((a) => a.size), [3, 3]), rd && nm(rd));
-  ok('read() 产物直接可做 io 校验', shapeOk(rd, 'num[]'));
+  ok('read() 产物直接可做 io 校验（[t,ch] 是二维）', ioOk(rd, { rank: 2, axis: 'ch' }) && !ioOk(rd, { rank: 1 }));
   ok('越界 age 给 null', seen && seen.at(3) === null && seen.at(-1) === null);
 
   // 环形覆盖：count 封顶 cap，最老被淘汰
@@ -197,13 +197,13 @@ console.log('输入历史 / fs.FN_IN');
 
   // 未声明 needsFrames 且无全局 inTapCap → cap=0，零开销
   let seen2 = null;
-  registerFunction({ id: 'NoHist', kind: 'plain', io: { in: 'num[]', out: 'any' }, f: (fs) => { seen2 = fs.FN_IN; return fs.INPUT; } });
+  registerFunction({ id: 'NoHist', kind: 'plain', io: { in: { rank: 1 }, out: {} }, f: (fs) => { seen2 = fs.FN_IN; return fs.INPUT; } });
   runChain([{ mod: getFunction('NoHist') }], Float64Array.from([1, 2]));
   ok('未声明 needsFrames → cap=0（零开销）', seen2 && seen2.cap === 0 && seen2.count === 0, seen2 && seen2.cap);
 
   // 显式全局 opts.inTapCap → 普通算子也拿到历史
   let seen3 = null;
-  registerFunction({ id: 'HistAll', kind: 'plain', io: { in: 'num[]', out: 'any' }, f: (fs) => { seen3 = fs.FN_IN; return fs.INPUT; } });
+  registerFunction({ id: 'HistAll', kind: 'plain', io: { in: { rank: 1 }, out: {} }, f: (fs) => { seen3 = fs.FN_IN; return fs.INPUT; } });
   const st3 = mkFS();
   st3.DSP_ARR = [compileChart({ stages: [{ id: 'HistAll', on: true, p: {} }] }, 'inha', { inTapCap: 2 })];
   for (let i = 0; i < 2; i++) { st3.INPUT = Float64Array.from([i]); DSPRun(st3); }
@@ -257,21 +257,31 @@ console.log('Rank（vector 样板）');
   ok('跨帧复用的临时缓冲不串味', ok1 && ok2, { f1, f2 });
 }
 
-/* ---------- 8. 命名轴：值的 shape/dims 保形 ---------- */
-console.log('命名轴');
+/* ---------- 8. io 约束匹配 ---------- */
+console.log('io 约束');
 {
   const v12 = stampAx(Float64Array.from(Array(12).fill(0)), axis1('ch', 12));
+  const v5 = stampAx(Float64Array.from(Array(5).fill(0)), axis1('ch', 5));
+  const vBin = stampAx(Float64Array.from(Array(64).fill(0)), axis1('bin', 64));
 
-  ok('shapeOk vec12 收 12 长', shapeOk(v12, 'vec12'));
-  ok('shapeOk vec12 拒 5 长', !shapeOk(Float64Array.from(Array(5).fill(0)), 'vec12'));
-  ok('shapeOk num[] 收任意长', shapeOk(Float64Array.from(Array(5).fill(0)), 'num[]'));
-  ok('shapeOk scalar 拒数组', !shapeOk(v12, 'scalar'));
+  ok('axis=ch 收音级轴（长度不限）', ioOk(v12, { rank: 1, axis: 'ch' }) && ioOk(v5, { rank: 1, axis: 'ch' }));
+  ok('axis=ch 拒 bin 轴', !ioOk(vBin, { rank: 1, axis: 'ch' }));
+  ok('size=12 只收 12 长', ioOk(v12, { size: 12 }) && !ioOk(v5, { size: 12 }));
+  ok('rank=1 拒二维', !ioOk(stampAx(new Float64Array(6), axes([ax('t', 2), ax('ch', 3)])), { rank: 1 }));
+  ok('rank=1 收一维任意轴', ioOk(vBin, { rank: 1 }));
+  ok('无名轴不参与比名（比不出来的东西不能拿来拒）',
+    ioOk(Float64Array.from(Array(5).fill(0)), { axis: 'ch' })
+    && !ioOk(stampAx(Float64Array.from(Array(5).fill(0)), axis1('bin', 5)), { axis: 'ch' }));
+  ok('无名轴仍要比 size', !ioOk(Float64Array.from(Array(5).fill(0)), { size: 12 }));
+  ok('scalar 拒数组、收数字', !ioOk(v12, { scalar: true }) && ioOk(3.5, { scalar: true }));
+  ok('空约束 = 不拦', ioOk(v12, {}) && ioOk(v12, null));
+  ok('ioText 人类可读', ioText({ rank: 1, axis: 'ch' }) === 'rank=1, axis=ch' && ioText(null) === '不限', ioText({ rank: 1, axis: 'ch' }));
 
   const c = copyOf(v12);
   ok('copyOf 带轴', eq(nm(c), ['ch']) && sz(c) === 12, c && nm(c));
 
   // scalar 适配器：逐元素映射要保持形状
-  registerFunction({ id: 'Dbl2', kind: 'scalar', io: { in: 'vec12', out: 'vec12' }, f: (x) => x * 2 });
+  registerFunction({ id: 'Dbl2', kind: 'scalar', io: { in: { rank: 1, axis: 'ch' }, out: { rank: 1, axis: 'ch' } }, f: (x) => x * 2 });
   const st = mkFS();
   st.DSP_ARR = [compileChart({ stages: [{ id: 'Dbl2', on: true, p: {} }] }, 'l2')];
   st.INPUT = stampAx(Float64Array.from(Array(12).fill(1)), axis1('ch', 12));
@@ -279,9 +289,9 @@ console.log('命名轴');
   ok('scalar 出参保形', sz(o) === 12 && o[0] === 2);
 
   // 输出形状不符 → 旁路 + 记错
-  registerFunction({ id: 'Bad2D', kind: 'plain', io: { in: 'any', out: 'vec12' }, f: () => Float64Array.from(Array(5).fill(1)) });
+  registerFunction({ id: 'Bad2D', kind: 'plain', io: { in: {}, out: { rank: 1, size: 12 } }, f: () => Float64Array.from(Array(5).fill(1)) });
   const rb = runChain([{ mod: getFunction('Bad2D') }], stampAx(Float64Array.from(Array(12).fill(7)), axis1('ch', 12)));
-  ok('out vec12 不符 → 旁路并记错', rb.st.ERROR && rb.out.length === 12 && rb.out[0] === 7, rb.st.ERROR && rb.st.ERROR.msg);
+  ok('out size=12 不符 → 旁路并记错', rb.st.ERROR && rb.out.length === 12 && rb.out[0] === 7, rb.st.ERROR && rb.st.ERROR.msg);
 }
 
 /* ---------- 9. 值契约 Value：make/specOf/project/toValue + 搬运规则 ---------- */
@@ -307,7 +317,7 @@ console.log('值契约 Value');
   ok('toValue(数字)', toValue(3.5, hint).data === 3.5);
 
   // 端到端：plain 算子返回等长新数组 → 命名轴自动跟到出口
-  registerFunction({ id: 'Carry', kind: 'plain', io: { in: 'any', out: 'any' }, f: (fs) => Array.from(fs.INPUT) });
+  registerFunction({ id: 'Carry', kind: 'plain', io: {}, f: (fs) => Array.from(fs.INPUT) });
   const stc = mkFS();
   stc.DSP_ARR = [compileChart({ stages: [{ id: 'Carry', on: true, p: {} }] }, 'carry')];
   stc.INPUT = stampAx(Float64Array.from([1, 2, 3]), axis1('ch', 3));
@@ -319,7 +329,7 @@ console.log('值契约 Value');
 console.log('入口校验 / TopK axis=t');
 {
   // 入口形状不符 → 旁路 + 记错
-  registerFunction({ id: 'Want12', kind: 'plain', io: { in: 'vec12', out: 'num[]' }, f: (fs) => Float64Array.from(Array(7).fill(9)) });
+  registerFunction({ id: 'Want12', kind: 'plain', io: { in: { rank: 1, axis: 'ch', size: 12 }, out: { rank: 1 } }, f: (fs) => Float64Array.from(Array(7).fill(9)) });
   const rIn = runChain([{ mod: getFunction('Want12') }], stampAx(Float64Array.from(Array(5).fill(1)), axis1('ch', 5)));
   ok('io.in 不符 → 旁路并记错', !!rIn.st.ERROR && /输入形状不符/.test(rIn.st.ERROR.msg), rIn.st.ERROR && rIn.st.ERROR.msg);
   ok('入口不符时输出 = 输入（链未断）', eq(Array.from(rIn.out), [1, 1, 1, 1, 1]), Array.from(rIn.out));

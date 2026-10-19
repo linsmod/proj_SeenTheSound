@@ -2611,7 +2611,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
         tags.className = 'vtools';
         const chip = (t) => { const s = document.createElement('span'); s.className = 'st'; s.textContent = t; tags.appendChild(s); };
         chip('kind: ' + op.kind);
-        if (op.io) chip(`io: ${op.io.in} → ${op.io.out}`);
+        if (op.io) chip(`io: ${ioText(op.io.in)} → ${ioText(op.io.out)}`);
         chip('category: ' + op.category);
         if (op.srcFile) chip('source: ' + FN_DIR + op.srcFile);
         if (op.needsFs) chip('needsFs：跨帧状态，旧批算路径不可比');

@@ -139,7 +139,7 @@ function topKSchema(withWindow) {
     return ps;
 }
 
-var TOPK_IO = { in: 'num[]', out: 'num[]' };   // 帧内轴名随源走（ch / bin），故只约束"是条一维数值轴"
+var TOPK_IO = { in: { rank: 1 }, out: { rank: 1 } };   // 帧内轴名随源走（ch / bin），故只约束"是条一维数值轴"
 var TOPK_CATEGORY = '选择';
 var TOPK_PORTS = {
     dupRest: {

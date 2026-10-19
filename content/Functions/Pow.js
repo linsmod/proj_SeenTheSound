@@ -15,7 +15,7 @@
 registerFunction({
   id: 'pow',
   kind: 'scalar',
-  io: { in: 'num[]', out: 'num[]' },
+  io: { in: { rank: 1 }, out: { rank: 1 } },
 
   label: '幂',
   description: 'x^n。n>1 放大高值、压低压值；n<1 拉伸低值',

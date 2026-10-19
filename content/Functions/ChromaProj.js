@@ -23,7 +23,7 @@
 registerFunction({
   id: 'chroma-proj',
   kind: 'vector',
-  io: { in: 'num[]', out: 'vec12' },
+  io: { in: { rank: 1 }, out: { rank: 1, axis: 'ch' } },
 
   label: '音级投影 (chroma)',
   description: '把 bin 级输入按音级映射聚合成 12 通道 chroma 向量：mean 平滑（弱 bin 稀释峰）或 max 保峰。应紧跟 input(src=spec.raw)',

@@ -26,7 +26,7 @@
 registerFunction({
   id: 'rank',
   kind: 'vector',
-  io: { in: 'vec12', out: 'vec12' },     // 整条一起看；想放宽到任意长度就写 'num[]'
+  io: { in: { rank: 1, axis: 'ch' }, out: { rank: 1, axis: 'ch' } },     // 整条一起看；想放宽到任意一维就写 { rank: 1 }
 
   label: '分位秩',
   description: '按当前帧把输入向量换成 0~1 的平均秩（并列取平均），只保留排序、丢掉幅度；对任意长度成立',

@@ -13,7 +13,7 @@
 registerFunction({
   id: 'lowpass',
   kind: 'vector',
-  io: { in: 'vec12', out: 'vec12' },
+  io: { in: { rank: 1, axis: 'ch' }, out: { rank: 1, axis: 'ch' } },
   // 需要 fs（跨帧状态 ST/TS）—— 是否需要帧状态由页面按"f 源码是否引用 fs"自动检测，无需声明
 
   label: '低通(时间)',

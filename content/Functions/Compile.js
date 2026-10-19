@@ -57,16 +57,9 @@ function registerFunction(mod) {
 
 function getFunction(id) { return FUNCTION_MAP[id] || null; }
 
-/* ---------- 形状契约 ----------
- * 'any'      不限
- * 'num[]'    任意长度的数字数组
- * 'vecN'     定长 N（如 vec12 = 12 音级）
- * 'pcm'      非空数字数组（音频块，长度随帧长变）
- * 'scalar'   单个数字
- * 只做"够用的"检查：挡得住把 12 音级接进 128 采样这种错线，
- * 又不用维护一套真正的类型系统。
+/* ---------- io 契约 ----------
+ * 见 ioOk()：约束是 { rank / axis / size / scalar } 数据对象，缺省 = 不约束。
  */
-const SHAPE_RE_VEC = /^vec(\d+)$/;
 
 function isNumArrayLike(v) {
   return !!v && typeof v === 'object' && typeof v.length === 'number';
@@ -83,7 +76,12 @@ function isNumArrayLike(v) {
 const AX_OF = new WeakMap();          // data(数组) → Axes
 
 function ax(name, size, labels) {
-  return { name: (name == null || name === '') ? String(size) : String(name), size: size, labels: labels || null };
+  return {
+    name: (name == null || name === '') ? String(size) : String(name),
+    size: size,
+    labels: labels || null,
+    anon: (name == null || name === ''),        // 没给名字 = 无名轴（比轴名时跳过它）
+  };
 }
 // 构造并校验：行名条数必须等于轴长（行名错位是这类系统最难查的一类错）
 function axes(list) {
@@ -177,15 +175,45 @@ function toValue(out, hint) {
   return make(out, null);
 }
 
-function shapeOk(v, shape) {
-  if (!shape || shape === 'any') return true;
+/* ---------- io 契约：约束是**数据**，不是字符串 ----------
+ * io = { in: 约束, out: 约束 }；约束能写的就四样，都不写 = 不约束：
+ *   { rank: N }        必须 N 根轴
+ *   { axis: 'ch' }     帧内轴（**最后一根**）必须叫这个名字
+ *   { size: N }        帧内轴必须正好 N 长
+ *   { scalar: true }   必须是单个数字
+ * 取"最后一根"而不是"第一根"：跨帧表恒为 ['t', …帧内轴]（IN.ax 口径），位置即语义。
+ *
+ * 为什么不写死长度：Lowpass/Rescale/Zscore 这类全是按 a.length 循环的，
+ * 它们要的是"是音级轴"而不是"恰好 12 长"。把长度焊进名字（老写法 'vec12'）
+ * 只会把同一种语义拆成两个说不清的约束；确实要卡长度时才写 size。
+ */
+function ioOk(v, io) {
+  if (!io || typeof io !== 'object') return true;
   const data = (v && v.data !== undefined && !isNumArrayLike(v)) ? v.data : v;   // 值 → 投影；数组原样
-  if (shape === 'scalar') return typeof data === 'number';
-  if (shape === 'num[]') return isNumArrayLike(data);
-  if (shape === 'pcm') return isNumArrayLike(data) && data.length > 0;
-  const mv = SHAPE_RE_VEC.exec(shape);
-  if (mv) return isNumArrayLike(data) && data.length === Number(mv[1]);
-  return true;                       // 不认识的形状名 → 不拦
+  if (io.scalar) return typeof data === 'number';
+  if (!isNumArrayLike(data)) return false;
+  const s = specOf(v);
+  const a = (s && s.ax) || defaultAx(data.length);
+  if (io.rank != null && a.length !== io.rank) return false;
+  if (io.axis != null || io.size != null) {
+    const last = a[a.length - 1];
+    // 没有名字就不比名字（比不出来的东西不能拿来拒）：无名轴（defaultAx 造的）照常放行，
+    // 但 size 是轴上标着的，照比。挡错线靠的是**有名轴**对不上（bin 接进 ch 的算子）。
+    if (io.axis != null && !last.anon && last.name !== io.axis) return false;
+    if (io.size != null && last.size !== io.size) return false;
+  }
+  return true;
+}
+
+// 给人看的写法（报错信息 / 元数据视图共用一处口径）
+function ioText(io) {
+  if (!io || typeof io !== 'object') return '不限';
+  if (io.scalar) return 'scalar';
+  const p = [];
+  if (io.rank != null) p.push(`rank=${io.rank}`);
+  if (io.axis != null) p.push(`axis=${io.axis}`);
+  if (io.size != null) p.push(`size=${io.size}`);
+  return p.length ? p.join(', ') : '不限';
 }
 
 function describe(v) {
@@ -341,8 +369,8 @@ function bindFn(mod, inst) {
     };
   }
 
-  const inShape = (mod.io && mod.io.in) || 'any';
-  const outShape = (mod.io && mod.io.out) || 'any';
+  const inShape = (mod.io && mod.io.in) || null;
+  const outShape = (mod.io && mod.io.out) || null;
 
   // 输入历史：跨时间算子经 fs.FN_IN 只读拿到"本级最近 N 帧输入"，
   // 不必各自 WIN/BUF 攒帧 —— 对齐、预热、长度变化统一在这里处理。
@@ -380,9 +408,9 @@ function bindFn(mod, inst) {
 
     // 入口形状校验：io.in 对不上就旁路并记 fs.ERROR。
     // 停用级不校验（它就是直通），报错级同样不重复报。
-    if (!shapeOk(inVal, inShape)) {
+    if (!ioOk(inVal, inShape)) {
       bound.errors++;
-      fs.ERROR = { key, id, msg: `输入形状不符：期望 ${inShape}，实际 ${describe(inVal)}` };
+      fs.ERROR = { key, id, msg: `输入形状不符：期望 ${ioText(inShape)}，实际 ${describe(inVal)}` };
       fs.VALUE = inVal;
       return fs.INPUT;
     }
@@ -400,9 +428,9 @@ function bindFn(mod, inst) {
 
     // 出口搬运规则在 toValue 里（同长度自动继承、显式 shape 优先、长度变了不乱盖）
     const v = toValue(out, inVal);
-    if (!shapeOk(v, outShape)) {
+    if (!ioOk(v, outShape)) {
       bound.errors++;
-      fs.ERROR = { key, id, msg: `输出形状不符：期望 ${outShape}，实际 ${describe(v)}` };
+      fs.ERROR = { key, id, msg: `输出形状不符：期望 ${ioText(outShape)}，实际 ${describe(v)}` };
       fs.VALUE = inVal;
       return fs.INPUT;
     }

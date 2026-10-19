@@ -15,7 +15,7 @@
 registerFunction({
   id: 'log01',
   kind: 'scalar',
-  io: { in: 'num[]', out: 'num[]' },
+  io: { in: { rank: 1 }, out: { rank: 1 } },
 
   label: 'log(0~1)',
   description: '在 0~1 上做 log 后线性重映射回 0~1（0→0、1→1），拉伸低值且不越界',

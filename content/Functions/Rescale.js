@@ -17,7 +17,7 @@
 registerFunction({
   id: 'rescale',
   kind: 'vector',
-  io: { in: 'vec12', out: 'vec12' },
+  io: { in: { rank: 1, axis: 'ch' }, out: { rank: 1, axis: 'ch' } },
 
   label: '重缩放',
   description: '按当前帧输入向量的 min/max 拉满到 0~1；极差≈0 时统一居中 0.5。对任意长度成立',

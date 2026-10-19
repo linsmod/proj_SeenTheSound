@@ -6,7 +6,7 @@
  * 编译器（Compile.js）只读这几样：
  *   id            唯一名；Modules / My Modules 里 stages[].id 就是它
  *   kind          调用约定：'scalar' | 'vector' | 'plain' | 'sink'
- *   io            { in, out } 形状契约：'num[]' / 'vec12' / 'pcm' / 'scalar' / 'any'
+ *   io            { in, out } 形状契约：{ rank, axis, size } / { scalar:true }，缺省不约束
  *   f             函数本体，签名由 kind 决定
  *   paramSchema   可选。参数默认值 + 控件描述（name / default，兼容旧的 key / def）
  *   copyOutSchema 可选。多输出端口（本例没有，见 TopK.js）
@@ -40,7 +40,7 @@
 registerFunction({
   id: 'inv',
   kind: 'scalar',
-  io: { in: 'num[]', out: 'num[]' },   // 逐元素，对长度无要求；只想吃 12 音级就写 'vec12'
+  io: { in: { rank: 1 }, out: { rank: 1 } },   // 逐元素，对长度无要求；只想吃音级轴就写 { rank: 1, axis: 'ch' }
 
   label: '1-v 反相',
   description: '把取值反过来：0→1、1→0。谐波分布里等价于"看缺失"，常放链首把"亮"变成"暗"',

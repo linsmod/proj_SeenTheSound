@@ -13,7 +13,7 @@
 registerFunction({
   id: 'log',
   kind: 'scalar',
-  io: { in: 'num[]', out: 'num[]' },
+  io: { in: { rank: 1 }, out: { rank: 1 } },
 
   label: 'log',
   description: 'log(max(0,x)+1e-3)，强力拉伸低值。输出可为负，需后接 rescale 或由末端夹紧',

@@ -18,7 +18,7 @@
 registerFunction({
   id: 'DbLevel',
   kind: 'plain',
-  io: { in: 'num[]', out: 'scalar' },
+  io: { in: { rank: 1 }, out: { scalar: true } },
 
   label: '分贝电平',
   description: '帧内 max/mean → dBFS（按显示域刻度 dbMin..dbMax 换算）→ 按 floor 归一化到 0..1。输入应为 spec.level / spec.raw 这类 u8 频谱的 0..1 值',

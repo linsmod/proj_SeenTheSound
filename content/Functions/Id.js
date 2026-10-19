@@ -12,7 +12,7 @@
 registerFunction({
   id: 'id',
   kind: 'scalar',
-  io: { in: 'num[]', out: 'num[]' },
+  io: { in: { rank: 1 }, out: { rank: 1 } },
 
   label: '恒等',
   description: '原样透传，用来占位或做对照',

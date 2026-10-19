@@ -30,7 +30,7 @@
 registerFunction({
   id: 'minmaxband',
   kind: 'vector',
-  io: { in: 'num[]', out: 'num[]' },   // 入任意长度（12 音级 / N bin 都行），出 2（minMax）或 1（delta）
+  io: { in: { rank: 1 }, out: { rank: 1 } },   // 入任意长度（12 音级 / N bin 都行），出 2（minMax）或 1（delta）
 
   label: 'MinMax 带',
   description: '把当前帧归约成 [min, max]（看动态范围的两条沿，配"带宽"出整条包络带）或极差一行（配"数值表"看它随时间怎么走）',

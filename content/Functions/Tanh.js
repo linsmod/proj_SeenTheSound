@@ -14,7 +14,7 @@
 registerFunction({
   id: 'tanh',
   kind: 'scalar',
-  io: { in: 'num[]', out: 'num[]' },
+  io: { in: { rank: 1 }, out: { rank: 1 } },
 
   label: 'tanh',
   description: '以 0.5 为中心做 tanh 压缩：两端压缩、中间放大，k 越大越接近阶跃',
