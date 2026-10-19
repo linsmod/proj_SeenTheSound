@@ -5054,6 +5054,9 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
             notes: isPC ? NOTE_NAMES : null,                  // 非音级行给 null：渲染器据此跳过音名，不会张冠李戴
             rowLabels: (axs[0] && axs[0].labels) || (isPC ? NOTE_NAMES : null),   // 轴上的行名优先（算子可改写）
             ax: axs,
+            // 内存摆放由打包方声明：ch.out 是通道主序 out[pc * CHART_N + 列]。
+            // 渲染器按 stride 取数，不假设行主序 —— 要换布局只改这里一行。
+            strideRow: CHART_N, strideCol: 1,
         };
     }
     function drawChart(ch) {

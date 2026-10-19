@@ -30,13 +30,14 @@
     };
 
     // 一路 vec12 缓冲（channels × n，通道主序 pc*n + idx）→ 与链输出同构的 view。
-    // dims 直接沿用 Buffer 的契约（L2 命名轴），渲染器据此决定标签轴。
+    // 轴直接沿用 Buffer 的契约（注册表按 layout + axis 推出 b.ax），渲染器据此决定标签轴。
     P.view = function (b, w, h, env) {
         return {
             w, h, out: b.buf, ringMap: env.ringMap(), chartCount: b.n,
             rows: b.channels, cols: b.n, colors: env.SEMI_RGB, notes: env.NOTE_NAMES,
-            // 轴直接沿用 Buffer 的契约（注册表按 layout + dims 推出 b.ax）
+            // 轴直接沿用 Buffer 的契约
             ax: b.ax || null,
+            strideRow: b.n, strideCol: 1,                  // b.buf 是通道主序 pc*n+idx
         };
     };
 
@@ -54,6 +55,7 @@
         }
         const out = st.out;
         for (let i = 0; i < n; i++) out[i] = (b.ring[(b.w + i) % n] + 1) / 2;
-        return { w, h, out, ringMap: st.idm, chartCount: n, rows: 1, cols: n, colors: [[74, 224, 255]], notes: null };
+        return { w, h, out, ringMap: st.idm, chartCount: n, rows: 1, cols: n, colors: [[74, 224, 255]], notes: null,
+                 strideRow: n, strideCol: 1 };            // 单行、顺序扫（0.5 = 中线）
     };
 })();

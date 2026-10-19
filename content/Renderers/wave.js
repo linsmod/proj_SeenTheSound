@@ -17,14 +17,15 @@
             const geo = R.drawFrame(ctx, v);
             const { padL, padT, iw, ih } = geo;
             const n = v.chartCount;
+            const { sr: sR, sc: sC } = R.strides(v);
 
             ctx.strokeStyle = 'rgba(74,224,255,0.9)';
             ctx.lineWidth = 1.2;
             ctx.beginPath();
             for (let p = 0; p < n; p++) {
-                const i = v.ringMap[p];
+                const i = v.ringMap[p] * sC;
                 let s = 0;
-                for (let pc = 0; pc < v.rows; pc++) s += Math.max(0, Math.min(1, v.out[pc * v.cols + i]));
+                for (let pc = 0; pc < v.rows; pc++) s += Math.max(0, Math.min(1, v.out[pc * sR + i]));
                 const val = s / v.rows;
                 const x = padL + iw * (p / Math.max(1, n - 1));
                 const y = padT + ih * (1 - val);

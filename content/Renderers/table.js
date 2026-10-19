@@ -72,12 +72,13 @@
         const timeText = (p) => (hz ? ((p - lastP) / hz).toFixed(dec) + 's' : String(p));
         const frameLab = (f) => (v.rowLabels && v.rowLabels[f]) || (v.notes && v.notes[f]) || '';
         const frameRGB = (f) => ((v.colors && v.colors[f]) ? v.colors[f] : NEUTRAL);
+        const { sr: sR, sc: sC } = R.strides(v);
         // 屏幕格 (r,c) → 值；越界（窗口装不下的旧帧）给 null
         const cell = (r, c) => {
             const p = T ? timeOf(r, rows) : timeOf(c, cols);
             const f = T ? c : r;
             if (p < 0) return null;
-            const raw = v.out[f * v.cols + v.ringMap[p]];
+            const raw = v.out[f * sR + v.ringMap[p] * sC];
             return Math.max(0, Math.min(1, isFinite(raw) ? raw : 0));
         };
         const isNow = (r, c) => (T ? r === rows - 1 : c === cols - 1);

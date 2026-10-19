@@ -7,8 +7,12 @@
  *   view 由页面打包（makeView）：
  *     { w, h, out, ringMap, chartCount, colors, notes,
  *       ax: [{name:'ch',size:12},…],  ← 命名轴（含行名）
- *       rows, cols }              ← 位置（由轴推出）
+ *       rows, cols,                 ← 逻辑形状（由轴推出）
+ *       strideRow, strideCol }      ← 内存摆放：out[r*strideRow + c*strideCol]
  *   渲染器只吃 view，不摸任何全局 —— 这是"组件化"的核心约束。
+ *   **步距是 view 声明的，不是渲染器假设的**：逻辑 [行,列] 与内存摆法是两件事
+ *   （转置布局只是把 strideRow/strideCol 对调），所以渲染器一律按 stride 取数。
+ *   旧调用方没给 stride 时按行主序兜底（strideRow=cols, strideCol=1）。
  *
  * 页面侧的职责（注册表不碰 DOC / 存档）：
  *   ChartRenderers.onChange = (ch, id) => { 持久化 + 重绘 }
@@ -19,6 +23,15 @@
 
     R.defaultId = 'line';
     R.map = {};
+
+    // 步距兜底放一处：老调用方没给 stride 就按行主序（out[r*cols + c]）。
+    // 给了 stride 的（makeView / P.view / P.wave）原样用，不做任何假设。
+    R.strides = function (v) {
+        return {
+            sr: (v && v.strideRow != null) ? v.strideRow : v.cols,
+            sc: (v && v.strideCol != null) ? v.strideCol : 1,
+        };
+    };
 
     R.register = function (r) {
         if (!r || !r.id || typeof r.draw !== 'function') throw new Error('register: 渲染器需要 { id, label, draw }');

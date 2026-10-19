@@ -18,13 +18,14 @@
             // 最新一帧：ringMap[chartCount-1]（预热期里就是已到的最后一帧）
             const p = Math.max(0, v.chartCount - 1);
             const idx = v.ringMap[p];
+            const { sr: sR, sc: sC } = R.strides(v);
             const y0 = padT + ih;                              // 柱子基线
             const bw = Math.max(2, iw / v.rows * 0.62);        // 柱宽：留 38% 间隙
 
             ctx.font = '8px sans-serif';
             ctx.textAlign = 'center';
             for (let pc = 0; pc < v.rows; pc++) {
-                const val = Math.max(0, Math.min(1, v.out[pc * v.cols + idx]));
+                const val = Math.max(0, Math.min(1, v.out[pc * sR + idx * sC]));
                 const x = padL + iw * (pc + 0.5) / v.rows;
                 const y = padT + ih * (1 - val);
                 const col = v.colors[pc];

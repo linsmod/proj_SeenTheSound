@@ -10,6 +10,7 @@ const vm = require('vm');
 const path = require('path');
 
 const HERE = __dirname;
+const REPO = path.join(HERE, '..', '..');
 // 运行时 + 编译器先上，再自动载入目录下所有模块（文件名不以 _ 开头）
 for (const f of ['Processor.js', 'Compile.js']) {
   vm.runInThisContext(fs_.readFileSync(path.join(HERE, f), 'utf8'), { filename: f });
@@ -17,6 +18,11 @@ for (const f of ['Processor.js', 'Compile.js']) {
 for (const f of fs_.readdirSync(HERE).filter((x) => x.endsWith('.js') && !x.startsWith('_')).sort()) {
   if (f === 'Processor.js' || f === 'Compile.js') continue;
   vm.runInThisContext(fs_.readFileSync(path.join(HERE, f), 'utf8'), { filename: f });
+}
+// 渲染器注册表也上（只注册不绘制，给的是假的 window）—— 让 view 步距有回归网
+globalThis.window = globalThis.window || {};
+for (const f of fs_.readdirSync(path.join(REPO, 'content', 'Renderers')).filter((x) => x.endsWith('.js')).sort()) {
+  vm.runInThisContext(fs_.readFileSync(path.join(REPO, 'content', 'Renderers', f), 'utf8'), { filename: 'Renderers/' + f });
 }
 
 let pass = 0, fail = 0;
@@ -567,6 +573,38 @@ console.log('MinMaxBand / 帧内归约');
   ok('out=minMax 显式给值出两行', eq(Array.from(runOut('minMax', Float64Array.from([0.1, 0.4])).out), [0.1, 0.4]));
   ok('out 非法值兜底成 minMax（两行）',
     runOut('nope', Float64Array.from([0.1, 0.4])).out.length === 2);
+}
+
+/* ---------- 15. view 步距：逻辑 [行,列] 与内存摆法分离 ---------- */
+console.log('view 步距');
+{
+  const R = window.ChartRenderers;
+  const ROWS = 3, COLS = 4;
+  // 行主序：out[r * cols + c]
+  const rowMajor = Float64Array.from({ length: ROWS * COLS }, (_, k) => k);
+  // 列主序（转置布局）：out[c * rows + r]
+  const colMajor = new Float64Array(ROWS * COLS);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) colMajor[c * ROWS + r] = r * COLS + c;
+
+  ok('没给 stride → 按行主序兜底',
+    eq(R.strides({ cols: COLS }), { sr: COLS, sc: 1 }), R.strides({ cols: COLS }));
+  const rm = R.strides({ cols: COLS, strideRow: COLS, strideCol: 1 });
+  const cm = R.strides({ cols: COLS, strideRow: 1, strideCol: ROWS });
+  ok('给了 stride → 原样用', rm.sr === COLS && rm.sc === 1 && cm.sr === 1 && cm.sc === ROWS);
+  // 同一份逻辑数据（r,c 处应是 r*COLS+c），两种摆放都能被同一段索引公式取到
+  const at = (v, st, r, c) => v.out[r * st.sr + c * st.sc];
+  let same = true;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (at({ out: rowMajor }, rm, r, c) !== r * COLS + c) same = false;
+      if (at({ out: colMajor }, cm, r, c) !== r * COLS + c) same = false;
+    }
+  }
+  ok('同一索引公式在行主序 / 列主序下取到同一逻辑格（转置 = 对调 stride）', same);
+  const IDS = ['bandwidth', 'bars', 'heatmap', 'line', 'singleframe', 'table', 'wave'];
+  ok('7 个渲染器都已注册，且都不再自己假设行主序',
+    IDS.every((id) => !!R.map[id])
+    && IDS.every((id) => !/\*\s*v\.cols\s*\+/.test(String(R.map[id].draw))), Object.keys(R.map));
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}。`);

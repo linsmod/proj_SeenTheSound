@@ -30,6 +30,7 @@
 
             const cols = Math.max(1, Math.round(iw));   // 每像素列 = 一组 min/max
             const step = v.chartCount / cols;           // 每列平均装几个采样点
+            const { sr: sR, sc: sC } = R.strides(v);
             const top = new Float32Array(cols), bot = new Float32Array(cols);
             let first = -1, pmn = 0, pmx = 0;           // 首个有效列 / 上一列的 min,max
 
@@ -42,9 +43,9 @@
                 }
                 let mn = Infinity, mx = -Infinity;
                 for (let pc = 0; pc < v.rows; pc++) {   // 整窗所有行一起扫：一条带，不是一堆带
-                    const base = pc * v.cols;
+                    const base = pc * sR;
                     for (let p = p0; p < p1; p++) {
-                        const val = v.out[base + v.ringMap[p]];
+                        const val = v.out[base + v.ringMap[p] * sC];
                         if (val < mn) mn = val;
                         if (val > mx) mx = val;
                     }

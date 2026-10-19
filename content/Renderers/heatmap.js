@@ -19,10 +19,13 @@
             ctx.fillStyle = '#0a1022';
             ctx.fillRect(0, 0, W, H);
             const cw = W / v.chartCount, rh = H / v.rows;
+            // 步距由打包方声明（默认行主序）：逻辑 [行, 列] 在内存里怎么摆是 view 的事，
+            // 渲染器只按 stride 取数，不假设 out[pc*cols+i]。
+            const { sr: sR, sc: sC } = R.strides(v);
             for (let p = 0; p < v.chartCount; p++) {
-                const i = v.ringMap[p];                    // 窗口位 → 绝对下标
+                const i = v.ringMap[p] * sC;                    // 窗口位 → 绝对下标
                 for (let pc = 0; pc < v.rows; pc++) {
-                    const val = Math.max(0, Math.min(1, v.out[pc * v.cols + i]));
+                    const val = Math.max(0, Math.min(1, v.out[pc * sR + i]));
                     const c = v.colors[pc];
                     const k = 0.12 + 0.88 * val;
                     ctx.fillStyle = `rgb(${(c[0] * k) | 0},${(c[1] * k) | 0},${(c[2] * k) | 0})`;
