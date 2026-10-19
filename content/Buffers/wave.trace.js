@@ -21,6 +21,8 @@
         range: [-1, 1],
         unit: '相对满幅（0dBFS=1）',
         role: 'aux',
+        // 自管环：样本域、单通道 → 波形渲染器，窗 = 环长/抽取率（不是"没声明 layout"的后果）
+        present: { renderer: 'wave', window: 'ring' },
         note: '仅显示用；ring 挂在 M.ring（容量 wHz×2 秒），M.w 是写游标',
 
         onStream(msg) {

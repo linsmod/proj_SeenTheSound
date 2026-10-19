@@ -25,6 +25,7 @@
         range: [0, 1],
         unit: '平坦度（几何/算术均值比，1=纯音 0=白噪）',
         role: 'input',
+        present: { renderer: 'heatmap', window: 'frame' },
         variadic: false,
         axis: 'ch',
         note: '逐音级 SFM 统计量的滑窗合成；窗 K 由页面"平坦窗(秒)"控件给（env.winK）',

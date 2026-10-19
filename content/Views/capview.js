@@ -171,12 +171,13 @@
         // 派生缓冲的即时图形：勾上的派生各画一张。
         // 数据与数据面**是同一块环** —— 服务端目前只有一路采集，会话还没在服务端分叉，
         // 这里如实照同一块画。等真分叉了，只要把 b 换成会话自己那块，画法与打包一行都不用改。
-        const bufs = el('div', 'cap-bufs');
-        // 时间窗按各缓冲自己的口径算，**别在视图里写 5s/2s 这种常数**：
-        //   帧域（vec12）：一列 = 一个节拍 → 窗 = CHART_SEC（宿主给的常数）
-        //   样本域（wave.trace 的自管环）：窗 = 环长 / 抽取率 → 换采样设备也跟着变
+const bufs = el('div', 'cap-bufs');
+        // 时间窗、画法、时间基一律问缓冲自己（b.present / P().windowSec），
+        // **别在视图里写 5s/2s 这种常数，也别按 b.ring 分流** —— ring 只是
+        // "有没有声明 layout"的后果，是分配细节，拿它当语义迟早对不上。
+        const pk = P();
         const secNum = (x) => (Number.isFinite(x) && x > 0 ? x.toFixed(1) + 's' : '—');
-        const winOf = (b) => (b.ring ? secNum(b.ring.length / b.hz) : secNum(h.CHART_SEC));
+        const winOf = (b) => secNum(pk.windowSec(b, h));
         for (const d of h.caps.derives) {
             if (c.derives[d.saveKey] === false) continue;
             const ref = h.caps.bufferId(c.id, d.buffer);
@@ -185,22 +186,20 @@
             const b = h.caps.resolve(ref);
             if (!b) continue;
             const wrap = el('div', 'cap-buf');
-            wrap.appendChild(el('div', 'tfile', ref
-                + (b.ring ? ' · 自管环' : '') + ' · 窗口 ' + winOf(b)));
+            wrap.appendChild(el('div', 'tfile', ref + ' · 窗口 ' + winOf(b)));
             const cv = document.createElement('canvas');
             cv.className = 'mx'; cv.style.height = '72px'; cv._h = 72; cv._w = 0;
             wrap.appendChild(cv);
             bufs.appendChild(wrap);
-            inst.parts.push({ b, cv, ctx: cv.getContext('2d'), ring: !!b.ring });
+            inst.parts.push({ b, cv, ctx: cv.getContext('2d') });
         }
         if (inst.parts.length) {
-            // 为什么两张图滚速不一样：它们的时间窗本来就不同（帧域按列、样本域按样本）。
+            // 为什么两张图滚速不一样：它们的时间基本来就不同（帧域按列、样本域按样本）。
             // 写在这儿，免得把"尺度不同"看成"掉帧 / 重复写"。
-            // 窗口长度从**已经建好的图**上读（复用同一个 winOf），不再硬编码 'wave.trace'
-            // 另算一遍 —— 那是第二份实现，改一处忘一处就漂移。
-            const ringPart = inst.parts.find((x) => x.ring);
+            // 窗口长度从**已经建好的图**上读（同一个 windowSec），不再硬编码缓冲 id 另算一遍。
+            const ringPart = inst.parts.find((x) => pk.windowKind(x.b) === 'ring');
             card.appendChild(el('div', 'cap-note',
-                `时间窗：帧域 ${secNum(h.CHART_SEC)}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`
+                `时间窗：帧域 ${secNum(pk.windowSec(inst.parts[0].b, h))}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`
                 + (ringPart ? ` · 样本域 ${winOf(ringPart.b)}（自管环）—— 两种尺度，滚动速度自然不同` : '')));
             card.appendChild(bufs);
         } else {
@@ -257,9 +256,8 @@
                         if (w > 0 && w !== part.cv._w) part.cv._w = pk.fit(part.cv);
                     }
                     const w = part.cv._w || 320;
-                    const view = part.ring ? pk.wave(part.b, w, part.cv._h)
-                        : pk.view(part.b, w, part.cv._h, env);
-                    if (view) ChartRenderers.get(part.ring ? 'wave' : 'heatmap').draw(part.ctx, view);
+                    const view = pk.view(part.b, w, part.cv._h, env);
+                    if (view) ChartRenderers.get(pk.rendererOf(part.b)).draw(part.ctx, view);
                 }
             }
         },

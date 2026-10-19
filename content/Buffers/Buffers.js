@@ -14,6 +14,12 @@
  *   axis          帧内轴名（如 'ch' / 'bin'）；配合 layout 推出 mod.ax = [帧内轴, t]。
  *                 页面喂进链的 INPUT 就是取 mod.ax[0] 盖到帧值上。
  *   不给 layout = 自管缓冲（如 wave.trace 的变长环），没有 mod.ax
+ *   present      可选 { renderer, window }：这块缓冲**怎么呈现**。
+ *                 renderer = 交给哪个渲染器（'heatmap' / 'wave' / …，见 ChartRenderers）
+ *                 window   = 'frame'（帧域，一列一个节拍，窗 = 列数/帧率）
+ *                          | 'ring' （样本域，自管环，窗 = 环长/抽取率）
+ *                 不声明就是默认帧域热图。以前视图是靠"有没有 mod.ring"猜的 —— 那是
+ *                 **分配细节**（ring 只在不声明 layout 时才存在），拿它当语义判据迟早错。
  *   dtype/range/unit   元数据（fnview 展示）
  *   role          'input' = 可当链输入 | 'aux' = 仅存储
  *   variadic      帧长是否随源变（spec.raw 的 bin 数）。全局默认源要求定长，
@@ -57,6 +63,8 @@
 
     Buffers.get = (id) => REG.get(id) || null;
     Buffers.all = () => Array.from(REG.values());
+    // 呈现方式（视图用它决定画法与时间基）。没声明 = 默认帧域热图。
+    Buffers.present = (b) => (b && b.present) || { renderer: 'heatmap', window: 'frame' };
     // 能当链输入的（role=input）。是否再要求定长由调用方自己判 —— 顶栏全局默认要求
     // 定长（variadic 的源不能当默认），单条链的源选择器只标注不拦。
     Buffers.chainInputs = () => Buffers.all().filter((b) => b.role === 'input');

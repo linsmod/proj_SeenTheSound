@@ -19,10 +19,17 @@ for (const f of fs_.readdirSync(HERE).filter((x) => x.endsWith('.js') && !x.star
   if (f === 'Processor.js' || f === 'Compile.js') continue;
   vm.runInThisContext(fs_.readFileSync(path.join(HERE, f), 'utf8'), { filename: f });
 }
-// 渲染器注册表也上（只注册不绘制，给的是假的 window）—— 让 view 步距有回归网
-globalThis.window = globalThis.window || {};
+// 渲染器注册表也上（只注册不绘制）—— 让 view 步距有回归网。
+// window 就是 globalThis：缓冲模块是**裸调用** registerBuffer(...)，
+// 浏览器里那等于全局，vm 里必须让 window 真的是全局对象才等价。
+if (!globalThis.window) globalThis.window = globalThis;
 for (const f of fs_.readdirSync(path.join(REPO, 'content', 'Renderers')).filter((x) => x.endsWith('.js')).sort()) {
   vm.runInThisContext(fs_.readFileSync(path.join(REPO, 'content', 'Renderers', f), 'utf8'), { filename: 'Renderers/' + f });
+}
+// 缓冲注册表 + 各缓冲模块（registerBuffer 会摸 document.currentScript，内部已 try 过）
+vm.runInThisContext(fs_.readFileSync(path.join(REPO, 'content', 'Buffers', 'Buffers.js'), 'utf8'), { filename: 'Buffers.js' });
+for (const f of fs_.readdirSync(path.join(REPO, 'content', 'Buffers')).filter((x) => x.endsWith('.js') && x !== 'Buffers.js').sort()) {
+  vm.runInThisContext(fs_.readFileSync(path.join(REPO, 'content', 'Buffers', f), 'utf8'), { filename: 'Buffers/' + f });
 }
 
 let pass = 0, fail = 0;
@@ -621,6 +628,27 @@ console.log('view 步距');
   ok('渲染器按轴取行名',
     R.rowLabel({ ax: pcAx }, 0) === 'C' && R.rowLabel({ ax: pcAx }, 11) === 'B'
     && R.rowLabel({ ax: binAx }, 0) === '' && R.rowLabel({}, 0) === '');
+}
+
+/* ---------- 16. 缓冲呈现契约：present 声明画法与时间基 ---------- */
+console.log('缓冲 present');
+{
+  const B = window.Buffers;
+  const lvl = B.get('spec.level'), raw = B.get('spec.raw'), wav = B.get('wave.trace');
+  ok('三块帧域缓冲声明 heatmap/frame',
+    B.present(lvl).renderer === 'heatmap' && B.present(lvl).window === 'frame'
+    && B.present(raw).renderer === 'heatmap' && B.present(raw).window === 'frame');
+  ok('自管环声明 wave/ring（不是"没声明 layout"的后果）',
+    B.present(wav).renderer === 'wave' && B.present(wav).window === 'ring');
+  ok('present 的 window 与"有没有 ring"无关（声明，不是推断）',
+    B.present(lvl).window === 'frame' && !lvl.ring && B.present(wav).window === 'ring');
+  ok('没声明 present 的缓冲退回默认帧域热图',
+    B.present({ id: 'x', ring: new Float32Array(8) }).renderer === 'heatmap'
+    && B.present({ id: 'x' }).window === 'frame');
+  ok('声明的 renderer 都真实存在（别写下没人注册的 id）',
+    ['spec.level', 'spec.raw', 'sfm.flatness', 'wave.trace']
+      .every((id) => !!window.ChartRenderers.map[B.present(B.get(id)).renderer]));
+  ok('视图层不再按 b.ring 分流', !/part\.ring|\? *pk\.wave\(/.test(fs_.readFileSync(path.join(REPO, 'content', 'Views', 'capview.js'), 'utf8')));
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}。`);

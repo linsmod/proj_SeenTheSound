@@ -11,13 +11,15 @@
  *
  * 用法：const P = window.DSPBufPack;（页面在 Views.js 之后、各视图之前载入本文件）
  *   P.fit(cv)                 量宽建位图（宿主门面缺席也能退化工作）
- *   P.view(b, w, h, env)      一路 vec12 缓冲 → 与链输出同构的 view
- *   P.wave(b, w, h)           自管环（wave.trace）→ 单行 view
+ *   P.view(b, w, h, env)      缓冲 → view；帧域/自管环由 b.present 决定，调用方不判断
+ *   P.rendererOf(b)           这块缓冲该用哪个渲染器（也是 b.present 声明的）
+ *   P.windowSec(b, page)      这块缓冲的时间窗（秒）；帧域的列数/帧率由页面给
  * ============================================================ */
 
 (function () {
     const P = (window.DSPBufPack = window.DSPBufPack || {});
     const H = () => window.dspHost;
+    const present = (b) => (window.Buffers && window.Buffers.present ? window.Buffers.present(b) : { renderer: 'heatmap', window: 'frame' });
 
     // 量 CSS 宽 → 建位图（与列表卡的画布同一套口径）。宿主门面不在时退回可用宽度，
     // 视图不该因为少一个门面就白屏。
@@ -29,22 +31,10 @@
         return w;
     };
 
-    // 一路 vec12 缓冲（channels × n，通道主序 pc*n + idx）→ 与链输出同构的 view。
-    // 轴直接沿用 Buffer 的契约（注册表按 layout + axis 推出 b.ax），渲染器据此决定标签轴。
-    P.view = function (b, w, h, env) {
-        return {
-            w, h, out: b.buf, ringMap: env.ringMap(),
-            rows: b.channels, cols: b.n, colors: env.SEMI_RGB,
-            // 轴直接沿用 Buffer 的契约；12 音级轴补上行名（行名属于轴，不属于 view）
-            ax: withPitchLabels(b.ax, env.NOTE_NAMES),
-            strideRow: b.n, strideCol: 1,                  // b.buf 是通道主序 pc*n+idx
-        };
-    };
-
-    // wave.trace：自管环按游标排成"旧→新"，±1 平移到 0..1（0.5 = 中线），单行 view。
+    // 自管环（样本域）：按游标排成"旧→新"，±1 平移到 0..1（0.5 = 中线），单行 view。
     // 两个数组按缓冲缓存：50Hz × 多张卡，逐帧新建等于每帧扔一次垃圾。
     const RING = new WeakMap();
-    P.wave = function (b, w, h) {
+    function ringView(b, w, h) {
         const n = b.ring ? b.ring.length : 0;
         if (!n) return null;
         let st = RING.get(b);
@@ -57,5 +47,28 @@
         for (let i = 0; i < n; i++) out[i] = (b.ring[(b.w + i) % n] + 1) / 2;
         return { w, h, out, ringMap: st.idm, rows: 1, cols: n, colors: [[74, 224, 255]],
                  strideRow: n, strideCol: 1 };            // 单行、顺序扫（0.5 = 中线）
+    }
+
+    /* 缓冲 → view 的**唯一**入口。哪种形态由缓冲自己声明（b.present.window），
+     * 调用方不判断、也不该判断 —— 过去 capview 按 b.ring 分流，而 b.ring 只是
+     * "有没有声明 layout"的后果，是分配细节不是语义。 */
+    P.view = function (b, w, h, env) {
+        if (present(b).window === 'ring') return ringView(b, w, h);
+        return {
+            w, h, out: b.buf, ringMap: env.ringMap(),
+            rows: b.channels, cols: b.n, colors: env.SEMI_RGB,
+            // 轴直接沿用 Buffer 的契约；12 音级轴补上行名（行名属于轴，不属于 view）
+            ax: withPitchLabels(b.ax, env.NOTE_NAMES),
+            strideRow: b.n, strideCol: 1,                  // b.buf 是通道主序 pc*n+idx
+        };
+    };
+    P.rendererOf = (b) => present(b).renderer;
+    P.windowKind = (b) => present(b).window;
+    // 时间窗：样本域缓冲自己全知道（环长/抽取率）；帧域的列数与帧率是**页面的时钟**，
+    // 缓冲不知道 —— 所以那一项由调用方给。时间基只有这一个实现，别再各写一份。
+    P.windowSec = (b, page) => {
+        if (!b) return NaN;
+        if (present(b).window === 'ring') return (b.ring ? b.ring.length / b.hz : NaN);
+        return (page && page.CHART_N && page.CHART_HZ) ? page.CHART_N / page.CHART_HZ : NaN;
     };
 })();
