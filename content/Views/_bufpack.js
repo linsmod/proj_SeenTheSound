@@ -4,7 +4,7 @@
  * _bufpack —— 视图共用的「缓冲 → 图表 view」打包（content/Views/ 内部件，**不注册视图**）
  *
  * 为什么要有这一层：缓冲的"画法"不在缓冲里，而在渲染器（ChartRenderers）里 ——
- * 渲染器只吃一种形状（out/ringMap/chartCount/rows/cols/colors/notes/dims）。
+ * 渲染器只吃一种形状（out/ringMap/rows/cols/colors/ax/strideRow/strideCol）。
  * 现在画缓冲的地方只有会话卡（capview 的派生缓冲）；打包仍单独放这儿，
  * 是因为"缓冲 → 图表 view"是**缓冲的契约**，不是某个视图的实现细节：
  * 以后缓冲真按会话分叉、或再出现第二个画它的地方，接上就行，不用把这段抄一遍。
@@ -33,10 +33,10 @@
     // 轴直接沿用 Buffer 的契约（注册表按 layout + axis 推出 b.ax），渲染器据此决定标签轴。
     P.view = function (b, w, h, env) {
         return {
-            w, h, out: b.buf, ringMap: env.ringMap(), chartCount: b.n,
-            rows: b.channels, cols: b.n, colors: env.SEMI_RGB, notes: env.NOTE_NAMES,
-            // 轴直接沿用 Buffer 的契约
-            ax: b.ax || null,
+            w, h, out: b.buf, ringMap: env.ringMap(),
+            rows: b.channels, cols: b.n, colors: env.SEMI_RGB,
+            // 轴直接沿用 Buffer 的契约；12 音级轴补上行名（行名属于轴，不属于 view）
+            ax: withPitchLabels(b.ax, env.NOTE_NAMES),
             strideRow: b.n, strideCol: 1,                  // b.buf 是通道主序 pc*n+idx
         };
     };
@@ -55,7 +55,7 @@
         }
         const out = st.out;
         for (let i = 0; i < n; i++) out[i] = (b.ring[(b.w + i) % n] + 1) / 2;
-        return { w, h, out, ringMap: st.idm, chartCount: n, rows: 1, cols: n, colors: [[74, 224, 255]], notes: null,
+        return { w, h, out, ringMap: st.idm, rows: 1, cols: n, colors: [[74, 224, 255]],
                  strideRow: n, strideCol: 1 };            // 单行、顺序扫（0.5 = 中线）
     };
 })();

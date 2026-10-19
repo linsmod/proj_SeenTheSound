@@ -605,6 +605,19 @@ console.log('view 步距');
   ok('7 个渲染器都已注册，且都不再自己假设行主序',
     IDS.every((id) => !!R.map[id])
     && IDS.every((id) => !/\*\s*v\.cols\s*\+/.test(String(R.map[id].draw))), Object.keys(R.map));
+  ok('渲染器不再读已删掉的 notes/rowLabels/chartCount',
+    IDS.every((id) => !/\.(notes|rowLabels|chartCount)\b/.test(String(R.map[id].draw))));
+
+  // 行名属于轴：12 音级轴补音名，bin 轴不给（不会张冠李戴）
+  const NOTES12 = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const pcAx = withPitchLabels(axes([ax('ch', 12), ax('t', 250)]), NOTES12);
+  const binAx = withPitchLabels(axes([ax('bin', 4096), ax('t', 250)]), NOTES12);
+  ok('12 音级轴挂上行名', eq(axNames(pcAx), ['ch', 't']) && eq(pcAx[0].labels, NOTES12));
+  ok('bin 轴不给行名', binAx[0].labels === null);
+  ok('已经有行名的轴不被覆盖', pcAx[0].labels === withPitchLabels(pcAx, NOTES12)[0].labels);
+  ok('渲染器按轴取行名',
+    R.rowLabel({ ax: pcAx }, 0) === 'C' && R.rowLabel({ ax: pcAx }, 11) === 'B'
+    && R.rowLabel({ ax: binAx }, 0) === '' && R.rowLabel({}, 0) === '');
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}。`);

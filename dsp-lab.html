@@ -1066,7 +1066,7 @@
         const dim = (b.ax && b.ax[0]) ? b.ax[0].name : 'ch';            // 帧内轴名取自 Buffer 契约
         // 源这一层就把逐元素名（音名）挂到轴上：轴随值流过整条链（toValue/project 都搬它），
         // 渲染器于是能对任意行报出名字，不必知道自己吃的是不是 12 音级。bin 轴暂不命名。
-        stampAx(inp, axis1(dim, len, (dim === 'ch' && len === SFM_PC) ? NOTE_NAMES : null));
+        stampAx(inp, withPitchLabels(axis1(dim, len), NOTE_NAMES));
         ch.st.INPUT = inp;
         ch.st.PC_BINS = pcBins;                      // chroma-proj 等算子的音级映射（页面分拣口径，与缓冲共享）
         let r;
@@ -5042,23 +5042,21 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
     // 渲染分派：模式挂在图表对象上（ch.render），渲染器在 content/Renderers/（策略模式）。
     // view 打包渲染所需的全部状态 —— 渲染器不摸全局，这是组件化的边界。
     function makeView(ch) {
-        // 行数与轴跟着链走：12 音级矩阵是 12 行 ['ch','t']；标量链 1 行 ['v',…]；
-        // "每帧出 k 个数"的链 k 行。轴是权威，rows/cols 只是位置别名。
-        const rows = ch.rows || SFM_PC;
-        const axs = ch.ax || axes([ax('ch', SFM_PC), ax('t', CHART_N)]);
-        const isPC = !!axs[0] && axs[0].name === 'ch' && rows === SFM_PC;   // 只有真正的 12 音级矩阵才有音名
-        return {
-            w: ch.w, h: ch.h, out: ch.out, ringMap, chartCount,
-            rows, cols: CHART_N, colors: SEMI_RGB,
-            hz: CHART_HZ,                                        // 列头换算"多少秒之前"用
-            notes: isPC ? NOTE_NAMES : null,                  // 非音级行给 null：渲染器据此跳过音名，不会张冠李戴
-            rowLabels: (axs[0] && axs[0].labels) || (isPC ? NOTE_NAMES : null),   // 轴上的行名优先（算子可改写）
-            ax: axs,
-            // 内存摆放由打包方声明：ch.out 是通道主序 out[pc * CHART_N + 列]。
-            // 渲染器按 stride 取数，不假设行主序 —— 要换布局只改这里一行。
-            strideRow: CHART_N, strideCol: 1,
-        };
-    }
+// 行数与轴跟着链走：12 音级矩阵是 12 行 [ch,t]；标量链 1 行 [v,…]；
+    // "每帧出 k 个数"的链 k 行。轴是权威，rows/cols 只是位置别名。
+    const rows = ch.rows || SFM_PC;
+    // 行名挂在轴上（12 音级轴 = 音名，算子可改写成 min/max/delta），view 不再另开一路标签
+    const axs = withPitchLabels(ch.ax || axes([ax('ch', SFM_PC), ax('t', CHART_N)]), NOTE_NAMES);
+    return {
+        w: ch.w, h: ch.h, out: ch.out, ringMap,
+        rows, cols: CHART_N, colors: SEMI_RGB,
+        hz: CHART_HZ,                                        // 列头换算"多少秒之前"用
+        ax: axs,
+        // 内存摆放由打包方声明：ch.out 是通道主序 out[pc * CHART_N + 列]。
+        // 渲染器按 stride 取数，不假设行主序 —— 要换布局只改这里一行。
+        strideRow: CHART_N, strideCol: 1,
+    };
+}
     function drawChart(ch) {
         // ⑥ 端到端：画布上最新一列 = ch.lastIdx 的前一列（lastIdx 指向"下一个要写的列"），
         // 它的到达/落格时刻在 tsArr/twArr 里 —— now - 到达 = 这帧从服务器到上屏的总耗时（EMA）。

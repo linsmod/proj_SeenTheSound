@@ -5,10 +5,10 @@
  *
  * 契约：renderer = { id, label, draw(ctx, view) }
  *   view 由页面打包（makeView）：
- *     { w, h, out, ringMap, chartCount, colors, notes,
- *       ax: [{name:'ch',size:12},…],  ← 命名轴（含行名）
- *       rows, cols,                 ← 逻辑形状（由轴推出）
- *       strideRow, strideCol }      ← 内存摆放：out[r*strideRow + c*strideCol]
+ *     { w, h, out, ringMap, colors,
+ *       ax: [{name:'ch',size:12,labels:['C',…]},…],  ← 命名轴（行名挂在轴上）
+ *       rows, cols,                                 ← 逻辑形状（由轴推出）
+ *       strideRow, strideCol }                      ← 内存摆放：out[r*strideRow + c*strideCol]
  *   渲染器只吃 view，不摸任何全局 —— 这是"组件化"的核心约束。
  *   **步距是 view 声明的，不是渲染器假设的**：逻辑 [行,列] 与内存摆法是两件事
  *   （转置布局只是把 strideRow/strideCol 对调），所以渲染器一律按 stride 取数。
@@ -23,6 +23,13 @@
 
     R.defaultId = 'line';
     R.map = {};
+
+    // 行名来自轴：12 音级轴 = 音名，算子可改写成 min/max/delta，没有行名的轴给空串。
+    // （渲染器因此不必知道"什么算 12 音级"，那是一条轴的属性，不是画布的属性。）
+    R.rowLabel = function (v, i) {
+        const a = v && v.ax;
+        return (a && a[0] && a[0].labels && a[0].labels[i] != null) ? a[0].labels[i] : '';
+    };
 
     // 步距兜底放一处：老调用方没给 stride 就按行主序（out[r*cols + c]）。
     // 给了 stride 的（makeView / P.view / P.wave）原样用，不做任何假设。

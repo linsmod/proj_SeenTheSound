@@ -16,7 +16,7 @@
         draw(ctx, v) {
             const geo = R.drawFrame(ctx, v);
             const { padL, padT, iw, ih } = geo;
-            const n = v.chartCount;
+            const n = v.cols;
             const { sr: sR, sc: sC } = R.strides(v);
 
             ctx.strokeStyle = 'rgba(74,224,255,0.9)';

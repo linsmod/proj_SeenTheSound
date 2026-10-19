@@ -94,6 +94,14 @@ function axes(list) {
   return list.slice();
 }
 function axis1(name, size, labels) { return axes([ax(name, size, labels)]); }
+// 12 音级轴的行名就是音名 —— **行名属于这根轴**，不属于 view。
+// 音名表由页面提供（缓冲注册时页面还没跑起来），所以从参数进来。
+function withPitchLabels(a, notes) {
+  if (!a || !a[0] || a[0].labels || !notes) return a;
+  return (a[0].name === 'ch' && a[0].size === notes.length)
+    ? axes([ax(a[0].name, a[0].size, notes)].concat(a.slice(1)))
+    : a;
+}
 function numel(a) { let n = 1; for (let i = 0; i < a.length; i++) n *= a[i].size; return n; }
 function axNames(a) { return a ? a.map((x) => x.name) : []; }
 // 轴长为准：轴上标的 size 与数据实际长度对不上就直接喊，不留到渲染时才崩

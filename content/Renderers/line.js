@@ -20,7 +20,7 @@
             const yOf = (val) => padT + ih * (1 - Math.max(0, Math.min(1, val)));
 
             const cols = Math.max(1, Math.round(iw));
-            const step = v.chartCount / cols;          // 每像素列平均装几个采样点
+            const step = v.cols / cols;          // 每像素列平均装几个采样点
             const decimated = step > 1.5;
             const xOf = (p) => padL + iw * p / (v.cols - 1);
 
@@ -30,7 +30,7 @@
                 ctx.beginPath();
                 if (decimated) {
                     for (let ci = 0; ci < cols; ci++) {
-                        const p0 = Math.floor(ci * step), p1 = Math.min(v.chartCount, Math.floor((ci + 1) * step));
+                        const p0 = Math.floor(ci * step), p1 = Math.min(v.cols, Math.floor((ci + 1) * step));
                         if (p1 <= p0) continue;
                         let mn = Infinity, mx = -Infinity;
                         for (let p = p0; p < p1; p++) { const val = v.out[base + v.ringMap[p] * sC]; if (val < mn) mn = val; if (val > mx) mx = val; }
@@ -39,7 +39,7 @@
                         ctx.lineTo(x, yOf(mx));
                     }
                 } else {
-                    for (let p = 0; p < v.chartCount; p++) ctx.lineTo(xOf(p), yOf(v.out[base + v.ringMap[p] * sC]));
+                    for (let p = 0; p < v.cols; p++) ctx.lineTo(xOf(p), yOf(v.out[base + v.ringMap[p] * sC]));
                 }
                 ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},0.85)`;
                 ctx.lineWidth = 1;

@@ -11,7 +11,7 @@
  * 只有一条形状，就没有半透明叠加的脏色问题（同 bars.js 的车道不重叠是一个道理）。
  *
  * 两个必须处理的边界：
- *   1. 采样比像素稀（chartCount < 每行列数）时，大量列取不到采样点。
+ *   1. 采样比像素稀（列数 < 每行列数）时，大量列取不到采样点。
  *      不丢列 —— 改取最近的采样，否则条带会缺头少尾、只剩台阶状残块。
  *   2. min == max（静音/暂停/恒定值）时多边形面积为 0，fill 什么都不画。
  *      所以给每列留 1px 的最小厚度：平的时候也留一条 1px 实线在 min/max 上。
@@ -29,16 +29,16 @@
             const yOf = (val) => padT + ih * (1 - Math.max(0, Math.min(1, val)));
 
             const cols = Math.max(1, Math.round(iw));   // 每像素列 = 一组 min/max
-            const step = v.chartCount / cols;           // 每列平均装几个采样点
+            const step = v.cols / cols;           // 每列平均装几个采样点
             const { sr: sR, sc: sC } = R.strides(v);
             const top = new Float32Array(cols), bot = new Float32Array(cols);
             let first = -1, pmn = 0, pmx = 0;           // 首个有效列 / 上一列的 min,max
 
             for (let ci = 0; ci < cols; ci++) {
                 let p0 = Math.floor(ci * step);
-                let p1 = Math.min(v.chartCount, Math.floor((ci + 1) * step));
+                let p1 = Math.min(v.cols, Math.floor((ci + 1) * step));
                 if (p1 <= p0) {                         // 这列不足 1 个采样：取最近的
-                    p0 = Math.min(v.chartCount - 1, Math.round(ci * step));
+                    p0 = Math.min(v.cols - 1, Math.round(ci * step));
                     p1 = p0 + 1;
                 }
                 let mn = Infinity, mx = -Infinity;

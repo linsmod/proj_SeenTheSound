@@ -5,7 +5,7 @@
  *
  * 默认摆法：**行 = 帧内那根轴**（12 音级 → C…B；40 个 bin → 无名），
  * **列 = 时间**，最右 = 最新。行头列头都写出来：
- *   行头 = v.rowLabels（值的 coords：音名，或算子自己声明的 min/max）
+ *   行头 = 轴上的行名（12 音级轴是音名，算子可改写成 min/max/delta）
  *   列头 = 相对现在的秒数（-4.0s … 0.0s；格子太窄就隔几个写一个）
  *
  * 什么时候转置（T）：**帧内轴只剩 1~2 行的时候**。那时按默认摆法会得到
@@ -34,7 +34,7 @@
         const padL = geo.padL, padT = geo.padT, iw = geo.iw, ih = geo.ih;
 
         const frame = Math.max(1, v.rows);             // 帧内轴的行数
-        const lastP = Math.max(0, v.chartCount - 1);
+        const lastP = Math.max(0, v.cols - 1);
         const hz = v.hz || 0;                          // 列头换算秒数用；没有就退回帧号
 
         // 小画布（列表缩略图）把表头和行头让掉，先保证数据格
@@ -46,9 +46,9 @@
         const T = wantCols === 0 && frame <= 2;        // 少行 → 转置
         const fitCols = Math.max(1, Math.floor((iw - GUT) / (small ? 20 : 28)));
         const fitRows = Math.max(1, Math.floor(availH / 14));
-        const rowsWant = T ? Math.min(v.chartCount, fitRows) : frame;
+        const rowsWant = T ? Math.min(v.cols, fitRows) : frame;
         const colsWant = T ? frame
-            : Math.min(v.chartCount, wantCols > 0 ? wantCols : fitCols);
+            : Math.min(v.cols, wantCols > 0 ? wantCols : fitCols);
 
         const rh = Math.max(6, availH / rowsWant);
         const rows = Math.max(1, Math.min(rowsWant, Math.floor(availH / rh)));
@@ -69,8 +69,9 @@
         // 小数位跟着跨时长短走：12 列 @50Hz 只跨 0.22s，一位小数会满屏 "-0.2s" 分不出列
         const spanN = Math.max(0, (T ? rows : cols) - 1);
         const dec = (hz && (spanN / hz) < 1) ? 2 : 1;
-        const timeText = (p) => (hz ? ((p - lastP) / hz).toFixed(dec) + 's' : String(p));
-        const frameLab = (f) => (v.rowLabels && v.rowLabels[f]) || (v.notes && v.notes[f]) || '';
+const timeText = (p) => (hz ? ((p - lastP) / hz).toFixed(dec) + 's' : String(p));
+        const LABELS = (v.ax && v.ax[0]) ? v.ax[0].labels : null;
+        const frameLab = (f) => (LABELS && LABELS[f] != null) ? LABELS[f] : '';
         const frameRGB = (f) => ((v.colors && v.colors[f]) ? v.colors[f] : NEUTRAL);
         const { sr: sR, sc: sC } = R.strides(v);
         // 屏幕格 (r,c) → 值；越界（窗口装不下的旧帧）给 null
