@@ -64,7 +64,7 @@
      *          只会把"点过控件之后那次真正的点击"连带废掉，不挡才是对的。
      *   dblclick 挡住 —— 双击占格按钮不该打开这一条。
      */
-    function spanControl(p, t) {
+    function spanControl(p, t, card) {
         const h = H();
         const wrap = document.createElement('span');
         wrap.className = 'span-ctl';
@@ -74,9 +74,13 @@
             b.type = 'button'; b.className = 'span-btn'; b.textContent = String(n);
             b.dataset.n = String(n);
             b.addEventListener('click', () => {
-                h.setSpan(t.file, n);
-                h.clampSpans();
-                h.refitAll();          // 卡片变宽 → 位图按新宽重建，否则图会拉糊
+                h.setSpan(t.file, n);                       // 记意图（存档）
+                // **必须落到这张卡的元素上**：--span 是内联自定义属性，clampSpans 只夹
+                // 已存在的值、不会凭空写。早先这里只调 setSpan + clampSpans，宽度永远不动 ——
+                // 按钮亮了、卡片没变，因为只有 dspCard 建卡时写过一次。
+                card.style.setProperty('--span', String(n));
+                h.clampSpans();                             // 按容器实际列数夹一遍
+                h.refitAll();                  // 卡片变宽 → 位图按新宽重建，否则图会拉糊
                 paintSpanButtons(wrap, t.file, h);
             });
             wrap.appendChild(b);
@@ -109,7 +113,7 @@
         card.append(nf, tt, pp, cv);
         // 占格控件塞进标题行（已有的一行，不新增行），用绝对定位贴右上角
         tt.style.position = 'relative';
-        tt.appendChild(spanControl(p, t));
+        tt.appendChild(spanControl(p, t, card));
         card.title = t.file + '\n单击：选中；双击：打开这一条（链路视图）';
         // 单击 = 选中，双击 = 打开。**别加 `if (ev.detail > 1) return`**（树的三角已经栽过一次，
         // 见 dsp-lab.html 里 caret 那段注释）：浏览器把 500ms 内的连击记成 detail=2/3…，

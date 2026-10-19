@@ -721,7 +721,11 @@ console.log('列表卡占格');
   const lab = fs_.readFileSync(path.join(REPO, 'content', 'Views', 'dsplistview.js'), 'utf8');
   const html = fs_.readFileSync(path.join(REPO, 'dsp-lab.html'), 'utf8');
   const css = (html.match(/\.dsplist[^{]*\{[^}]*\}/g) || []).join('\n');
-  ok('网格按 --span 跨列', /grid-column:\s*span var\(--span,\s*1\)/.test(css));
+  ok('网格按 --span 跨列', /grid-column-start:\s*span var\(--span,\s*1\)/.test(css));
+  // --span 是**内联**属性：建卡时写一次，之后每次改都必须重新写回元素。
+  // clampSpans 只夹已有值、不会凭空写 —— 漏了这一步就是"按钮亮了、宽度不动"。
+  ok('改占格时把 --span 写回卡片元素',
+    /card\.style\.setProperty\('--span'/.test(lab) && /spanControl\(p, t, card\)/.test(lab));
   // 占格控件在卡片里：单击照常冒泡去选中卡片，只挡双击（免得双击它打开这一条）
   const guard = (lab.match(/\[\s*'click'[\s\S]{0,80}?\]\.forEach/g) || []).join('');
   ok('占格控件只挡 dblclick（单击要能选中卡片）',
@@ -730,6 +734,8 @@ console.log('列表卡占格');
   ok('控件规则写在文件头（下一个加控件的人看得见）',
     /往卡片里加控件的唯一规则/.test(lab) && /不要挡/.test(lab) && /dblclick 挡掉/.test(lab));
   ok('存档认 span 且限 1..SPAN_MAX', /v\.span\[k\] = n/.test(html) && /n <= SPAN_MAX/.test(html));
+  // 设置类函数自己负责落盘（与 ChartRenderers.onChange 同款），不然刷新就没了
+  ok('setSpan 自己触发落盘', /function setSpan[\s\S]{0,400}viewAutoSave\(\)/.test(html));
   ok('改名时 span 跟着搬（不留孤儿）', /v\.span\[newPath\] = v\.span\[oldPath\]/.test(html));
   ok('夹宽度挂在 refitAll（宽度一变就重夹）', /function refitAll\(\)\s*\{\s*clampSpans\(\)/.test(html));
   ok('夹宽度要认 pane 自己就是 .dsplist（querySelector 只找后代）',

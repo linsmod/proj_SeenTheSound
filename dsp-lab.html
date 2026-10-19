@@ -286,7 +286,7 @@
 .cmpv-head { grid-column: 1 / -1; padding: 2px 2px 4px; font-size: 12px; color: #8fa2c8; }
     /* 单卡占几格：1/2/3。--span 由 clampSpans() 按**容器实际排出来的列数**夹过 ——
        窄屏只有 2 列时选 3 会被夹成 2，而不是让网格凭空多开一条隐式列把布局撑破。 */
-.dsplist .tcard { grid-column: span var(--span, 1); min-width: 0; }
+.dsplist .tcard { grid-column-start: span var(--span, 1); min-width: 0; }
     /* 占格控件：贴在标题行右上角。绝对定位 + pointer-events 只开自己那块，
      * 免得整行透明层把标题的文字选中/双击都吃掉。 */
 .dsplist .span-ctl { position: absolute; top: -2px; right: -2px; display: inline-flex; gap: 2px; }
@@ -645,6 +645,7 @@
         const i = Math.max(1, Math.min(SPAN_MAX, n | 0));
         if (i <= 1) delete v.span[key];        // 默认值不落盘：存档里只留真正改过的
         else v.span[key] = i;
+        viewAutoSave();                        // 与 ChartRenderers.onChange 同款：设置自己负责落盘
     }
     /* 夹到容器**实际排出来的列数**。auto-fill 的列数是浏览器按宽度算的，
      * 窄屏可能只有 1~2 列；此时硬写 span 3 会让网格凭空开一条隐式列、把布局撑破。
