@@ -765,7 +765,7 @@
                 // 漏一处就是"存档里的勾选静默失效"）。缺键 = 默认开。
                 const d = (c.derives && typeof c.derives === 'object') ? c.derives : {};
                 const derives = {};
-                for (const p of CAP_DERIVES) derives[p.key] = d[p.key] !== false;
+                for (const p of CAP_DERIVES) derives[p.saveKey] = d[p.saveKey] !== false;
                 seen.add(id);
                 v.captures.push({ id, label: String(c.label || id).slice(0, 40), device, gain, derives });
             }
@@ -1317,7 +1317,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
         const cap = capOf(m[1]);
         if (!cap) return null;
         const d = CAP_DERIVES.find((x) => x.buffer === m[2]);
-        if (!d || (cap.derives && cap.derives[d.key] === false)) return null;
+        if (!d || (cap.derives && cap.derives[d.saveKey] === false)) return null;
         return Buffers.get(m[2]);
     }
     // 只判"这个 id 形态认不认识"：读存档时用，不要求会话表已就位（存档可能先于会话被读出）
@@ -1358,6 +1358,12 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
         const m = CAP_BUF_RE.exec(String(id == null ? '' : id));
         return silentOf(m ? m[2] : '');
     }
+    /* 视图侧拿到缓冲的**唯一**入口。视图过去直接 Buffers.get(基缓冲 id)，
+     * 于是自己维护了一份"哪块缓冲长什么样"的判断（capview 按 b.ring 分流），
+     * 还硬编码了 'wave.trace' —— 走这条路径后，解析规则只有 bufOf 这一份。
+     * 会话还没在服务端分叉，所以这里解析出来的仍是**全站唯一那块环**；
+     * 将来分叉时改的只是 capResolve 内部，视图一行不用动。 */
+    function capResolve(id) { return bufOf(id); }
     const inputBuf = () => srcOf(inputSrc).buf;
     // 每张图自己的源：链里**第一个启用**的 input 级声明 p.src（Input.js）；
     // 没写 input 级 / src 非法 → 回落全局默认（顶栏选择器）。取数仍归页面：runColumn 按它喂数。
@@ -1604,7 +1610,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
      * 所以 emptyView 之后第一次读就把默认那条造出来；删掉最后一条 = 回到默认，不是"没有会话"
      * —— 删除按钮对最后一条本来就是灰的，见 fileMenuItems。 */
     // 端口全开：默认会话的意义就是"这一路采集该有的都产出"，要关在会话卡里关。
-    const allPortsOn = () => Object.fromEntries(CAP_DERIVES.map((p) => [p.key, true]));
+    const allPortsOn = () => Object.fromEntries(CAP_DERIVES.map((p) => [p.saveKey, true]));
     function defaultCap() {
         return {
             id: 'capSession0', label: '采集会话 0', device: 'default', gain: 1,
@@ -1689,12 +1695,17 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
      *   level    —— 频谱电平（今天 FFT/CQT 算，换算法不改名）
      *   flatness —— 平坦度（"matrix" 只描述 12×250 的摆法，不是语义）
      *   wave     —— 波形轨迹（"pcm" 是编码格式，不是内容）
-     * key 只在这张表内部用（勾选状态按 key 记在 view.captures[].derives 里）；
-     * 对外一律用 buffer id —— 存档、下拉、p.src、会话卡列的都是它。 */
+     *
+     * 两个身份，各有各的理由，别再长出第三个：
+     *   saveKey = **存档里的那把钥匙**，勾选状态按它记在 view.captures[].derives 里。
+     *           与 buffer id 解耦，缓冲改名（spec.fft→spec.level）时勾选不丢。
+     *   buffer = **运行时唯一身份**，Buffers.get 只认它，对外（存档 / 下拉 / p.src /
+     *           会话卡列出的 <会话>/<基缓冲> 引用）都由它拼出。
+     */
     const CAP_DERIVES = [
-        { key: 'level', buffer: 'spec.level', label: '频谱电平', note: '音级折叠 · 0=静音，1≈-30dBFS' },
-        { key: 'flatness', buffer: 'sfm.flatness', label: '平坦度', note: '几何/算术比 · 1=纯音' },
-        { key: 'wave', buffer: 'wave.trace', label: '波形', note: '峰保持抽取 · 样本域' },
+        { saveKey: 'level', buffer: 'spec.level', label: '频谱电平', note: '音级折叠 · 0=静音，1≈-30dBFS' },
+        { saveKey: 'flatness', buffer: 'sfm.flatness', label: '平坦度', note: '几何/算术比 · 1=纯音' },
+        { saveKey: 'wave', buffer: 'wave.trace', label: '波形', note: '峰保持抽取 · 样本域' },
     ];
     const capBufferId = (capId, buf) => `${capId}/${buf}`;
     // "正在跑"是**派生**的，不是存下来的状态：服务端目前只有一路采集，
@@ -4968,7 +4979,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
                 const v = capBufferId(c.id, d.buffer);
                 if (seen.has(v)) continue;
                 seen.add(v);
-                const on = !(c.derives && c.derives[d.key] === false);
+                const on = !(c.derives && c.derives[d.saveKey] === false);
                 out.push({
                     v,
                     t: `${c.id} · ${d.label}${on ? '' : '（未勾选）'}${b.variadic ? '（变长）' : ''}`,
@@ -5009,7 +5020,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
             for (const d of CAP_DERIVES) {
                 const b = Buffers.get(d.buffer);
                 if (!b || b.variadic) continue;
-                const on = !(c.derives && c.derives[d.key] === false);
+                const on = !(c.derives && c.derives[d.saveKey] === false);
                 add(capBufferId(c.id, d.buffer), `${c.id} · ${d.label}${on ? '' : '（未勾选）'}`,
                     !!(b.avail && !b.avail()));
             }
@@ -5202,6 +5213,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
             list: capsOf, get: capOf, create: newCapSession, remove: deleteCapSession,
             update: updateCapSession, running: capRunning, activate: activateCapSession,
             derives: CAP_DERIVES, bufferId: capBufferId, keyOf: capKeyOf, idOf: capIdOf,
+            resolve: capResolve,
         },
         devices: () => DEVICES.list,
         deviceState: () => ({ kind: DEVICES.kind, current: DEVICES.current }),

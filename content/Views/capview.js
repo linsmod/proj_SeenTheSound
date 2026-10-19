@@ -74,10 +74,11 @@
             const title = el('div', 'ttitle', c.label);
             title.appendChild(badge(h.caps.running(c)));
             card.appendChild(title);
-            const on = h.caps.derives.filter((d) => c.derives[d.key] !== false).map((d) => d.label);
-            card.appendChild(el('div', 'tdesc', `设备 ${deviceText(c)} · 增益 ${c.gain} · 派生 ${on.length ? on.join(' / ') : '（全关）'}`));
+            const onDerives = h.caps.derives.filter((d) => c.derives[d.saveKey] !== false);
+            const onLabels = onDerives.map((d) => d.label);
+            card.appendChild(el('div', 'tdesc', `设备 ${deviceText(c)} · 增益 ${c.gain} · 派生 ${onLabels.length ? onLabels.join(' / ') : '（全关）'}`));
             // 派生的 buffer id 用等宽副行（.pipe 是既有约定），一行读完
-            const ids = h.caps.derives.filter((d) => c.derives[d.key] !== false).map((d) => h.caps.bufferId(c.id, d.buffer));
+            const ids = onDerives.map((d) => h.caps.bufferId(c.id, d.buffer));
             if (ids.length) card.appendChild(el('div', 'pipe', ids.join(' · ')));
             card.title = '点击打开这个会话';
             card.addEventListener('click', () => h.open({ file: h.caps.keyOf(c.id) }));
@@ -155,9 +156,9 @@
             const line = el('label', 'ctl');
             const cb = document.createElement('input');
             cb.type = 'checkbox';
-            cb.checked = c.derives[d.key] !== false;
+            cb.checked = c.derives[d.saveKey] !== false;
             cb.addEventListener('change', () => {
-                const next = Object.assign({}, c.derives, { [d.key]: cb.checked });
+                const next = Object.assign({}, c.derives, { [d.saveKey]: cb.checked });
                 h.caps.update(c.id, { derives: next });
                 rerender();
             });
@@ -177,11 +178,14 @@
         const secNum = (x) => (Number.isFinite(x) && x > 0 ? x.toFixed(1) + 's' : '—');
         const winOf = (b) => (b.ring ? secNum(b.ring.length / b.hz) : secNum(h.CHART_SEC));
         for (const d of h.caps.derives) {
-            if (c.derives[d.key] === false) continue;
-            const b = window.Buffers ? Buffers.get(d.buffer) : null;
+            if (c.derives[d.saveKey] === false) continue;
+            const ref = h.caps.bufferId(c.id, d.buffer);
+            // 解析走门面（和链输入同一条路），不再自己 Buffers.get —— 视图不该知道
+            // 会话命名空间怎么落到具体缓冲上，那条规则只有 bufOf 一份。
+            const b = h.caps.resolve(ref);
             if (!b) continue;
             const wrap = el('div', 'cap-buf');
-            wrap.appendChild(el('div', 'tfile', h.caps.bufferId(c.id, d.buffer)
+            wrap.appendChild(el('div', 'tfile', ref
                 + (b.ring ? ' · 自管环' : '') + ' · 窗口 ' + winOf(b)));
             const cv = document.createElement('canvas');
             cv.className = 'mx'; cv.style.height = '72px'; cv._h = 72; cv._w = 0;
@@ -190,13 +194,14 @@
             inst.parts.push({ b, cv, ctx: cv.getContext('2d'), ring: !!b.ring });
         }
         if (inst.parts.length) {
-            // 为什么两张图滚速不一样：它们的时间窗本来就不同（帧域按列、波形按样本）。
+            // 为什么两张图滚速不一样：它们的时间窗本来就不同（帧域按列、样本域按样本）。
             // 写在这儿，免得把"尺度不同"看成"掉帧 / 重复写"。
-            const waveB = Buffers.get('wave.trace');
-            const wSec = waveB && waveB.ring ? waveB.ring.length / waveB.hz : NaN;
+            // 窗口长度从**已经建好的图**上读（复用同一个 winOf），不再硬编码 'wave.trace'
+            // 另算一遍 —— 那是第二份实现，改一处忘一处就漂移。
+            const ringPart = inst.parts.find((x) => x.ring);
             card.appendChild(el('div', 'cap-note',
-                `时间窗：热图 ${secNum(h.CHART_SEC)}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`
-                + ` · 波形 ${secNum(wSec)}（自管环）—— 两种尺度，滚动速度自然不同`));
+                `时间窗：帧域 ${secNum(h.CHART_SEC)}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`
+                + (ringPart ? ` · 样本域 ${winOf(ringPart.b)}（自管环）—— 两种尺度，滚动速度自然不同` : '')));
             card.appendChild(bufs);
         } else {
             card.appendChild(el('div', 'cap-note', '并行派生全关：没有图可画（勾上任意一项就会画出来）'));
