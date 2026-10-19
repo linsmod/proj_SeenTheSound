@@ -240,7 +240,7 @@ function topKBlock(fs, arr, n, args, batched) {
 
     var span = topKSpan(args, fr.count, fr.cap, batched);
     var mean = args.agg === 'mean';
-    var dims = axNames(fr.ax);          // ['t', …帧轴]，轴名来自值的轴
+    var names = axNames(fr.ax);         // ['t', …帧轴]，轴名来自值的轴
 
     if (batched) {
         var b = topKBatch(fs);
@@ -257,11 +257,11 @@ function topKBlock(fs, arr, n, args, batched) {
             b.filled = 0; b.ready = true;
         }
         if (!b.ready) return null;            // 首批未满 → 退化当前帧，画面不留空洞
-        return { block: b.frozen, off: 0, rows: span, mean: mean, dims: dims };
+        return { block: b.frozen, off: 0, rows: span, mean: mean, names: names };
     }
 
     var tab = fr.read(topKWindow(fs, fr.count * n));    // [t, ch]，老→新；只看表尾 span 帧
-    return { block: tab, off: (tab.count - span) * n, rows: span, mean: mean, dims: axNames(axOf(tab)) };
+    return { block: tab, off: (tab.count - span) * n, rows: span, mean: mean, names: axNames(axOf(tab)) };
 }
 
 /* 沿帧内轴选（默认）：分数 = 每个帧内位置在其余轴上的聚合；输出是稀疏选中集。 */
@@ -354,13 +354,13 @@ function topKWindowed(batched, id, label, desc, tags, state) {
             var blk = topKBlock(fs, arr, n, args, batched);
             if (!blk) return topKApply(fs, arr, n, k, arr, args.emit);  // 退化：按当前帧
 
-            var dims = blk.dims;
-            var last = dims[dims.length - 1];                          // 帧内轴（表最后一根）
+            var names = blk.names;
+            var last = names[names.length - 1];                    // 帧内轴（表最后一根）
             var want = String(args.dim == null ? last : args.dim);
-            var axis = (dims.indexOf(want) >= 0) ? dims.indexOf(want) : dims.length - 1;
+            var axis = (names.indexOf(want) >= 0) ? names.indexOf(want) : names.length - 1;
 
             // 沿帧内轴 → 选中集（位置保持 or 紧凑，看 emit）；沿时间轴 → 包络（无"未选中"对应物，emit 不适用）
-            if (axis === dims.length - 1) return topKApply(fs, arr, n, k, topKChannelScore(fs, blk, n), args.emit);
+            if (axis === names.length - 1) return topKApply(fs, arr, n, k, topKChannelScore(fs, blk, n), args.emit);
             return topKAlongTime(fs, arr, n, k, blk);
         },
     };

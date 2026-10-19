@@ -9,8 +9,8 @@
  *   · 有效通道数 = 当前 bin 数（binLen()），runColumn 据此切 INPUT 的长度
  *   · 只写 [0, binLen) 段；bin 数变化时旧列的高段残留**不可达**（切片不读），无需清零
  *
- * role=input + inputShape='num[]'：InputSourcePicker 里可选（标注"变长"），
- * 但顶栏全局选择器不收（全局默认必须 vec12）——没有 chroma-proj 的链不要用它。
+ * role=input + variadic：InputSourcePicker 里可选（标注"变长"），
+ * 但顶栏全局选择器不收（全局默认必须是定长帧）——没有 chroma-proj 的链不要用它。
  * ============================================================ */
 
 (function () {
@@ -24,8 +24,8 @@
         range: [0, 1],
         unit: '电平（-100..-30 dBFS 线性映射）',
         role: 'input',
-        inputShape: 'num[]',
-        dims: ['bin', 't'],
+        variadic: true,
+        axis: 'bin',
         note: '有效通道 = 当前 bin 数（binLen()）；通道上限 4096 = FFT bin 上限，CQT 模式远低于此',
 
         binLen: () => binLen,

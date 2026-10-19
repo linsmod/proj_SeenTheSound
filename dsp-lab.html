@@ -1063,7 +1063,7 @@
         const inp = new Float64Array(len);           // 旧实现工作区是 Float64，保持同一精度路径
         const src = b.buf;
         for (let i = 0; i < len; i++) inp[i] = src[i * CHART_N + idx];
-        const dim = (b.dims && b.dims[0]) || (b.inputShape === 'vec12' ? 'ch' : 'bin');   // 帧内轴名取自 Buffer 契约
+        const dim = (b.ax && b.ax[0]) ? b.ax[0].name : 'ch';            // 帧内轴名取自 Buffer 契约
         // 源这一层就把逐元素名（音名）挂到轴上：轴随值流过整条链（toValue/project 都搬它），
         // 渲染器于是能对任意行报出名字，不必知道自己吃的是不是 12 音级。bin 轴暂不命名。
         stampAx(inp, axis1(dim, len, (dim === 'ch' && len === SFM_PC) ? NOTE_NAMES : null));
@@ -1334,13 +1334,12 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
         if (!s) {
             const ch = (base && base.channels) || SFM_PC;
             const n = (base && base.n) || CHART_N;
-            const d = (base && base.dims) || ['ch', 't'];
             s = {
                 id: baseId, label: '（无数据）', silent: true,
                 channels: ch, n,
-                dims: d,
-                ax: (base && base.ax) || axes([ax(d[0], ch), ax(d[1], n)]),
-                inputShape: (base && base.inputShape) || 'vec12',
+                axis: (base && base.axis) || 'ch',
+                ax: (base && base.ax) || axes([ax((base && base.axis) || 'ch', ch), ax('t', n)]),
+                variadic: (base && base.variadic) || false,
                 buf: new Float32Array(ch * n),
             };
             if (base && typeof base.binLen === 'function') s.binLen = () => 0;   // 变长源无数据 → 0 bin
@@ -4274,7 +4273,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
             stages: (ch.stages || []).map((s) => ({ id: s.id, on: s.on !== false, p: s.p || {} })),
             rows: SFM_PC,
             cols: CHART_N,
-            dims: ['ch', 't'],                  // L2 命名轴（与 makeView/Buffer 同口径）
+            ax: ch.ax || axes([ax('ch', SFM_PC), ax('t', CHART_N)]),   // 命名轴（与 makeView/Buffer 同口径）
             notes: NOTE_NAMES.slice(),
             layout: 'out[pc * cols + col]',
             chartWrite,
@@ -4961,7 +4960,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
                 const on = !(c.derives && c.derives[d.key] === false);
                 out.push({
                     v,
-                    t: `${c.id} · ${d.label}${on ? '' : '（未勾选）'}${b.inputShape === 'vec12' ? '' : '（变长）'}`,
+                    t: `${c.id} · ${d.label}${on ? '' : '（未勾选）'}${b.variadic ? '（变长）' : ''}`,
                     disabled: !!(b.avail && !b.avail()),
                 });
             }
@@ -4993,12 +4992,12 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
             if (disabled) o.disabled = true;
             sel.appendChild(o);
         };
-        // 会话派生的在前（推荐写法）：全局默认也必须 12 通道，变长源不进这里。
+        // 会话派生的在前（推荐写法）：全局默认必须是定长帧，变长源不进这里。
         // 未勾选的派生**照样列**（标注「未勾选」）：取消一个勾不该让已存的选择从下拉里消失。
         for (const c of capsOf()) {
             for (const d of CAP_DERIVES) {
                 const b = Buffers.get(d.buffer);
-                if (!b || b.inputShape !== 'vec12') continue;
+                if (!b || b.variadic) continue;
                 const on = !(c.derives && c.derives[d.key] === false);
                 add(capBufferId(c.id, d.buffer), `${c.id} · ${d.label}${on ? '' : '（未勾选）'}`,
                     !!(b.avail && !b.avail()));

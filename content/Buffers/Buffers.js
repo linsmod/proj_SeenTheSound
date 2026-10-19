@@ -10,13 +10,15 @@
  *   id            唯一名（与 /api/sources 的 id 对齐，如 'sfm.flatness'）
  *   label         选择器 / 元数据视图显示名
  *   layout        可选 { channels, n }；给了就分配 mod.buf（Float32Array, 通道主序 pc*n+idx）。
- *                 **它只是分配细节**，不是形状契约 —— 契约看 dims/shape（与 /api/sources 同名）。
- *                 声明了 dims（如 ['ch','t']）就一并填 mod.dims；shape 默认 [channels, n]。
- *   dims          可选 string[]：各轴名字，按 C 序对应布局（['ch','t'] = 通道 × 帧）。
- *                 页面喂进链的 INPUT 会取 dims[0] 当帧内轴名盖到值上（L2 命名轴）。
- *   不给 layout = 自管缓冲（如 wave.trace 的变长环）
+ *                 **它只是分配细节**，不是形状契约 —— 契约是下面推出的 mod.ax。
+ *   axis          帧内轴名（如 'ch' / 'bin'）；配合 layout 推出 mod.ax = [帧内轴, t]。
+ *                 页面喂进链的 INPUT 就是取 mod.ax[0] 盖到帧值上。
+ *   不给 layout = 自管缓冲（如 wave.trace 的变长环），没有 mod.ax
  *   dtype/range/unit   元数据（fnview 展示）
  *   role          'input' = 可当链输入 | 'aux' = 仅存储
+ *   variadic      帧长是否随源变（spec.raw 的 bin 数）。全局默认源要求定长，
+ *                 链级源只标注"变长"不拦 —— 两处口径不同，所以这是个独立字段，
+ *                 不塞进轴里（它是"喂进来几根"，不是"是什么形状"）。
  *   writeColumn(idx, env)   tick 缓冲必须：页面的列节拍（50Hz）对每列调一次，
  *                         从 env（freqData/pcBins/span/winK…）折叠/合成写入自己的第 idx 列
  *   onStream(msg, env)      可选：消费随流原始字段（解码/置可用性），每条 SSE 消息分发一次
@@ -44,10 +46,9 @@
             mod.channels = mod.layout.channels | 0;
             mod.n = mod.layout.n | 0;
             mod.buf = new Float32Array(mod.channels * mod.n);   // 通道主序：pc*n + idx
-            // 轴由 layout（分配）+ dims（轴名）推出 —— 缓冲模块只说"怎么算一列"，
-            // 不重复声明形状；下游（链输入盖章、view 打包、元数据视图）统一读 b.ax。
-            const d = mod.dims || [];
-            mod.ax = mod.ax || axes([ax(d[0], mod.channels), ax(d[1], mod.n)]);
+            // 轴由 layout（分配）+ axis（帧内轴名）推出 —— 第二根恒是时间轴 t，
+            // 所以缓冲模块只说"这根帧内轴叫什么"，不重复声明整个形状。
+            mod.ax = mod.ax || axes([ax(mod.axis, mod.channels), ax('t', mod.n)]);
         }
         if (REG.has(mod.id)) console.warn('[Buffers] 覆盖注册同名缓冲: ' + mod.id);
         REG.set(mod.id, mod);
@@ -56,6 +57,9 @@
 
     Buffers.get = (id) => REG.get(id) || null;
     Buffers.all = () => Array.from(REG.values());
+    // 能当链输入的（role=input）。是否再要求定长由调用方自己判 —— 顶栏全局默认要求
+    // 定长（variadic 的源不能当默认），单条链的源选择器只标注不拦。
+    Buffers.chainInputs = () => Buffers.all().filter((b) => b.role === 'input');
     // 列节拍：tick 缓冲逐个写新列。顺序 = 注册顺序，同一列内各缓冲看到同一个 env
     Buffers.writeColumn = function (idx, env) {
         for (const b of REG.values()) if (b.writeColumn) b.writeColumn(idx, env);

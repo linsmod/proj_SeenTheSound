@@ -6,8 +6,8 @@
  * 契约：renderer = { id, label, draw(ctx, view) }
  *   view 由页面打包（makeView）：
  *     { w, h, out, ringMap, chartCount, colors, notes,
- *       dims: ['ch','t'],          ← L2 命名轴
- *       rows, cols }              ← 位置（由 dims 推出）
+ *       ax: [{name:'ch',size:12},…],  ← 命名轴（含行名）
+ *       rows, cols }              ← 位置（由轴推出）
  *   渲染器只吃 view，不摸任何全局 —— 这是"组件化"的核心约束。
  *
  * 页面侧的职责（注册表不碰 DOC / 存档）：
