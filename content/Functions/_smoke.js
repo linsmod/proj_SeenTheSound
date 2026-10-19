@@ -159,19 +159,11 @@ console.log('错误隔离');
   ok('形状错误被记录', !!r2.st.ERROR && /形状/.test(r2.st.ERROR.msg), r2.st.ERROR && r2.st.ERROR.msg);
 }
 
-/* ---------- 6. 停用 / 抽头 ---------- */
-console.log('停用 / 抽头');
+/* ---------- 6. 停用 ---------- */
+console.log('停用');
 {
   const r = runChain([{ mod: getFunction('inv'), inst: { on: false } }], Float64Array.from([0.2, 0.8]));
   ok('停用的级 = 旁路', eq(Array.from(r.out), [0.2, 0.8]));
-
-  const st = mkFS();
-  st.DSP_ARR = [compileChart({ stages: [{ id: 'inv', on: true, p: {} }] }, 'tap', { tapCap: 8 })];
-  for (let i = 0; i < 3; i++) { st.INPUT = Float64Array.from([i / 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]); DSPRun(st); }
-  const b = st.DSP_ARR[0].instances[0];
-  const h = tapHistory(b);
-  ok('抽头记下了 3 帧 × 12 元素', h && h.count === 3 && h.n === 12, h && { count: h.count, n: h.n });
-  ok('抽头首元素正确（反相后）', Math.abs(h[0] - 1) < 1e-9 && Math.abs(h[1 * 12 + 0] - 0.75) < 1e-9, h && Array.from(h.slice(0, 24)));
 }
 
 /* ---------- 6b. 输入历史：每级只读的「最近 N 帧输入」（fs.FN_IN） ---------- */
@@ -192,7 +184,7 @@ console.log('输入历史 / fs.FN_IN');
   const rd = seen.read();
   ok('read() 老→新（3×3）', seen && eq(Array.from(seen.read()), [0, 10, 20, 1, 11, 21, 2, 12, 22]));
   ok('read() 拼成二维 [t, ch]', rd && rd.dims && eq(rd.dims, ['t', 'ch']) && eq(rd.shape, [3, 3]), rd && { dims: rd.dims, shape: rd.shape });
-  ok('read() 产物直接可做 io 校验', shapeOk(rd, '[t=3, ch=3]'));
+  ok('read() 产物直接可做 io 校验', shapeOk(rd, 'num[]'));
   ok('越界 age 给 null', seen && seen.at(3) === null && seen.at(-1) === null);
 
   // 环形覆盖：count 封顶 cap，最老被淘汰
@@ -261,34 +253,21 @@ console.log('Rank（vector 样板）');
   ok('跨帧复用的临时缓冲不串味', ok1 && ok2, { f1, f2 });
 }
 
-/* ---------- 8. L2 命名轴：值的 shape/dims、io 语法、保形 ---------- */
-console.log('L2 命名轴');
+/* ---------- 8. 命名轴：值的 shape/dims 保形 ---------- */
+console.log('命名轴');
 {
   const v12 = stampShape(Float64Array.from(Array(12).fill(0)), ['ch'], [12]);
 
-  ok('shapeOk [ch=12] 收 12 长（名字对）', shapeOk(v12, '[ch=12]'));
-  ok('shapeOk [ch=12] 拒 5 长', !shapeOk(Float64Array.from(Array(5).fill(0)), '[ch=12]'));
-  ok('shapeOk [x=12] 名字不符 → 拒', !shapeOk(v12, '[x=12]'));
-  ok('shapeOk [ch=*] 通配尺寸', shapeOk(v12, '[ch=*]'));
-  ok('shapeOk [12] 纯位置也收', shapeOk(v12, '[12]'));
-  ok('裸数组（无 dims）：名字宽松、只比长度', shapeOk(Float64Array.from(Array(12).fill(0)), '[ch=12]'));
-
-  const m = stampShape(new Float64Array(24), ['ch', 't'], [12, 2]);
-  ok('shapeOk [ch=12, t=2] 收', shapeOk(m, '[ch=12, t=2]'));
-  ok('shapeOk 尺寸不符 → 拒', !shapeOk(m, '[ch=12, t=250]'));
-  ok('shapeOk [ch=12, *] 收', shapeOk(m, '[ch=12, *]'));
-  ok('shapeOk 维数不符 → 拒', !shapeOk(m, '[ch=12]'));
-  const bad = new Float64Array(10); bad.shape = [12, 2];
-  ok('shape 与 length 不符 → 拒', !shapeOk(bad, '[ch=12, t=2]'));
+  ok('shapeOk vec12 收 12 长', shapeOk(v12, 'vec12'));
+  ok('shapeOk vec12 拒 5 长', !shapeOk(Float64Array.from(Array(5).fill(0)), 'vec12'));
+  ok('shapeOk num[] 收任意长', shapeOk(Float64Array.from(Array(5).fill(0)), 'num[]'));
+  ok('shapeOk scalar 拒数组', !shapeOk(v12, 'scalar'));
 
   const c = copyOf(v12);
   ok('copyOf 带 shape/dims', c.shape && c.shape[0] === 12 && c.dims && c.dims[0] === 'ch');
-  ok('reshape 元素数不符 → null', reshape(Float64Array.from(Array(12).fill(0)), ['ch', 't'], [5, 5]) === null);
-  const r2 = reshape(Float64Array.from(Array(12).fill(0)), ['ch', 't'], [12, 1]);
-  ok('reshape 改元数据', r2 && r2.shape[0] === 12 && r2.shape[1] === 1);
 
   // scalar 适配器：逐元素映射要保持形状
-  registerFunction({ id: 'Dbl2', kind: 'scalar', io: { in: '[ch=12]', out: '[ch=12]' }, f: (x) => x * 2 });
+  registerFunction({ id: 'Dbl2', kind: 'scalar', io: { in: 'vec12', out: 'vec12' }, f: (x) => x * 2 });
   const st = mkFS();
   st.DSP_ARR = [compileChart({ stages: [{ id: 'Dbl2', on: true, p: {} }] }, 'l2')];
   st.INPUT = stampShape(Float64Array.from(Array(12).fill(1)), ['ch'], [12]);
@@ -296,9 +275,9 @@ console.log('L2 命名轴');
   ok('scalar 出参保形', o.shape && o.shape[0] === 12 && o[0] === 2);
 
   // 输出形状不符 → 旁路 + 记错
-  registerFunction({ id: 'Bad2D', kind: 'plain', io: { in: 'any', out: '[ch=12]' }, f: () => Float64Array.from(Array(5).fill(1)) });
+  registerFunction({ id: 'Bad2D', kind: 'plain', io: { in: 'any', out: 'vec12' }, f: () => Float64Array.from(Array(5).fill(1)) });
   const rb = runChain([{ mod: getFunction('Bad2D') }], stampShape(Float64Array.from(Array(12).fill(7)), ['ch'], [12]));
-  ok('out [ch=12] 不符 → 旁路并记错', rb.st.ERROR && rb.out.length === 12 && rb.out[0] === 7, rb.st.ERROR && rb.st.ERROR.msg);
+  ok('out vec12 不符 → 旁路并记错', rb.st.ERROR && rb.out.length === 12 && rb.out[0] === 7, rb.st.ERROR && rb.st.ERROR.msg);
 }
 
 /* ---------- 9. 值契约 Value：make/specOf/project/toValue + 搬运规则 ---------- */
@@ -309,11 +288,9 @@ console.log('值契约 Value');
   ok('make shape 与长度不符 → 抛', (() => { try { make(new Float64Array(4), { shape: [3] }); return false; } catch (e) { return /不符/.test(e.message); } })());
   ok('project 回数组并盖上 spec', (() => { const a = project(v); return a === v.data && a.shape[0] === 3 && a.dims[0] === 'ch'; })());
 
-  // specOf 三口径统一：值 / 数组 / Buffer
+  // specOf 两口径统一：值 / 数组
   ok('specOf(值)', specOf(v).dims[0] === 'ch');
   ok('specOf(裸数组 → 按一维、无 dims)', eq(specOf(Float64Array.from([1, 2])).shape, [2]) && specOf(Float64Array.from([1, 2])).dims === null);
-  ok('specOf(Buffer 带 dims)', eq(specOf({ channels: 12, n: 250, dims: ['ch', 't'] }).shape, [12, 250]) && eq(specOf({ channels: 12, n: 250, dims: ['ch', 't'] }).dims, ['ch', 't']));
-  ok('specOf(Buffer 无 dims → 按 layout 推 shape)', eq(specOf({ channels: 3, n: 4 }).shape, [3, 4]));
 
   // 搬运规则（三条，一个入口）
   const hint = make(Float64Array.from([1, 2, 3]), { shape: [3], dims: ['ch'] });
@@ -332,20 +309,13 @@ console.log('值契约 Value');
   stc.INPUT = stampShape(Float64Array.from([1, 2, 3]), ['ch'], [3]);
   const oc = DSPRun(stc);
   ok('端到端：元信息一路到出口', oc.dims && oc.dims[0] === 'ch' && oc.shape[0] === 3, { dims: oc.dims, shape: oc.shape });
-
-  // 输出抽头与输入历史同口径：[t, …帧轴]
-  const sth = mkFS();
-  sth.DSP_ARR = [compileChart({ stages: [{ id: 'inv', on: true, p: {} }] }, 'th', { tapCap: 3 })];
-  for (let i = 0; i < 2; i++) { sth.INPUT = stampShape(Float64Array.from(Array(12).fill(0)), ['ch'], [12]); sth.INPUT[0] = i; DSPRun(sth); }
-  const h2 = tapHistory(sth.DSP_ARR[0].instances[0]);
-  ok('输出抽头 dims = [t, ch]', h2 && h2.dims && eq(h2.dims, ['t', 'ch']) && eq(h2.shape, [2, 12]), h2 && { dims: h2.dims, shape: h2.shape });
 }
 
 /* ---------- 10. io.in 入口校验 + TopK 跨帧轴（axis='t'） ---------- */
 console.log('入口校验 / TopK axis=t');
 {
   // 入口形状不符 → 旁路 + 记错
-  registerFunction({ id: 'Want12', kind: 'plain', io: { in: '[ch=12]', out: 'num[]' }, f: (fs) => Float64Array.from(Array(7).fill(9)) });
+  registerFunction({ id: 'Want12', kind: 'plain', io: { in: 'vec12', out: 'num[]' }, f: (fs) => Float64Array.from(Array(7).fill(9)) });
   const rIn = runChain([{ mod: getFunction('Want12') }], stampShape(Float64Array.from(Array(5).fill(1)), ['ch'], [5]));
   ok('io.in 不符 → 旁路并记错', !!rIn.st.ERROR && /输入形状不符/.test(rIn.st.ERROR.msg), rIn.st.ERROR && rIn.st.ERROR.msg);
   ok('入口不符时输出 = 输入（链未断）', eq(Array.from(rIn.out), [1, 1, 1, 1, 1]), Array.from(rIn.out));

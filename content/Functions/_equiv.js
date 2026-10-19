@@ -108,7 +108,7 @@ function runLegacy(legacy, stages, sfmLines) {
 }
 
 function runNew(stages, sfmLines) {
-  const proc = compileChart({ stages }, 'equiv', { tapCap: 0 });
+  const proc = compileChart({ stages }, 'equiv');
   const st = createFrameState({ now: (() => { let t = 0; return () => ++t; })() });
   st.DSP_ARR = [proc];
   const out = new Float32Array(PC * N);          // 与旧实现同一个落盘容器
