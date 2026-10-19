@@ -44,20 +44,29 @@
     B.chartFoot = function (host, t, ch) {
         const h = H();
         const foot = document.createElement('div'); foot.className = 'foot';
+// 脚上的交互与卡片的关系，只有**一条**规则：
+//   click   **一律冒泡** —— 点了哪张卡的控件，那张卡就选中。
+//          早先这里连 click 一起挡了，结果点参数条/播放钮都不选中；而 stopPropagation
+//          只挡冒泡、**挡不住浏览器累加它的全局连击计数** —— 点几下控件之后，那次卡片
+//          click 的 ev.detail 已经被抬到 2/3…，于是"选中"被守卫悄悄吞掉。控件没吃掉点击，
+//          是它抬高了计数、把后面真正的点击连带废掉。
+//   dblclick 挡住 —— 双击控件不该打开这条（它是 click 的另一个事件，挡 click 挡不住它）。
+// 挂在 foot 这一个祖先上：里面有参数条**自建**的 select/input、模式按钮、播放/复位、
+// 延迟明细小字，全是后加的控件；挂在祖先上一次管住全部，将来再加也不会漏。
+// 卡片本体（画布/标题/说明）不在 foot 里，双击照常打开。
+foot.addEventListener('dblclick', (ev) => ev.stopPropagation());
         const pbar = document.createElement('div'); pbar.className = 'pbar';
         pbar.title = h.isDspFile(t.file)
             ? '改的是这一条的参数，按「保存」才写回文件'
             : '调的是内存里的预览参数，不写回 content/Modules/ 里的文件';
-        // 参数条上的点击不该冒泡成"打开这条"（卡片整体可点 = 打开链路视图）
-        pbar.addEventListener('click', (ev) => ev.stopPropagation());
         const prow = document.createElement('div'); prow.className = 'prow';
         const playBtn = document.createElement('button');
         playBtn.type = 'button'; playBtn.className = 'pb';
-        playBtn.addEventListener('click', (ev) => { ev.stopPropagation(); h.setPaused(t.file, !h.isPaused(t.file)); });
+        playBtn.addEventListener('click', () => h.setPaused(t.file, !h.isPaused(t.file)));
         const rstBtn = document.createElement('button');
         rstBtn.type = 'button'; rstBtn.className = 'pb'; rstBtn.textContent = '↺';
         rstBtn.title = '把调过的参数还原成文件里写的那些';
-        rstBtn.addEventListener('click', (ev) => { ev.stopPropagation(); h.resetItemParams(t); });
+        rstBtn.addEventListener('click', () => h.resetItemParams(t));
         prow.append(h.makeModeButton(ch), playBtn, rstBtn);
         foot.append(pbar, prow);
         host.appendChild(foot);
@@ -74,7 +83,7 @@
         perf.className = 'pperf';
         perf.style.cssText = 'margin-left:auto;font:10px monospace;color:#7f92bd;white-space:nowrap;cursor:pointer;';
         perf.title = '点击：管线分段延迟明细表';
-        perf.addEventListener('click', (ev) => { ev.stopPropagation(); if (h.showPipeLatency) h.showPipeLatency(ch); });
+        perf.addEventListener('click', () => { if (h.showPipeLatency) h.showPipeLatency(ch); });
         pbar.appendChild(perf);
         ch.pperf = perf;
         h.renderPlayBtn(ch);

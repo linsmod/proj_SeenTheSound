@@ -47,7 +47,9 @@
     // 挂载并登记。返回的实例就是宿主要存进 p._vi 的东西。
     Views.mount = function (v, p) {
         const inst = v.mount(p);
-        if (inst == null) return inst;             // 没实例的视图（比如纯列表）不记账
+        // 没实例的视图（纯列表）不记账；**async mount 返回的是 Promise**，那不是实例 ——
+        // 记账等于往实例集里塞一个既没有 .p、也没有 destroy 能摘的垃圾（会一直长）。
+        if (inst == null || typeof inst.then === 'function') return inst;
         let list = INSTS.get(v.id);
         if (!list) INSTS.set(v.id, list = []);
         // 同一个 p 只留一个实例：重挂前摘掉旧的。视图不必各自记着这件事 ——

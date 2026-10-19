@@ -33,18 +33,14 @@
       "content/Compares/",
       "content/My Modules/",
       "content/Devices/",
-      "content/Modules/",
-      "content/CapSessions/"
+      "content/CapSessions/",
+      "content/Modules/"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/Modules/input.json",
-              "content/Functions/Id.js",
-              "content/My Modules/Hello.json",
-              "content/Functions/ChromaProj.js",
               "content/Modules/",
               "content/My Modules/YES.json",
               "content/My Modules/untitled-2.json",
@@ -65,9 +61,12 @@
               "content/Decoders/",
               "content/Captures/",
               "content/CapSessions/capSession0",
-              "content/CapSessions/"
+              "content/CapSessions/",
+              "content/Modules/inv+log+rescale.json",
+              "content/Modules/inv.json",
+              "content/Modules/input.json"
             ],
-            "active": "content/CapSessions/capSession0",
+            "active": "content/Modules/",
             "size": 1
           }
         ],
@@ -86,12 +85,17 @@
       }
     },
     "render": {
-      "content/Modules/inv+log+rescale.json": "line",
+      "content/Modules/inv+log+rescale.json": "bars",
       "content/Modules/inv+pow+rescale.json": "line",
       "content/My Modules/InputSwitch.json": "table",
       "content/My Modules/untitled-10.json": "bandwidth",
       "content/My Modules/untitled-2.json": "wave",
       "content/My Modules/untitled.json": "line"
+    },
+    "span": {
+      "content/My Modules/Hello.json": 3,
+      "content/My Modules/YES.json": 3,
+      "content/My Modules/untitled-2.json": 2
     },
     "input": "capSession0/sfm.flatness",
     "viewstate": [

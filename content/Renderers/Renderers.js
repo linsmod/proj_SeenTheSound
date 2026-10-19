@@ -59,6 +59,8 @@
     };
 
     // 播放按钮左边的模式切换钮：文案 = 当前渲染器，点击循环下一个
+    /* 渲染方式切换按钮。只有 _chartpane 的 foot 会用（它挂在那一层，click/dblclick
+ * 都被 foot 挡住了）。**别拿到别处用** —— 那边若不在 foot 里，click 会照常冒泡上去。 */
     R.makeModeButton = function (ch) {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'pb';
@@ -67,7 +69,7 @@
             b.textContent = cur.label;
             b.title = '渲染方式：' + cur.label + '（点击切换为' + R.get(R.next(ch.render)).label + '）';
         };
-        b.addEventListener('click', (ev) => { ev.stopPropagation(); R.setOnChart(ch, R.next(ch.render)); sync(); });
+        b.addEventListener('click', () => { R.setOnChart(ch, R.next(ch.render)); sync(); });
         sync();
         return b;
     };

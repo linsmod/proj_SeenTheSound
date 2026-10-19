@@ -691,6 +691,74 @@ console.log('视图约定');
       fs_.readFileSync(path.join(REPO, 'content', 'Views', f + '.js'), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ''))));
 }
 
+console.log('');
+
+/* ---------- 19. 卡片交互不外泄：click 与 dblclick 是两件事 ---------- */
+console.log('卡片交互');
+{
+  const paneSrc = fs_.readFileSync(path.join(REPO, 'content', 'Views', '_chartpane.js'), 'utf8');
+  const listSrc = fs_.readFileSync(path.join(REPO, 'content', 'Views', 'dsplistview.js'), 'utf8');
+  // 列表卡整体双击 = 打开；脚（参数条 + 播放/复位/模式按钮）双击不该打开。
+  // dblclick 与 click 是独立事件，只挡 click 挡不住双击冒泡。
+  ok('列表卡有 dblclick = 打开', /addEventListener\('dblclick'/.test(listSrc));
+  ok('foot 挡住 dblclick（双击控件不开文件）', /foot\.addEventListener\('dblclick'/.test(paneSrc));
+  // 一条规则：click 一律冒泡（点哪张卡的控件就选中哪张卡），只挡 dblclick。
+  // 挡 click 有两个坏处：点控件不选中；而且 stopPropagation 挡得住冒泡、挡不住浏览器
+  // 累加全局连击计数 —— 点过控件之后那次卡片 click 的 detail 被抬高，选中被守卫吞掉。
+  ok('卡片内的控件一律不挡 click（只挡 dblclick）',
+    !/addEventListener\('click',\s*\(ev\)\s*=>\s*ev\.stopPropagation/.test(paneSrc.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ''))
+    && !/addEventListener\('click',\s*\(ev\)\s*=>\s*ev\.stopPropagation/.test(listSrc.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')));
+  ok('脚内不再逐个按钮挡（集中在祖先一处，新控件不会漏）',
+    (paneSrc.match(/stopPropagation/g) || []).length === 2,
+    (paneSrc.match(/.*stopPropagation.*/g) || []));
+}
+
+console.log('');
+
+/* ---------- 20. 列表卡占格：--span + 存档 + 夹宽度 ---------- */
+console.log('列表卡占格');
+{
+  const lab = fs_.readFileSync(path.join(REPO, 'content', 'Views', 'dsplistview.js'), 'utf8');
+  const html = fs_.readFileSync(path.join(REPO, 'dsp-lab.html'), 'utf8');
+  const css = (html.match(/\.dsplist[^{]*\{[^}]*\}/g) || []).join('\n');
+  ok('网格按 --span 跨列', /grid-column:\s*span var\(--span,\s*1\)/.test(css));
+  // 占格控件在卡片里：单击照常冒泡去选中卡片，只挡双击（免得双击它打开这一条）
+  const guard = (lab.match(/\[\s*'click'[\s\S]{0,80}?\]\.forEach/g) || []).join('');
+  ok('占格控件只挡 dblclick（单击要能选中卡片）',
+    /wrap\.addEventListener\('dblclick'/.test(lab) && guard === '', guard);
+  // 这条规则写在文件头，是给"下一个往卡片里加控件的人"看的 —— 不能只躺在函数里。
+  ok('控件规则写在文件头（下一个加控件的人看得见）',
+    /往卡片里加控件的唯一规则/.test(lab) && /不要挡/.test(lab) && /dblclick 挡掉/.test(lab));
+  ok('存档认 span 且限 1..SPAN_MAX', /v\.span\[k\] = n/.test(html) && /n <= SPAN_MAX/.test(html));
+  ok('改名时 span 跟着搬（不留孤儿）', /v\.span\[newPath\] = v\.span\[oldPath\]/.test(html));
+  ok('夹宽度挂在 refitAll（宽度一变就重夹）', /function refitAll\(\)\s*\{\s*clampSpans\(\)/.test(html));
+  ok('夹宽度要认 pane 自己就是 .dsplist（querySelector 只找后代）',
+    /classList\.contains\('dsplist'\)/.test(html) && /querySelectorAll\('\.dsplist'\)/.test(html));
+  // 面板组只有 center / SLOT.right 两档。写 `S.panes` 会在每次 refitAll（= 每次切标签）
+  // 抛 ReferenceError，把后面的 renderGroupTabs / savePanels 一起带崩 —— 而 dsp-lab.html
+  // 的内联脚本没有任何运行时覆盖，这种错只能靠人点出来。钉死这个口径。
+  // 取函数体：正则按缩进猜结尾不可靠（内层缩进层级多），按大括号配平来取。
+  const funcBody = (src, name) => {
+    const i = src.indexOf('function ' + name);
+    if (i < 0) return '';
+    let depth = 0;
+    for (let k = src.indexOf('{', i); k < src.length; k++) {
+      if (src[k] === '{') depth++;
+      else if (src[k] === '}' && --depth === 0) return src.slice(i, k + 1);
+    }
+    return '';
+  };
+  const clampBody = funcBody(html, 'clampSpans').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+  ok('clampSpans 按 [center, SLOT.right] 枚举面板组（别写无绑定的 S.panes）',
+    /for \(const S of \[center, SLOT\.right\]\)/.test(clampBody) && !/\bof S\.panes\.values\(\)/.test(clampBody),
+    clampBody.slice(0, 80));
+  // 卡片单击选中**不能用 ev.detail 挡**：浏览器的连击计数不要求同目标，
+  // 而 dblclick 要求同节点 —— card2→card1→card2 快速轮一圈时，选中会被静默吞掉且不打开。
+  const stripC = (s) => s.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+  ok('列表卡不用 detail 挡单击（快速轮点也要能换选中）',
+    !/detail\s*>\s*1/.test(stripC(lab)) && !/ev\.detail/.test(stripC(lab)));
+}
+
 /* ---------- 18. 视图实例集：Views 注册表统一记账 ---------- */
 console.log('视图实例集');
 {
@@ -736,6 +804,12 @@ console.log('视图实例集');
   const v2 = V.get('_t2');
   const before = V.mount(v2, { k: 1 });
   ok('mount 返回 undefined 的视图不记账', before === undefined);
+  // dsplistview 的 mount 是 async —— 返回 Promise。把它当"实例"记账会攒出一串
+  // 既没有 .p、也没有 destroy 能摘的垃圾（每次挂载多一条）。
+  V.registerView({ id: '_t3', mount: async (p) => ({ p }) });
+  const v3 = V.get('_t3');
+  const pr = V.mount(v3, { k: 1 });
+  ok('async mount 返回的 Promise 不被当成实例记账', !!pr && typeof pr.then === 'function');
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}。`);

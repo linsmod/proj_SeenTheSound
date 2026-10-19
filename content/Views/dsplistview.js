@@ -12,6 +12,15 @@
  *
  * 来源用「一个 async 函数返回条目数组」表达，新增第三种来源（比如搜索结果）只写那一个函数。
  *
+ * ---------- 往卡片里加控件的唯一规则 ----------
+ * 卡片整体：单击 = 选中，双击 = 打开。卡片里**每一个**控件都照这条来：
+ *   · click   **不要挡**，让它冒泡 —— 点了哪张卡的控件，那张卡就该选中。
+ *   · dblclick 挡掉 —— 双击控件绝不能打开这一条。
+ * 挡 click 有两个坏处，少一个都够踩：点控件不选中；而且 stopPropagation 挡得住冒泡、
+ * **挡不住浏览器累加它的全局连击计数**，点几下控件之后那次真正的卡片 click 的
+ * ev.detail 已经被抬到 2/3…，于是选中被 `ev.detail > 1` 那类守卫悄悄吞掉。
+ * （本文件与 _chartpane 的 foot 都栽过；树的 caret 在 dsp-lab.html 里也留了同样的警告。）
+ *
  * 契约：mount(p) → 往 p.el 摆 DOM；画布走 dspHost.addChart 登记给页面主循环。
  * p = { key, el, token, sel, charts }（pane 由宿主页面持有）。
  * ============================================================ */
@@ -45,6 +54,42 @@
         return { head, items, missing, targets, asyncLoad: true };
     }
 
+    /* ---- 卡片右上角：这一格占几列 ----
+     * 网格是 auto-fill + minmax(280px,1fr)，列数由容器宽决定。想让某条链看细一点，
+     * 就让它横跨几列（图跟着变宽，画布按 refitAll 重建位图）。
+     *
+     * 一条规则（与 _chartpane 的 foot 同一课）：
+     *   click   **一律冒泡** —— 点占格按钮也算点中了这张卡，顺带选中它。
+     *          stopPropagation 挡得住冒泡、挡不住浏览器累加全局连击计数，所以挡 click
+     *          只会把"点过控件之后那次真正的点击"连带废掉，不挡才是对的。
+     *   dblclick 挡住 —— 双击占格按钮不该打开这一条。
+     */
+    function spanControl(p, t) {
+        const h = H();
+        const wrap = document.createElement('span');
+        wrap.className = 'span-ctl';
+        wrap.title = '这一格占几列（画布跟着变宽）';
+        for (let n = 1; n <= h.SPAN_MAX; n++) {
+            const b = document.createElement('button');
+            b.type = 'button'; b.className = 'span-btn'; b.textContent = String(n);
+            b.dataset.n = String(n);
+            b.addEventListener('click', () => {
+                h.setSpan(t.file, n);
+                h.clampSpans();
+                h.refitAll();          // 卡片变宽 → 位图按新宽重建，否则图会拉糊
+                paintSpanButtons(wrap, t.file, h);
+            });
+            wrap.appendChild(b);
+        }
+        wrap.addEventListener('dblclick', (ev) => ev.stopPropagation());   // 只挡双击；单击照常冒泡去选中卡片
+        paintSpanButtons(wrap, t.file, h);
+        return wrap;
+    }
+    function paintSpanButtons(wrap, file, h) {
+        const cur = h.spanOf(file);
+        for (const b of wrap.children) b.classList.toggle('on', b.dataset.n === String(cur));
+    }
+
     /* ---- 三种卡片 ---- */
 
     // DSP 条目：路径 / 标题 / 管道摘要 / 实时画布 / 参数条 + 播放按钮 / 说明
@@ -62,10 +107,19 @@
         const ds = document.createElement('div'); ds.className = 'tdesc';
         ds.textContent = t.desc || '（无说明）';
         card.append(nf, tt, pp, cv);
+        // 占格控件塞进标题行（已有的一行，不新增行），用绝对定位贴右上角
+        tt.style.position = 'relative';
+        tt.appendChild(spanControl(p, t));
         card.title = t.file + '\n单击：选中；双击：打开这一条（链路视图）';
-        card.addEventListener('click', (ev) => { if (ev.detail > 1) return; Bz.setSel(p, t.file); });
+        // 单击 = 选中，双击 = 打开。**别加 `if (ev.detail > 1) return`**（树的三角已经栽过一次，
+        // 见 dsp-lab.html 里 caret 那段注释）：浏览器把 500ms 内的连击记成 detail=2/3…，
+        // 而那个计数**不要求落在同一个目标上** —— card2 → card1 → card2 快速轮一圈，
+        // 第三下就拿到 detail=2 被静默吞掉；可 dblclick 又要求前后是同一个节点，于是**也不会触发**。
+        // 结果是快速轮着点卡片时选中完全不动。选中跟着每一次点击走，"打开"交给 dblclick。
+        card.addEventListener('click', () => Bz.setSel(p, t.file));
         card.addEventListener('dblclick', () => h.open({ file: t.file }));
         p.el.appendChild(card);
+        card.style.setProperty('--span', String(h.spanOf(t.file)));   // 生效值稍后由 clampSpans 夹
         const ch = Bz.newChart({ file: t.file, stages, cv, height: Bz.LIST_C_H, pipeEl: pp, card });
         Bz.chartFoot(card, t, ch);
         card.appendChild(ds);
@@ -87,7 +141,7 @@
         ds.textContent = t.desc || '（无说明）';
         card.append(nf, tt, pp, ds);
         card.title = t.file + '\n单击：选中；双击：打开这份对比（被引用的 DSP 文件不动）';
-        card.addEventListener('click', (ev) => { if (ev.detail > 1) return; Bz.setSel(p, t.file); });
+        card.addEventListener('click', () => Bz.setSel(p, t.file));     // 同 dspCard：不用 detail 挡（见那里）
         card.addEventListener('dblclick', () => h.open({ file: t.file }));
         p.el.appendChild(card);
     }
@@ -154,6 +208,9 @@
                 else if (e.cmpv) cmpvCard(p, e);
                 else dspCard(p, e);
             }
+            // 按容器实际列数夹一遍占格宽度（此时卡片都在树上了，列数才算得出来）。
+            // 没夹的话，一张 span 3 的卡在只有 2 列的窄屏里会让网格凭空开隐式列、把布局撑破。
+            H().clampSpans();
             if (src.asyncLoad) B().refitIfVisible(p);
         },
     });
