@@ -908,8 +908,9 @@
     }
     // 从（已消毒的）视图存档恢复输入源选择；选择器 DOM 还没建好时只摆状态，initInputSel 会照它摆 UI
     function restoreInput() {
-        // 会话命名空间也认（capSession0/spec.fft）：bufOf 会在会话被删/派生关掉时返回 null
-        const want = (DOC.view && bufOf(DOC.view.input)) ? DOC.view.input : defaultInputId();
+        // 会话命名空间也认（capSession0/spec.fft）。这里只判**id 形态**（bufIdOk）而不是 bufOf：
+        // 派生被勾掉只是"现在没数据"，不该把用户选过的源在刷新后悄悄换回默认。
+        const want = (DOC.view && bufIdOk(DOC.view.input)) ? DOC.view.input : defaultInputId();
         if (!want || want === inputSrc) return;
         const cur = document.querySelector(`#inputSel option[value="${want}"]`);
         if (cur && cur.disabled) return;      // 存的是 gate 但这次 --no-gate → 保持现状
@@ -1055,7 +1056,8 @@
     // 算一列（绝对下标 idx）：取输入 → DSPRun → 夹紧写回 ch.out
     function runColumn(ch, idx) {
         // 源没了（会话被删 / 那一项派生被勾掉）就回落默认基缓冲：图还在滚，别整条链停摆
-        const b = bufOf(chartSrcOf(ch.stages)) || Buffers.get('sfm.matrix');
+        // 源没数据（派生被勾掉 / 会话没了）→ 喂静音源（全 0），**不回落到别的源**
+        const b = srcOf(chartSrcOf(ch.stages));
         // 有效通道数：vec12 源 = 12；spec.raw 这类 num[] 源 = 当前 bin 数（INPUT 变长，chroma-proj 消费）
         const len = (b.binLen ? Math.min(b.binLen(), b.channels) : b.channels) || b.channels;
         const inp = new Float64Array(len);           // 旧实现工作区是 Float64，保持同一精度路径
@@ -1231,7 +1233,7 @@ get: () => spec.dst[spec.key],
             const src = srcBufOf(ch.stages);
             const inst = (ch.proc && ch.proc.instances[idx]) || null;
             const sp = inst && inst.lastSpec;
-            const sb = bufOf(chartSrcOf(ch.stages));
+            const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出形状（dims/shape 不塌）
             const dims = (sp && sp.dims) || (sb && sb.dims && sb.dims[0] ? [sb.dims[0]] : null);
             return {
                 input: Array.from({ length: SFM_PC }, (_, pc) => src[pc * CHART_N + chartWrite]),
@@ -1313,21 +1315,54 @@ get: () => spec.dst[spec.key],
         const m = CAP_BUF_RE.exec(String(id == null ? '' : id));
         return !!m && !!Buffers.get(m[2]);
     }
-    const inputBuf = () => (bufOf(inputSrc) || Buffers.get('sfm.matrix')).buf;
+    /* 没数据时的"静音源"：形状照基缓冲，内容全 0。
+     * **不回落默认源**：换源是用户的选择，不能因为某一路派生被勾掉就偷偷改看别的 —— 那会让
+     * 界面说一套、图里画一套。这些缓冲都是时间序列，没有数据本来就该是 0（热图全暗、波形压中线）。
+     * 形状取自基缓冲（channels/n/dims/inputShape），所以链的输入维度不会因为"暂时没数据"而变形。 */
+    const SILENT = new Map();                 // 基缓冲 id → 零缓冲（按形状复用，别每次重建）
+    function silentOf(baseId) {
+        const base = Buffers.get(baseId);
+        const key = base ? baseId : 'sfm.matrix';
+        let s = SILENT.get(key);
+        if (!s) {
+            const ch = (base && base.channels) || SFM_PC;
+            const n = (base && base.n) || CHART_N;
+            s = {
+                id: baseId, label: '（无数据）', silent: true,
+                channels: ch, n,
+                dims: (base && base.dims) || ['ch', 't'],
+                inputShape: (base && base.inputShape) || 'vec12',
+                buf: new Float32Array(ch * n),
+            };
+            if (base && typeof base.binLen === 'function') s.binLen = () => 0;   // 变长源无数据 → 0 bin
+            SILENT.set(key, s);
+        }
+        return s;
+    }
+    // 输入 id → 取数缓冲：有数据用真的，没数据给静音源（**任何情况下都不换源**）
+    function srcOf(id) {
+        const b = bufOf(id);
+        if (b) return b;
+        const m = CAP_BUF_RE.exec(String(id == null ? '' : id));
+        return silentOf(m ? m[2] : '');
+    }
+    const inputBuf = () => srcOf(inputSrc).buf;
     // 每张图自己的源：链里**第一个启用**的 input 级声明 p.src（Input.js）；
     // 没写 input 级 / src 非法 → 回落全局默认（顶栏选择器）。取数仍归页面：runColumn 按它喂数。
     function chartSrcOf(stages) {
         for (const s of (stages || [])) {
             if (s.on === false || s.id !== 'input') continue;
             const v = s.p && s.p.src;
-            if (bufOf(v)) return v;
+            // 判**id 形态**而不是"现在有数据"：这一级声明的是"从哪儿取数"，
+            // 该源暂时没数据（派生被勾掉）也只是喂静音，不该悄悄改吃全局默认源。
+            if (bufIdOk(v)) return v;
         }
         return inputSrc || defaultInputId();
     }
-    const srcBufOf = (stages) => (bufOf(chartSrcOf(stages)) || Buffers.get('sfm.matrix')).buf;
+    const srcBufOf = (stages) => srcOf(chartSrcOf(stages)).buf;
     // 某个源的窗口序基准线（现算现用：12×250 一次循环，自检跑十几遍也无所谓）
     function linesOf(srcId) {
-        const src = (bufOf(srcId) || Buffers.get('sfm.matrix')).buf;
+        const src = srcOf(srcId).buf;
         const out = newWindowBuf(CHART_N);
         for (let pc = 0; pc < SFM_PC; pc++) {
             const base = pc * CHART_N;
@@ -4884,8 +4919,9 @@ get: () => spec.dst[spec.key],
     // 换源 = 换 inputBuf() 指向：三个源同布局同值域，画布接着滚，链和自检全部无感。
     // 选择跟项目走（视图存档 v.input）—— 它决定"这些图画的是什么"，不是这台机器的偏好。
     function chooseInput(id) {
-        // 认会话命名空间（capSession0/spec.fft）；会话没了/派生关掉 → bufOf 给 null，这次不换
-        if (!bufOf(id) || id === inputSrc) return;
+        // 认会话命名空间（capSession0/spec.fft）。**只判 id 形态**：未勾选的派生也允许选中 ——
+        // 它就是"现在没数据"，图上按静音（0）画；不能因为暂时没数据就拒绝换源。
+        if (!bufIdOk(id) || id === inputSrc) return;
         inputSrc = id;
         viewOf().input = id;
         sfmFillLines();          // 自检基准线立刻跟上来，别等下一帧
@@ -4900,25 +4936,26 @@ get: () => spec.dst[spec.key],
     }
     /* InputSourcePicker 的选项 hook：页面把源清单（含可用性）声明给控件库 —— 控件不认识 /api/sources，只认这个。
      *
-     * 主段是**会话派生的缓冲**：capSession0/spec.fft 这样写。链的 input 级选的就是"吃哪一路采集"，
-     * 而采集归会话 —— 所以选项按会话列，值带命名空间（与存档、与 capSession 卡里列出的 id 同一个写法）。
-     * 次段保留**基缓冲**（spec.fft 这种旧写法）：老存档里 p.src 就是它，删掉会让存量链静默改源；
-     * 数据上两者是同一块环（服务端还没按会话分叉），所以并存不会出现"选哪个值不一样"。
-     * 顺序：会话在前 —— 那才是推荐写法；基缓冲垫底，标注清楚。 */
+     * 选项 = 每条会话 × 每个派生（capSession0/spec.fft 这种写法），**勾没勾都列出来**：
+     * 取消勾选只是"现在不派生、没有数据"，不等于"这个 id 不存在"。已经写好的 p.src 若因为
+     * 取消勾选而从选项里消失，下拉就会显示成别的源（控件在值落空时回落到第一个可用项），
+     * 甚至一个不剩时变成空下拉 —— 那是界面在骗人，不是数据在变。
+     * 所以：未勾选的照样列，标注「（未勾选）」；真没数据这件事由 p.src 的运行期校验说（bufOf → null）。
+     * 唯一会置灰的是缓冲自己说不可用（如 --no-gate 时的 gate.grid）。 */
     window.dspInputSources = () => {
         const out = [];
         const seen = new Set();
         for (const c of capsOf()) {
             for (const d of CAP_DERIVES) {
-                if (c.derives && c.derives[d.key] === false) continue;
                 const b = Buffers.get(d.buffer);
                 if (!b || b.role !== 'input') continue;       // wave.pcm 不是链输入
                 const v = capBufferId(c.id, d.buffer);
                 if (seen.has(v)) continue;
                 seen.add(v);
+                const on = !(c.derives && c.derives[d.key] === false);
                 out.push({
                     v,
-                    t: `${c.id} · ${d.label}${b.inputShape === 'vec12' ? '' : '（变长）'}`,
+                    t: `${c.id} · ${d.label}${on ? '' : '（未勾选）'}${b.inputShape === 'vec12' ? '' : '（变长）'}`,
                     disabled: !!(b.avail && !b.avail()),
                 });
             }
@@ -4950,13 +4987,15 @@ get: () => spec.dst[spec.key],
             if (disabled) o.disabled = true;
             sel.appendChild(o);
         };
-        // 会话派生的在前（推荐写法）：全局默认也必须 12 通道，变长源不进这里
+        // 会话派生的在前（推荐写法）：全局默认也必须 12 通道，变长源不进这里。
+        // 未勾选的派生**照样列**（标注「未勾选」）：取消一个勾不该让已存的选择从下拉里消失。
         for (const c of capsOf()) {
             for (const d of CAP_DERIVES) {
-                if (c.derives && c.derives[d.key] === false) continue;
                 const b = Buffers.get(d.buffer);
                 if (!b || b.inputShape !== 'vec12') continue;
-                add(capBufferId(c.id, d.buffer), `${c.id} · ${d.label}`, !!(b.avail && !b.avail()));
+                const on = !(c.derives && c.derives[d.key] === false);
+                add(capBufferId(c.id, d.buffer), `${c.id} · ${d.label}${on ? '' : '（未勾选）'}`,
+                    !!(b.avail && !b.avail()));
             }
         }
         // 没有"基缓冲垫底"这一段了：输入源只有会话写法。存量的基缓冲 id 由
@@ -4981,7 +5020,8 @@ get: () => spec.dst[spec.key],
         }
         // 先恢复存档里的选择（保存的时候 gate 可能还开着，这次启动 --no-gate → 回落 SFM）。
         // 会话命名空间也认：capSession0/spec.fft（bufOf 会在会话没了/派生关掉时给 null）
-        inputSrc = (DOC.view && bufOf(DOC.view.input)) ? DOC.view.input : defaultInputId();
+        // 同上：只判 id 形态。勾掉派生 ≠ 这个源不存在，别在刷新时改掉用户的选择。
+        inputSrc = (DOC.view && bufIdOk(DOC.view.input)) ? DOC.view.input : defaultInputId();
         fillInputSel();
         document.getElementById('inputSel').addEventListener('change', (ev) => chooseInput(ev.target.value));
     }

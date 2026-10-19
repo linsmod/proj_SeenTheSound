@@ -7,33 +7,11 @@
       "content/My Modules/YES.json",
       "content/My Modules/untitled-5.json",
       "content/My Modules/untitled-6.json",
-      "content/My Modules/untitled-9.json",
-      "content/My Modules/untitled-2.json",
-      "content/Modules/input.json",
-      "content/Modules/inv+log+rescale.json",
-      "content/Modules/inv+pow+rescale.json",
-      "content/Modules/inv+rank.json",
-      "content/Modules/inv+rescale+log01.json",
-      "content/Modules/inv+rescale+pow.json",
-      "content/Modules/inv+rescale+tanh.json",
-      "content/Modules/inv+rescale.json",
-      "content/Modules/inv+zscore.json",
-      "content/Modules/inv.json"
+      "content/My Modules/untitled-9.json"
     ],
     "shots": {
-      "content/Modules/input.json": "/api/shots/content_Modules_input.png",
-      "content/Modules/inv+log+rescale.json": "/api/shots/content_Modules_inv_log_rescale.png",
-      "content/Modules/inv+pow+rescale.json": "/api/shots/content_Modules_inv_pow_rescale.png",
-      "content/Modules/inv+rank.json": "/api/shots/content_Modules_inv_rank.png",
-      "content/Modules/inv+rescale+log01.json": "/api/shots/content_Modules_inv_rescale_log01.png",
-      "content/Modules/inv+rescale+pow.json": "/api/shots/content_Modules_inv_rescale_pow.png",
-      "content/Modules/inv+rescale+tanh.json": "/api/shots/content_Modules_inv_rescale_tanh.png",
-      "content/Modules/inv+rescale.json": "/api/shots/content_Modules_inv_rescale.png",
-      "content/Modules/inv+zscore.json": "/api/shots/content_Modules_inv_zscore.png",
-      "content/Modules/inv.json": "/api/shots/content_Modules_inv.png",
       "content/My Modules/YES.json": "/api/shots/content_My_Modules_untitled-3.png",
       "content/My Modules/untitled-11.json": "/api/shots/content_My_Modules_untitled-11.png",
-      "content/My Modules/untitled-2.json": "/api/shots/content_My_Modules_untitled-2.png",
       "content/My Modules/untitled-4.json": "/api/shots/content_My_Modules_untitled-4.png",
       "content/My Modules/untitled-5.json": "/api/shots/content_My_Modules_untitled-5.png",
       "content/My Modules/untitled-6.json": "/api/shots/content_My_Modules_untitled-6.png",
@@ -52,30 +30,19 @@
       "content/Functions/Id.js",
       "content/Functions/TopK.js",
       "content/Views/dspeditview.js",
-      "content/Devices/",
-      "content/CapSessions/",
-      "content/Captures/",
-      "content/Decoders/",
       "content/Compares/",
-      "content/My Modules/"
+      "content/My Modules/",
+      "content/Devices/",
+      "content/Captures/",
+      "content/CapSessions/",
+      "content/Modules/",
+      "content/Buffers/"
     ],
     "panels": {
       "center": {
         "groups": [
           {
             "tabs": [
-              "content/Modules/inv+rank.json",
-              "content/Modules/inv+rescale.json",
-              "content/Modules/inv.json",
-              "content/Modules/inv+log+rescale.json",
-              "content/Captures/",
-              "content/Devices/",
-              "content/Decoders/",
-              "content/Buffers/wave.pcm.js",
-              "content/CapSessions/",
-              "content/Buffers/gate.grid.js",
-              "content/CapSessions/capSession0",
-              "content/Buffers/sfm.matrix.js",
               "content/Modules/input.json",
               "content/Functions/Id.js",
               "content/My Modules/Hello.json",
@@ -95,9 +62,13 @@
               "content/Snapshots/",
               "content/Temp/",
               "content/UIControls/",
-              "content/Views/"
+              "content/Views/",
+              "content/Devices/",
+              "content/Decoders/",
+              "content/Captures/",
+              "content/CapSessions/capSession0"
             ],
-            "active": "content/Temp/",
+            "active": "content/CapSessions/capSession0",
             "size": 1
           }
         ],
@@ -133,6 +104,14 @@
             true
           ]
         }
+      },
+      {
+        "res": "content/My Modules/YES.json",
+        "patch": {
+          "collapsed": [
+            false
+          ]
+        }
       }
     ],
     "splits": [
@@ -146,10 +125,10 @@
         "device": "default",
         "gain": 1,
         "derives": {
-          "fft": true,
-          "matrix": true,
-          "gate": true,
-          "wave": true
+          "fft": false,
+          "matrix": false,
+          "gate": false,
+          "wave": false
         }
       }
     ],
