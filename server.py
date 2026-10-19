@@ -877,7 +877,7 @@ def _sources_meta():
         spec_dim["size"] = int(len(SPEC.bin_freqs))      # bin 数随 CQT/FFT 模式变化
     return {"sources": [
         {
-            "id": "spec.fft", "label": "频谱(dB)",
+            "id": "spec.level", "label": "频谱(dB)",
             "iface": "/stream#s", "fmt": "table", "dtype": "u8",
             "dims": [spec_dim, {"name": "t", "unit": "帧"}],
             "rate": FPS, "shape": "vec12", "status": "live",
@@ -900,14 +900,14 @@ def _sources_meta():
             "note": "已弃用：逐格 onset 门控，9 音区 × 12 音级，行主序 z*12+pc；前端 gate.grid 已移除，不再有消费端。--no-gate 时本就不下发",
         },
         {
-            "id": "sfm.matrix", "label": "SFM 矩阵（客户端合成）",
+            "id": "sfm.flatness", "label": "SFM 平坦度（客户端合成）",
             "iface": "client:updateBuffers", "fmt": "table", "dtype": "f32",
             "dims": [{"name": "pitch", "size": 12, "unit": "音名"}, {"name": "t", "unit": "帧"}],
             "rate": FPS, "shape": "vec12", "status": "live",
-            "note": "由 spec.fft 按音级分拣 + 平坦窗滑窗合成（写入时冻结）；当前链的输入就是它",
+            "note": "由 spec.level 按音级分拣 + 平坦窗滑窗合成（写入时冻结）；当前链的输入就是它",
         },
         {
-            "id": "wave.pcm", "label": "原始波形（峰保持抽取）",
+            "id": "wave.trace", "label": "原始波形（峰保持抽取）",
             "iface": "/stream#w", "fmt": "series", "dtype": "f32",
             "dims": [{"name": "sample", "unit": "点"}],
             "rate": round((globals().get("CAP").fs if globals().get("CAP") else 48000) / max(1, (globals().get("CAP").fs if globals().get("CAP") else 48000) // 2000)),

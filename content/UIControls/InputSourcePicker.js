@@ -18,8 +18,8 @@
     if (!UIControls.WIDGETS.DropdownList) throw new Error('InputSourcePicker 需要先载入 DropdownList.js');
 
     const FALLBACK = [
-        { v: 'sfm.matrix', t: 'SFM 平坦度' },
-        { v: 'spec.fft', t: '频谱电平（音级折叠）' },
+        { v: 'sfm.flatness', t: 'SFM 平坦度' },
+        { v: 'spec.level', t: '频谱电平（音级折叠）' },
     ];
 
     UIControls.registerControl('InputSourcePicker', function (spec, api) {

@@ -7,14 +7,14 @@
  * 各文件 registerBuffer({...}) 把自己挂进注册表；currentScript 记来源归属。
  *
  * 契约：
- *   id            唯一名（与 /api/sources 的 id 对齐，如 'sfm.matrix'）
+ *   id            唯一名（与 /api/sources 的 id 对齐，如 'sfm.flatness'）
  *   label         选择器 / 元数据视图显示名
  *   layout        可选 { channels, n }；给了就分配 mod.buf（Float32Array, 通道主序 pc*n+idx）。
  *                 **它只是分配细节**，不是形状契约 —— 契约看 dims/shape（与 /api/sources 同名）。
  *                 声明了 dims（如 ['ch','t']）就一并填 mod.dims；shape 默认 [channels, n]。
  *   dims          可选 string[]：各轴名字，按 C 序对应布局（['ch','t'] = 通道 × 帧）。
  *                 页面喂进链的 INPUT 会取 dims[0] 当帧内轴名盖到值上（L2 命名轴）。
- *   不给 layout = 自管缓冲（如 wave.pcm 的变长环）
+ *   不给 layout = 自管缓冲（如 wave.trace 的变长环）
  *   dtype/range/unit   元数据（fnview 展示）
  *   role          'input' = 可当链输入（还需 inputShape 才进选择器）| 'aux' = 仅存储
  *   inputShape    'vec12' | 'pcm' | null —— vec12 才会被 Buffers.inputs() 收进
@@ -57,7 +57,7 @@
 
     Buffers.get = (id) => REG.get(id) || null;
     Buffers.all = () => Array.from(REG.values());
-    // 可当链输入的：role=input 且声明 vec12（wave.pcm 的 pcm 自动出局）
+    // 可当链输入的：role=input 且声明 vec12（wave.trace 的 pcm 自动出局）
     Buffers.inputs = () => Buffers.all().filter((b) => b.role === 'input' && b.inputShape === 'vec12');
     // 列节拍：tick 缓冲逐个写新列。顺序 = 注册顺序，同一列内各缓冲看到同一个 env
     Buffers.writeColumn = function (idx, env) {

@@ -12,7 +12,7 @@
  * 用法：const P = window.DSPBufPack;（页面在 Views.js 之后、各视图之前载入本文件）
  *   P.fit(cv)                 量宽建位图（宿主门面缺席也能退化工作）
  *   P.view(b, w, h, env)      一路 vec12 缓冲 → 与链输出同构的 view
- *   P.wave(b, w, h)           自管环（wave.pcm）→ 单行 view
+ *   P.wave(b, w, h)           自管环（wave.trace）→ 单行 view
  * ============================================================ */
 
 (function () {
@@ -39,7 +39,7 @@
         };
     };
 
-    // wave.pcm：自管环按游标排成"旧→新"，±1 平移到 0..1（0.5 = 中线），单行 view。
+    // wave.trace：自管环按游标排成"旧→新"，±1 平移到 0..1（0.5 = 中线），单行 view。
     // 两个数组按缓冲缓存：50Hz × 多张卡，逐帧新建等于每帧扔一次垃圾。
     const RING = new WeakMap();
     P.wave = function (b, w, h) {

@@ -1,9 +1,12 @@
 'use strict';
 
 /* ============================================================
- * spec.fft —— 频谱电平（按音级折叠）
+ * spec.level —— 频谱电平（按音级折叠）
  *
- * 原样搬自 dsp-lab updateBuffers 里的 spec 折叠段。与 sfm.matrix 共享页面的
+ * 名字说的是**量**（电平），不是算法：今天用 FFT / CQT 算，将来换别的谱估计，
+ * 这块缓冲还是"频谱电平"，id 不用改 —— 端口名 = 缓冲量名，见 dsp-lab 的 CAP_DERIVES。
+ *
+ * 原样搬自 dsp-lab updateBuffers 里的 spec 折叠段。与 sfm.flatness 共享页面的
  * pcBins 分拣口径（bin → 最近音 → 音级），所以三个 vec12 源逐列天然对齐。
  *
  * 值域语义：u8 频谱是 dBFS 的线性映射（-100..-30 dB → 0..255），均值/255 后
@@ -12,7 +15,7 @@
 
 (function () {
     const M = registerBuffer({
-        id: 'spec.fft',
+        id: 'spec.level',
         label: '频谱电平（音级折叠）',
         layout: { channels: 12, n: 250 },
         dtype: 'f32',

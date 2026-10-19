@@ -94,7 +94,7 @@
       "content/My Modules/untitled-2.json": "wave",
       "content/My Modules/untitled.json": "line"
     },
-    "input": "capSession0/sfm.matrix",
+    "input": "capSession0/sfm.flatness",
     "viewstate": [
       {
         "res": "content/My Modules/db-level.json",
@@ -125,8 +125,8 @@
         "device": "default",
         "gain": 1,
         "derives": {
-          "fft": false,
-          "matrix": false,
+          "level": false,
+          "flatness": false,
           "wave": false
         }
       }

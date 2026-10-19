@@ -1,7 +1,9 @@
 'use strict';
 
 /* ============================================================
- * wave.pcm —— 原始波形（峰保持抽取）
+ * wave.trace —— 原始波形轨迹（峰保持抽取）
+ *
+ * 叫 trace 不叫 pcm：pcm 是**编码**（怎么存的），trace 是**内容**（抽取后的一串样本）。
  *
  * 单通道、自管缓冲：随流增量段（f32 LE，fs/2000 ≈ 2kHz 有符号峰）按 wHz
  * 拼进 2 秒环。不占列节拍（msg 频率 ≈ 30fps，段长随帧变化），所以没有
@@ -13,7 +15,7 @@
 
 (function () {
     const M = registerBuffer({
-        id: 'wave.pcm',
+        id: 'wave.trace',
         label: '原始波形（峰保持抽取）',
         dtype: 'f32',
         range: [-1, 1],

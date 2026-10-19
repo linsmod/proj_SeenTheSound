@@ -3,7 +3,7 @@
 /* ============================================================
  * DbLevel —— 频谱电平 → dBFS → 归一化电平（整帧归一，输出标量）
  *
- * 输入是**显示域**的频谱值（spec.fft / spec.raw 的 0..1 = 服务端 u8 字节映射，
+ * 输入是**显示域**的频谱值（spec.level / spec.raw 的 0..1 = 服务端 u8 字节映射，
  * [-100, -30] dBFS 线性刻度，见 server.py 的 MIN_DB/MAX_DB），不是线性幅度 ——
  * 所以这里做的不是 RMS，而是把刻度换算回 dBFS 再按 floor 重归一化：
  *
@@ -21,7 +21,7 @@ registerFunction({
   io: { in: 'num[]', out: 'scalar' },
 
   label: '分贝电平',
-  description: '帧内 max/mean → dBFS（按显示域刻度 dbMin..dbMax 换算）→ 按 floor 归一化到 0..1。输入应为 spec.fft / spec.raw 这类 u8 频谱的 0..1 值',
+  description: '帧内 max/mean → dBFS（按显示域刻度 dbMin..dbMax 换算）→ 按 floor 归一化到 0..1。输入应为 spec.level / spec.raw 这类 u8 频谱的 0..1 值',
   category: '度量',
   tags: 'db dBFS 分贝 电平 level 响度 rms 峰值 频谱',
 

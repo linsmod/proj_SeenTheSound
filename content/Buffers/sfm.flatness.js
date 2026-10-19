@@ -1,7 +1,10 @@
 'use strict';
 
 /* ============================================================
- * sfm.matrix —— SFM 平坦度（写入时冻结）
+ * sfm.flatness —— SFM 平坦度（写入时冻结）
+ *
+ * 名字说的是**量**（平坦度），不是形状：它现在是 12×250 的格子，但"matrix"只描述
+ * 摆法，不描述内容 —— 哪天换成 24 音级或单行，值仍然是平坦度。
  *
  * feed 逻辑原样搬自 dsp-lab 的 updateBuffers/freezeSfmDisp（Buffers 第 1 步：纯搬运，
  * 自检全绿 = 行为零变化的验收线）。
@@ -15,7 +18,7 @@
 
 (function () {
     const M = registerBuffer({
-        id: 'sfm.matrix',
+        id: 'sfm.flatness',
         label: 'SFM 平坦度',
         layout: { channels: 12, n: 250 },
         dtype: 'f32',

@@ -59,7 +59,7 @@
         host.textContent = '';
 
         host.appendChild(el('div', 'cmpv-head',
-            '采集会话：dev → capSession → 并行派生。每块缓冲的 id 是 <会话>/<基缓冲>（如 capSession0/spec.fft），'
+            '采集会话：dev → capSession → 并行派生。每块缓冲的 id 是 <会话>/<基缓冲>（如 capSession0/spec.level），'
             + '勾选哪项就派生哪块；图形在会话卡里直接画。'));
 
         const list = h.caps.list();
@@ -173,7 +173,7 @@
         const bufs = el('div', 'cap-bufs');
         // 时间窗按各缓冲自己的口径算，**别在视图里写 5s/2s 这种常数**：
         //   帧域（vec12）：一列 = 一个节拍 → 窗 = CHART_SEC（宿主给的常数）
-        //   样本域（wave.pcm 的自管环）：窗 = 环长 / 抽取率 → 换采样设备也跟着变
+        //   样本域（wave.trace 的自管环）：窗 = 环长 / 抽取率 → 换采样设备也跟着变
         const secNum = (x) => (Number.isFinite(x) && x > 0 ? x.toFixed(1) + 's' : '—');
         const winOf = (b) => (b.ring ? secNum(b.ring.length / b.hz) : secNum(h.CHART_SEC));
         for (const d of h.caps.derives) {
@@ -192,7 +192,7 @@
         if (inst.parts.length) {
             // 为什么两张图滚速不一样：它们的时间窗本来就不同（帧域按列、波形按样本）。
             // 写在这儿，免得把"尺度不同"看成"掉帧 / 重复写"。
-            const waveB = Buffers.get('wave.pcm');
+            const waveB = Buffers.get('wave.trace');
             const wSec = waveB && waveB.ring ? waveB.ring.length / waveB.hz : NaN;
             card.appendChild(el('div', 'cap-note',
                 `时间窗：热图 ${secNum(h.CHART_SEC)}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`

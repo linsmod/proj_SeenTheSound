@@ -400,10 +400,10 @@
 <script src="/content/UIControls/NoticeBar.js"></script>
 <!-- 数据面缓冲：注册表 → 各缓冲模块（一个文件一个缓冲；页面的列节拍/随流分发见 connectSSE/updateBuffers） -->
 <script src="/content/Buffers/Buffers.js"></script>
-<script src="/content/Buffers/sfm.matrix.js"></script>
-<script src="/content/Buffers/spec.fft.js"></script>
+<script src="/content/Buffers/sfm.flatness.js"></script>
+<script src="/content/Buffers/spec.level.js"></script>
 <script src="/content/Buffers/spec.raw.js"></script>
-<script src="/content/Buffers/wave.pcm.js"></script>
+<script src="/content/Buffers/wave.trace.js"></script>
 <!-- 图表渲染器：走势 / 柱状…（一个渲染器一个文件，ChartRenderers 注册表） -->
 <script src="/content/Renderers/Renderers.js"></script>
 <script src="/content/Renderers/line.js"></script>
@@ -615,7 +615,8 @@
     // expanded：目录的展开清单（目录默认收起，只记展开的）；paused/shots/panels 同理，都是视图状态
     // splits = [左栏宽, 右栏宽]：面板尺寸也是**本机视图状态**，与其它视图字段一起走 $appState.json
     // （localStorage 只当第一次迁移的来源）。用数组而不是对象：只有两个数，位置即语义。
-    function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: 'sfm.matrix', viewstate: [], splits: [], captures: [] }; }
+    // input 出厂留空：输入源只认会话写法（capSessionN/<端口>），默认由 defaultInputId() 现算
+    function emptyView() { return { paused: [], shots: {}, expanded: [], panels: emptyPanels(), render: {}, input: '', viewstate: [], splits: [], captures: [] }; }
     // 存档里没有 charts 了 → 没有"已知 id 清单"可用。暂停 / 快照的 key 一律按**形态**认：
     // content/ 下的 .json / .cmpv（内容条目），或某个代码目录下的 .js（源码文件的画面）。
     // 清单还没拉到时也认得 —— 宁可留一条打不开的记录，也不要把用户的暂停态/快照悄悄丢掉。
@@ -634,7 +635,7 @@
                 && ((DIR_KEY_RE.test(d) && d !== 'content/')
                     || isSrcFileKey(d)));
         }
-        // 链输入源：只认会话命名空间（capSessionN/spec.fft）。基缓冲写法由线下转换器搬过，
+        // 链输入源：只认会话命名空间（capSessionN/spec.level）。基缓冲写法由线下转换器搬过，
         // 这里不再兼容 —— 只判 id 形态（bufIdOk），会话表可能还没读出来，别把好值丢掉。
         if (typeof raw.input === 'string' && bufIdOk(raw.input)) v.input = raw.input;
         // 各面板的标签：center 收 content/ 下的路径（文件或目录），right 只收这一份存档认得的条目 id。
@@ -760,11 +761,11 @@
                     || (typeof dev === 'string' && /^tone:\d+(\.\d+)?$/.test(dev))) ? dev : 'default';
                 const g = Number(c.gain);
                 const gain = Number.isFinite(g) ? Math.min(1e4, Math.max(1e-6, g)) : 1;
+                // 勾选状态按端口表归一：**别在这里另抄一份键名**（改名一次就要改两处，
+                // 漏一处就是"存档里的勾选静默失效"）。缺键 = 默认开。
                 const d = (c.derives && typeof c.derives === 'object') ? c.derives : {};
-                const derives = {
-                    fft: d.fft !== false, matrix: d.matrix !== false,
-                    wave: d.wave !== false,
-                };
+                const derives = {};
+                for (const p of CAP_DERIVES) derives[p.key] = d[p.key] !== false;
                 seen.add(id);
                 v.captures.push({ id, label: String(c.label || id).slice(0, 40), device, gain, derives });
             }
@@ -907,7 +908,7 @@
     }
     // 从（已消毒的）视图存档恢复输入源选择；选择器 DOM 还没建好时只摆状态，initInputSel 会照它摆 UI
     function restoreInput() {
-        // 会话命名空间也认（capSession0/spec.fft）。这里只判**id 形态**（bufIdOk）而不是 bufOf：
+        // 会话命名空间也认（capSession0/spec.level）。这里只判**id 形态**（bufIdOk）而不是 bufOf：
         // 派生被勾掉只是"现在没数据"，不该把用户选过的源在刷新后悄悄换回默认。
         const want = (DOC.view && bufIdOk(DOC.view.input)) ? DOC.view.input : defaultInputId();
         if (!want || want === inputSrc) return;
@@ -1287,10 +1288,11 @@ get: () => spec.dst[spec.key],
     const bufEnv = { freqData: null, pcBins: null, span: SFM_SPAN, winK: 10 };   // 列节拍的求值上下文（winK 随滑杆同步）
     let inputSrc = '';                 // 由视图存档恢复（initInputSel）；chooseInput() 改。空 = 还没定，用默认会话
     // 默认输入：默认会话（capsOf 一定有的 capSession0）的矩阵那块。输入源**只认会话写法**，
-    // 所以默认值也得是命名空间的 —— 不能再写 'sfm.matrix' 这种基缓冲 id。
-    const defaultInputId = () => capBufferId(capsOf()[0].id, 'sfm.matrix');
-    /* 缓冲 id → 缓冲对象。**只认会话命名空间**：capSession1/spec.fft
-     * （≡ 基缓冲 spec.fft 那一块；服务端还没按会话分叉，数据是同一块）。
+    // 所以默认值也得是命名空间的 —— 不能再写 'sfm.flatness' 这种基缓冲 id。
+    // 默认端口 = 平坦度（12 音级 × 时间，链最常用的那一路）
+    const defaultInputId = () => capBufferId(capsOf()[0].id, 'sfm.flatness');
+    /* 缓冲 id → 缓冲对象。**只认会话命名空间**：capSession1/spec.level
+     * （≡ 基缓冲 spec.level 那一块；服务端还没按会话分叉，数据是同一块）。
      * 为什么从 id 反解、不另维护一张"会话缓冲表"：会话是视图状态（可增删），
      * 手抄一张表就得跟着增删同步，漏一次就是"选得到、跑起来没数据"。
      * 会话不在、或那一项派生被勾掉 → **返回 null，不静默回落**到基缓冲：
@@ -1321,7 +1323,7 @@ get: () => spec.dst[spec.key],
     const SILENT = new Map();                 // 基缓冲 id → 零缓冲（按形状复用，别每次重建）
     function silentOf(baseId) {
         const base = Buffers.get(baseId);
-        const key = base ? baseId : 'sfm.matrix';
+        const key = base ? baseId : 'sfm.flatness';    // 认不出基缓冲 → 借默认端口的形状（12×250）
         let s = SILENT.get(key);
         if (!s) {
             const ch = (base && base.channels) || SFM_PC;
@@ -1590,10 +1592,12 @@ get: () => spec.dst[spec.key],
      * 少了它，一开始就没有"哪条会话在跑"这个主格，缓冲也无主可归（谁在写这四块环？）。
      * 所以 emptyView 之后第一次读就把默认那条造出来；删掉最后一条 = 回到默认，不是"没有会话"
      * —— 删除按钮对最后一条本来就是灰的，见 fileMenuItems。 */
+    // 端口全开：默认会话的意义就是"这一路采集该有的都产出"，要关在会话卡里关。
+    const allPortsOn = () => Object.fromEntries(CAP_DERIVES.map((p) => [p.key, true]));
     function defaultCap() {
         return {
             id: 'capSession0', label: '采集会话 0', device: 'default', gain: 1,
-            derives: { fft: true, matrix: true, wave: true },
+            derives: allPortsOn(),
         };
     }
     function capsOf() {
@@ -1614,7 +1618,7 @@ get: () => spec.dst[spec.key],
             label: '采集会话 ' + n,
             device: 'default',
             gain: 1,
-            derives: { fft: true, matrix: true, wave: true },
+            derives: allPortsOn(),
         };
         caps.push(c);
         viewAutoSave();
@@ -1668,11 +1672,18 @@ get: () => spec.dst[spec.key],
         window.dispatchEvent(new Event('devices-changed'));
         return true;
     }
-    // 派生通道表：buffer id 由 session 派生（不让用户填名字，撞名/改名是老路）
+    /* 输出端口表：一个端口 = 一条会话上的一块缓冲，地址 = <会话>/<缓冲 id>。
+     *
+     * 名字一律是**量**，不是算法/形状：
+     *   level    —— 频谱电平（今天 FFT/CQT 算，换算法不改名）
+     *   flatness —— 平坦度（"matrix" 只描述 12×250 的摆法，不是语义）
+     *   wave     —— 波形轨迹（"pcm" 是编码格式，不是内容）
+     * key 只在这张表内部用（勾选状态按 key 记在 view.captures[].derives 里）；
+     * 对外一律用 buffer id —— 存档、下拉、p.src、会话卡列的都是它。 */
     const CAP_DERIVES = [
-        { key: 'fft', buffer: 'spec.fft', label: '频谱', note: 'CQT / FFT bin' },
-        { key: 'matrix', buffer: 'sfm.matrix', label: '矩阵', note: '12 音级 × N 列' },
-        { key: 'wave', buffer: 'wave.pcm', label: '波形', note: '峰保持抽取' },
+        { key: 'level', buffer: 'spec.level', label: '频谱电平', note: '音级折叠 · 0=静音，1≈-30dBFS' },
+        { key: 'flatness', buffer: 'sfm.flatness', label: '平坦度', note: '几何/算术比 · 1=纯音' },
+        { key: 'wave', buffer: 'wave.trace', label: '波形', note: '峰保持抽取 · 样本域' },
     ];
     const capBufferId = (capId, buf) => `${capId}/${buf}`;
     // "正在跑"是**派生**的，不是存下来的状态：服务端目前只有一路采集，
@@ -4913,7 +4924,7 @@ get: () => spec.dst[spec.key],
     // 换源 = 换 inputBuf() 指向：三个源同布局同值域，画布接着滚，链和自检全部无感。
     // 选择跟项目走（视图存档 v.input）—— 它决定"这些图画的是什么"，不是这台机器的偏好。
     function chooseInput(id) {
-        // 认会话命名空间（capSession0/spec.fft）。**只判 id 形态**：未勾选的派生也允许选中 ——
+        // 认会话命名空间（capSession0/spec.level）。**只判 id 形态**：未勾选的派生也允许选中 ——
         // 它就是"现在没数据"，图上按静音（0）画；不能因为暂时没数据就拒绝换源。
         if (!bufIdOk(id) || id === inputSrc) return;
         inputSrc = id;
@@ -4923,7 +4934,7 @@ get: () => spec.dst[spec.key],
     }
     /* InputSourcePicker 的选项 hook：页面把源清单（含可用性）声明给控件库 —— 控件不认识 /api/sources，只认这个。
      *
-     * 选项 = 每条会话 × 每个派生（capSession0/spec.fft 这种写法），**勾没勾都列出来**：
+     * 选项 = 每条会话 × 每个派生（capSession0/spec.level 这种写法），**勾没勾都列出来**：
      * 取消勾选只是"现在不派生、没有数据"，不等于"这个 id 不存在"。已经写好的 p.src 若因为
      * 取消勾选而从选项里消失，下拉就会显示成别的源（控件在值落空时回落到第一个可用项），
      * 甚至一个不剩时变成空下拉 —— 那是界面在骗人，不是数据在变。
@@ -4935,7 +4946,7 @@ get: () => spec.dst[spec.key],
         for (const c of capsOf()) {
             for (const d of CAP_DERIVES) {
                 const b = Buffers.get(d.buffer);
-                if (!b || b.role !== 'input') continue;       // wave.pcm 不是链输入
+                if (!b || b.role !== 'input') continue;       // wave.trace 不是链输入
                 const v = capBufferId(c.id, d.buffer);
                 if (seen.has(v)) continue;
                 seen.add(v);
@@ -5006,7 +5017,7 @@ get: () => spec.dst[spec.key],
             for (const s of (inputMeta.sources || [])) if (!Buffers.get(s.id)) console.warn('[meta] /api/sources 的', s.id, '没有对应缓冲模块');
         }
         // 先恢复存档里的选择（会话派生关掉某源时，bufOf 会回落默认）。
-        // 会话命名空间也认：capSession0/spec.fft（bufOf 会在会话没了/派生关掉时给 null）
+        // 会话命名空间也认：capSession0/spec.level（bufOf 会在会话没了/派生关掉时给 null）
         // 同上：只判 id 形态。勾掉派生 ≠ 这个源不存在，别在刷新时改掉用户的选择。
         inputSrc = (DOC.view && bufIdOk(DOC.view.input)) ? DOC.view.input : defaultInputId();
         fillInputSel();

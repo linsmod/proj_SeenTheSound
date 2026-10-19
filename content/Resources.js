@@ -13,7 +13,7 @@
  *   file:content/My Modules/untitled.json      磁盘内容
  *   fn:Lowpass.js#lowpass                   算子（实体文件 + 片段）
  *   fn:Lowpass.js                           算子源码文件本体（只读源码）
- *   ctl:NumberBox   buf:sfm.matrix
+ *   ctl:NumberBox   buf:sfm.flatness
  *   view:dsplistview rdr:line               纯虚拟
  *
  * 五个注册表（Functions / UIControls / Buffers / Views / Renderers）原来各写一份
