@@ -5021,10 +5021,18 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
     }
     async function initInputSel() {
         try { inputMeta = await (await fetch('/api/sources', { cache: 'no-store' })).json(); } catch (e) { /* 清单拿不到就只剩占位，不挡主流程 */ }
-        // 对账（Buffers 迁移第 2 步）：服务端目录 ↔ 客户端缓冲注册表，对不上 = 有人改了单边
+        // 对账：服务端目录 ↔ 客户端缓冲注册表。**轴词表以服务端为准**，
+        // 所以 id 和帧内轴名都要比 —— 只比 id 的话，"服务端说 ch、客户端写 pitch"
+        // 这种单边漂移会一直悄悄存在（曾经就是这样）。
         if (inputMeta && window.Buffers) {
-            const sids = new Set((inputMeta.sources || []).map((s) => s.id));
-            for (const b of Buffers.all()) if (!sids.has(b.id)) console.warn('[meta] 缓冲', b.id, '不在 /api/sources 清单里');
+            const byId = new Map((inputMeta.sources || []).map((s) => [s.id, s]));
+            for (const b of Buffers.all()) {
+                if (!byId.has(b.id)) { console.warn('[meta] 缓冲', b.id, '不在 /api/sources 清单里'); continue; }
+                const s = byId.get(b.id);
+                // 自管环（wave.trace）没有帧内轴，不参与这项对账
+                if (b.axis && s.axis && b.axis !== s.axis)
+                    console.warn(`[meta] 轴名不一致：缓冲 ${b.id} 声明 axis=${b.axis}，/api/sources 说 ${s.axis}（以服务端为准）`);
+            }
             for (const s of (inputMeta.sources || [])) if (!Buffers.get(s.id)) console.warn('[meta] /api/sources 的', s.id, '没有对应缓冲模块');
         }
         // 先恢复存档里的选择（会话派生关掉某源时，bufOf 会回落默认）。

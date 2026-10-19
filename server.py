@@ -870,8 +870,15 @@ def _viewState_view_only(viewState):
 
 
 # ---------- 数据源元数据：流水线里有哪些原始数据、在哪个接口、什么格式 ----------
-# 页面据此展示"数据源清单"，并（后续阶段）把链的输入从写死的 SFM 换成这里列出的任一 source。
+# 页面据此展示"数据源清单"，并与客户端的 Buffers 注册表对账（id 缺失即报）。
+#
+# **轴词表以本表为准**：字段与客户端的缓冲契约逐字对齐 —— dims 是命名轴
+# （name/size/unit），axis = 帧内轴名，variadic = 帧长是否随源变，role = 能否当链输入。
+# 三边（这里 /api/sources、Buffers.registerBuffer、值的 ax）说同一套话，
+# 不再出现"服务端叫 pitch、客户端叫 ch"这种对不上的情况。
 def _sources_meta():
+    t_dim = {"name": "t", "unit": "帧"}
+    ch_dim = {"name": "ch", "size": 12, "unit": "音名"}
     spec_dim = {"name": "bin", "unit": "Hz", "axis": "freqs"}
     if SPEC is not None:
         spec_dim["size"] = int(len(SPEC.bin_freqs))      # bin 数随 CQT/FFT 模式变化
@@ -879,31 +886,32 @@ def _sources_meta():
         {
             "id": "spec.level", "label": "频谱(dB)",
             "iface": "/stream#s", "fmt": "table", "dtype": "u8",
-            "dims": [spec_dim, {"name": "t", "unit": "帧"}],
-            "rate": FPS, "shape": "vec12", "status": "live",
+            # 线上是 bin 级 u8，按音级折叠后才成为这条 12 行缓冲；bin 轴见 note 与 spec_dim
+            "dims": [dict(ch_dim), dict(t_dim)],
+            "rate": FPS, "axis": "ch", "variadic": False, "role": "input", "status": "live",
             "note": "每帧 FFT → dBFS → 0..255（可 A 计权 + EMA 平滑）；Hz 轴走 payload.freqs(CQT) / binHz(FFT)。DSP 实验室按音级折叠（pcBins 内 u8 均值/255）当链输入",
         },
         {
             "id": "spec.raw", "label": "原始频谱（未折叠）",
             "iface": "/stream#s", "fmt": "table", "dtype": "u8",
-            "dims": [spec_dim, {"name": "t", "unit": "帧"}],
-            "rate": FPS, "shape": "num[]", "status": "live",
+            "dims": [dict(spec_dim), dict(t_dim)],
+            "rate": FPS, "axis": "bin", "variadic": True, "role": "input", "status": "live",
             "note": "bin 级原始频谱（未折叠），供 chroma-proj 算子按任意口径聚合（mean/max 每图自选）；实验室 ring 通道上限 = FFT bin 数",
         },
         {
             # [deprecated] 门控包络(AHDSR)：前端已移除 gate.grid 缓冲，本条目保留仅向后兼容
             "id": "gate.grid", "label": "门控包络(AHDSR) [deprecated]",
             "iface": "/stream#gate", "fmt": "table", "dtype": "u8",
-            "dims": [{"name": "zone", "size": 9, "unit": "音区"}, {"name": "pc", "size": 12, "unit": "音级"}, {"name": "t", "unit": "帧"}],
-            "rate": FPS, "shape": "vec12",
+            "dims": [{"name": "zone", "size": 9, "unit": "音区"}, dict(ch_dim), dict(t_dim)],
+            "rate": FPS, "axis": "ch", "variadic": False, "role": "aux",
             "status": "deprecated",
             "note": "已弃用：逐格 onset 门控，9 音区 × 12 音级，行主序 z*12+pc；前端 gate.grid 已移除，不再有消费端。--no-gate 时本就不下发",
         },
         {
             "id": "sfm.flatness", "label": "SFM 平坦度（客户端合成）",
             "iface": "client:updateBuffers", "fmt": "table", "dtype": "f32",
-            "dims": [{"name": "pitch", "size": 12, "unit": "音名"}, {"name": "t", "unit": "帧"}],
-            "rate": FPS, "shape": "vec12", "status": "live",
+            "dims": [dict(ch_dim), dict(t_dim)],
+            "rate": FPS, "axis": "ch", "variadic": False, "role": "input", "status": "live",
             "note": "由 spec.level 按音级分拣 + 平坦窗滑窗合成（写入时冻结）；当前链的输入就是它",
         },
         {
@@ -911,7 +919,8 @@ def _sources_meta():
             "iface": "/stream#w", "fmt": "series", "dtype": "f32",
             "dims": [{"name": "sample", "unit": "点"}],
             "rate": round((globals().get("CAP").fs if globals().get("CAP") else 48000) / max(1, (globals().get("CAP").fs if globals().get("CAP") else 48000) // 2000)),
-            "shape": "pcm", "status": "live",
+            # 自管环（没有列缓冲），role=aux：单通道喂不进 12 通道的链
+            "axis": "sample", "variadic": True, "role": "aux", "status": "live",
             "note": "每帧随流下发峰保持抽取段（fs/2000 ≈ 2kHz，f32 有符号峰，客户端自己拼环形缓冲）；单通道，暂不能当链输入，供波形显示用",
         },
     ]}
