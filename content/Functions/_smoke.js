@@ -651,5 +651,38 @@ console.log('缓冲 present');
   ok('视图层不再按 b.ring 分流', !/part\.ring|\? *pk\.wave\(/.test(fs_.readFileSync(path.join(REPO, 'content', 'Views', 'capview.js'), 'utf8')));
 }
 
+console.log('');
+
+/* ---------- 17. 视图源码的静态约定（capview 这类没 DOM 测试面的地方） ---------- */
+console.log('视图约定');
+{
+  const capSrc = fs_.readFileSync(path.join(REPO, 'content', 'Views', 'capview.js'), 'utf8');
+  // "改状态就整卡重建"是这轮要拔掉的东西：rerender 全称消失，且输入控件只在建卡处创建
+  ok('capview 不再有整卡 rerender', !/\brerender\b/.test(capSrc));
+  const mkInput = (capSrc.match(/document\.createElement\('(input|select)'\)/g) || []).length;
+  ok('输入控件集中建在刷新函数里（名称/设备/增益 + 每个派生一个复选框）', mkInput === 4, mkInput);
+  // 真正的性质不在个数，而在**事件回调里不建 DOM**：建了就等于把用户正握着的东西销毁了。
+  // 正则匹配回调体不可靠（体内还有 {}），这里按大括号配平来取。
+  const handlerBodies = (src) => {
+    const out = [];
+    const re = /addEventListener\(\s*'\w+'\s*,\s*(?:async\s*)?(?:\([^)]*\)|[\w$]+)\s*=>\s*\{/g;
+    let m;
+    while ((m = re.exec(src))) {
+      let depth = 0;
+      for (let i = re.lastIndex - 1; i < src.length; i++) {
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}' && --depth === 0) { out.push(src.slice(re.lastIndex, i)); break; }
+      }
+    }
+    return out;
+  };
+  const handlers = handlerBodies(capSrc);
+  const bad = handlers.filter((b) => /createElement|textContent\s*=\s*''|appendChild/.test(b));
+  ok('事件回调里既不建 DOM 也不清空容器', handlers.length >= 4 && bad.length === 0,
+    { handlers: handlers.length, offenders: bad.length });
+  ok('每个状态变化都指向一个局部刷新，而不是整卡',
+    /refreshBadge\(\)/.test(capSrc) && /refreshGraphs\(\)/.test(capSrc));
+}
+
 console.log(`\n通过 ${pass}，失败 ${fail}。`);
 process.exit(fail === 0 ? 0 : 1);

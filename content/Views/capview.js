@@ -87,25 +87,26 @@
     }
 
     /* ---- 单个会话的编辑卡 ---- */
-    function mountOne(p, id, rerender) {
-        const h = H();
-        const c = h.caps.get(id);
+/* 单个会话的编辑卡。
+     *
+     * **建一次，之后只更新受影响的区域。** 早先每次状态变化都整卡重建
+     * （host.textContent = ''），于是换设备后焦点和滚动位置丢失、勾一次派生所有
+     * 复选框闪一下 —— 而用户正手握着的那个 input 就是被销毁的那个。
+     * 现在规则是 1:1：改什么只刷新哪一块。
+     *   改名 / 增益 → 只写状态，DOM 本来就是对的
+     *   设备       → 只刷徽标与启用按钮（running 是派生的）
+     *   勾派生     → 只刷图区（复选框自己已经是对的状态，不该重建自己）
+     */
+    function buildSessionCard(h, c, p) {
         const host = p.el;
-        // 同一条 key 重挂（勾/取消派生、换设备都会 rerender）：先撤掉旧实例，别让 tick 画已经离树的那块
-        const stale = LIVE.findIndex((x) => x.p === p);
-        if (stale >= 0) LIVE.splice(stale, 1);
+        const pk = P();
         const inst = { p, parts: [] };
-        host.textContent = '';
-
-        if (!c) {
-            host.appendChild(el('div', 'tpl-empty', `会话 ${id} 已经不存在了（可能被删掉了）`));
-            return;
-        }
 
         const card = el('div', 'tcard wide');
         card.appendChild(el('div', 'tfile', h.caps.keyOf(c.id)));
         const title = el('div', 'ttitle', c.label);
-        title.appendChild(badge(h.caps.running(c)));
+        const badgeEl = badge(false);
+        title.appendChild(badgeEl);
         card.appendChild(title);
 
         // 名称：就地改名（与编辑器改标题同一个手感：input 事件即写）
@@ -128,7 +129,7 @@
         sel.addEventListener('change', () => {
             const v = sel.value;
             h.caps.update(c.id, { device: v === 'default' ? 'default' : Number(v) });
-            rerender();
+            refreshBadge();                 // 换设备只影响"是不是 running"
         });
         rDev.appendChild(sel);
         card.appendChild(rDev);
@@ -143,85 +144,120 @@
             if (!Number.isFinite(g) || g <= 0) g = 1;
             g = Math.min(1e4, Math.max(1e-6, g));
             gain.value = String(g);
-            h.caps.update(c.id, { gain: g });
+            h.caps.update(c.id, { gain: g });     // 只写状态：输入框的值已经是我们要的
         });
         rGain.appendChild(gain);
         card.appendChild(rGain);
 
         // 并行派生：勾选即"启用这条派生"，缓冲区 id 由会话 id 自动生成。
-        // 勾上/取消都会 rerender，下面的图立刻跟着增删。
         card.appendChild(el('div', 'cap-note', '并行派生（勾上的会立刻画在下面；buffer id 由会话 id 生成）'));
-        const box = el('div', 'cap-derived');
-        for (const d of h.caps.derives) {
-            const line = el('label', 'ctl');
-            const cb = document.createElement('input');
-            cb.type = 'checkbox';
-            cb.checked = c.derives[d.saveKey] !== false;
-            cb.addEventListener('change', () => {
-                const next = Object.assign({}, c.derives, { [d.saveKey]: cb.checked });
-                h.caps.update(c.id, { derives: next });
-                rerender();
-            });
-            line.append(cb, el('span', '', d.label), el('span', 'cap-id', h.caps.bufferId(c.id, d.buffer)),
-                el('span', 'cap-note', d.note));
-            box.appendChild(line);
-        }
-        card.appendChild(box);
+        const derivedBox = el('div', 'cap-derived');
+        card.appendChild(derivedBox);
+        const noteEl = el('div', 'cap-note');
+        card.appendChild(noteEl);
+        const bufsBox = el('div', 'cap-bufs');
+        card.appendChild(bufsBox);
 
-        // 派生缓冲的即时图形：勾上的派生各画一张。
-        // 数据与数据面**是同一块环** —— 服务端目前只有一路采集，会话还没在服务端分叉，
-        // 这里如实照同一块画。等真分叉了，只要把 b 换成会话自己那块，画法与打包一行都不用改。
-const bufs = el('div', 'cap-bufs');
-        // 时间窗、画法、时间基一律问缓冲自己（b.present / P().windowSec），
+        // 时间窗、画法、时间基一律问缓冲自己（b.present / pk.windowSec），
         // **别在视图里写 5s/2s 这种常数，也别按 b.ring 分流** —— ring 只是
         // "有没有声明 layout"的后果，是分配细节，拿它当语义迟早对不上。
-        const pk = P();
         const secNum = (x) => (Number.isFinite(x) && x > 0 ? x.toFixed(1) + 's' : '—');
         const winOf = (b) => secNum(pk.windowSec(b, h));
-        for (const d of h.caps.derives) {
-            if (c.derives[d.saveKey] === false) continue;
-            const ref = h.caps.bufferId(c.id, d.buffer);
-            // 解析走门面（和链输入同一条路），不再自己 Buffers.get —— 视图不该知道
-            // 会话命名空间怎么落到具体缓冲上，那条规则只有 bufOf 一份。
-            const b = h.caps.resolve(ref);
-            if (!b) continue;
-            const wrap = el('div', 'cap-buf');
-            wrap.appendChild(el('div', 'tfile', ref + ' · 窗口 ' + winOf(b)));
-            const cv = document.createElement('canvas');
-            cv.className = 'mx'; cv.style.height = '72px'; cv._h = 72; cv._w = 0;
-            wrap.appendChild(cv);
-            bufs.appendChild(wrap);
-            inst.parts.push({ b, cv, ctx: cv.getContext('2d') });
+
+        // 勾选区：只在校验/整体刷新时重建，日常勾选不动它（否则会销毁用户刚点的那个框）
+        function refreshDerives() {
+            derivedBox.textContent = '';
+            for (const d of h.caps.derives) {
+                const line = el('label', 'ctl');
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.checked = c.derives[d.saveKey] !== false;
+                cb.addEventListener('change', () => {
+                    const next = Object.assign({}, c.derives, { [d.saveKey]: cb.checked });
+                    h.caps.update(c.id, { derives: next });
+                    refreshGraphs();
+                });
+                line.append(cb, el('span', '', d.label), el('span', 'cap-id', h.caps.bufferId(c.id, d.buffer)),
+                    el('span', 'cap-note', d.note));
+                derivedBox.appendChild(line);
+            }
         }
-        if (inst.parts.length) {
-            // 为什么两张图滚速不一样：它们的时间基本来就不同（帧域按列、样本域按样本）。
-            // 写在这儿，免得把"尺度不同"看成"掉帧 / 重复写"。
-            // 窗口长度从**已经建好的图**上读（同一个 windowSec），不再硬编码缓冲 id 另算一遍。
-            const ringPart = inst.parts.find((x) => pk.windowKind(x.b) === 'ring');
-            card.appendChild(el('div', 'cap-note',
-                `时间窗：帧域 ${secNum(pk.windowSec(inst.parts[0].b, h))}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`
-                + (ringPart ? ` · 样本域 ${winOf(ringPart.b)}（自管环）—— 两种尺度，滚动速度自然不同` : '')));
-            card.appendChild(bufs);
-        } else {
-            card.appendChild(el('div', 'cap-note', '并行派生全关：没有图可画（勾上任意一项就会画出来）'));
+
+        // 图区：勾上/取消派生只动这一块
+        function refreshGraphs() {
+            inst.parts = [];
+            bufsBox.textContent = '';
+            for (const d of h.caps.derives) {
+                if (c.derives[d.saveKey] === false) continue;
+                const ref = h.caps.bufferId(c.id, d.buffer);
+                // 解析走门面（和链输入同一条路），不再自己 Buffers.get —— 视图不该知道
+                // 会话命名空间怎么落到具体缓冲上，那条规则只有 bufOf 一份。
+                const b = h.caps.resolve(ref);
+                if (!b) continue;
+                const wrap = el('div', 'cap-buf');
+                wrap.appendChild(el('div', 'tfile', ref + ' · 窗口 ' + winOf(b)));
+                const cv = document.createElement('canvas');
+                cv.className = 'mx'; cv.style.height = '72px'; cv._h = 72; cv._w = 0;
+                wrap.appendChild(cv);
+                bufsBox.appendChild(wrap);
+                inst.parts.push({ b, cv, ctx: cv.getContext('2d') });
+            }
+            if (inst.parts.length) {
+                // 为什么两张图滚速不一样：它们的时间基本来就不同（帧域按列、样本域按样本）。
+                // 写在这儿，免得把"尺度不同"看成"掉帧 / 重复写"。
+                // 窗口长度从**已经建好的图**上读（同一个 windowSec），不再硬编码缓冲 id 另算一遍。
+                const ringPart = inst.parts.find((x) => pk.windowKind(x.b) === 'ring');
+                noteEl.textContent = `时间窗：帧域 ${winOf(inst.parts[0].b)}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`
+                    + (ringPart ? ` · 样本域 ${winOf(ringPart.b)}（自管环）—— 两种尺度，滚动速度自然不同` : '');
+            } else {
+                noteEl.textContent = '并行派生全关：没有图可画（勾上任意一项就会画出来）';
+            }
+            // 挂在树上之后再量宽：此时才有布局宽度（隐藏时留 0，tick 里补量）
+            for (const pt of inst.parts) pt.cv._w = pk.fit(pt.cv);
         }
 
         // 启用 / 说明
         const foot = el('div', 'cap-foot');
-        const act = el('button', 'lbtn', h.caps.running(c) ? '已在采集中' : '启用此会话');
+        const act = el('button', 'lbtn', '启用此会话');
         act.type = 'button';
-        act.disabled = h.caps.running(c);
         act.title = '把服务端采集源切到这个会话的设备/增益（只切并启用这一路）';
-        act.addEventListener('click', () => h.caps.activate(c.id));
+        act.addEventListener('click', () => { h.caps.activate(c.id); refreshBadge(); });
         foot.appendChild(act);
         foot.appendChild(el('span', 'cap-note', '服务端目前只有一路采集：只有 running 的会话真的有数据，其余是 standby'));
         card.appendChild(foot);
 
-        host.appendChild(card);
+        // running 是**派生**的：徽标与启用按钮都可能因别处改动而变化，统一在这里刷
+        function refreshBadge() {
+            const on = h.caps.running(c);
+            badgeEl.className = 'badge ' + (on ? 'on' : 'off');
+            badgeEl.textContent = on ? 'running' : 'standby';
+            act.textContent = on ? '已在采集中' : '启用此会话';
+            act.disabled = on;
+        }
 
-        // 全部挂好后再量尺寸：在树上、有布局宽度时量才准（隐藏时留 0，tick 里补量）
-        for (const pt of inst.parts) pt.cv._w = P().fit(pt.cv);
-        LIVE.push(inst);
+        host.appendChild(card);
+        refreshDerives();
+        refreshGraphs();
+        refreshBadge();
+        return { inst, refreshAll: () => { refreshDerives(); refreshGraphs(); refreshBadge(); } };
+    }
+
+    function mountOne(p, id) {
+        const h = H();
+        const c = h.caps.get(id);
+        // 同一条 key 重挂：先撤掉旧实例，别让 tick 画已经离树的那块
+        const stale = LIVE.findIndex((x) => x.p === p);
+        if (stale >= 0) LIVE.splice(stale, 1);
+        const inst = { p, parts: [] };
+
+        if (!c) {
+            p.el.textContent = '';
+            p.el.appendChild(el('div', 'tpl-empty', `会话 ${id} 已经不存在了（可能被删掉了）`));
+            return inst;
+        }
+        const ui = buildSessionCard(h, c, p);
+        LIVE.push(ui.inst);
+        return ui.inst;
     }
 
     Views.registerView({
@@ -231,12 +267,8 @@ const bufs = el('div', 'cap-bufs');
             const h = H();
             const key = String(p.key || '');
             const id = h.caps.idOf(key);
-            const rerender = () => {
-                if (id) mountOne(p, id, rerender);
-                else mountList(p);
-            };
-            rerender();
-            return {};
+            if (!id) { mountList(p); return {}; }
+            return mountOne(p, id);
         },
 
         // 派生缓冲的图每帧跟一次数据面：打包走 _bufpack、画交 ChartRenderers，
