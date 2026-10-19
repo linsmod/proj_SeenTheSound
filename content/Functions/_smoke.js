@@ -682,6 +682,9 @@ console.log('视图约定');
     { handlers: handlers.length, offenders: bad.length });
   ok('每个状态变化都指向一个局部刷新，而不是整卡',
     /refreshBadge\(\)/.test(capSrc) && /refreshGraphs\(\)/.test(capSrc));
+  ok('mount 返回真实例（p._vi 有用），destroy 优先用它摘除',
+    /destroy\(p, inst\)/.test(capSrc) && /LIVE\.indexOf\(inst\)/.test(capSrc));
+  ok('mount 不再返回空占位 {}', !/return \{\};/.test(capSrc));
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}。`);

@@ -24,8 +24,11 @@
 
 (function () {
     const H = () => window.dspHost;
-    const LIVE = [];          // 已挂载的会话卡（只为了 tick 里有东西可画）
     const P = () => window.DSPBufPack;
+    // 已挂载的会话卡（只为了 tick 里有东西可画）。框架的 tick() 不回传实例
+    // （Views.js："实例集合由各视图自管"），所以这层自管是约定内的；
+    // 但**身份用返回的 inst 本身**，不拿 p 当钥匙 —— p._vi 记的就是它。
+    let LIVE = [];
     const el = (tag, cls, text) => {
         const e = document.createElement(tag);
         if (cls) e.className = cls;
@@ -245,7 +248,7 @@
     function mountOne(p, id) {
         const h = H();
         const c = h.caps.get(id);
-        // 同一条 key 重挂：先撤掉旧实例，别让 tick 画已经离树的那块
+// 同一条 key 重挂：先撤掉旧实例，别让 tick 画已经离树的那块
         const stale = LIVE.findIndex((x) => x.p === p);
         if (stale >= 0) LIVE.splice(stale, 1);
         const inst = { p, parts: [] };
@@ -253,6 +256,7 @@
         if (!c) {
             p.el.textContent = '';
             p.el.appendChild(el('div', 'tpl-empty', `会话 ${id} 已经不存在了（可能被删掉了）`));
+            LIVE.push(inst);              // 空卡也要登记：它同样占着 p.el
             return inst;
         }
         const ui = buildSessionCard(h, c, p);
@@ -263,11 +267,19 @@
     Views.registerView({
         id: 'capview',
 
+        // 返回值会被宿主存进 p._vi —— 返回真实例，别再给个 {} 占位。
         mount(p) {
             const h = H();
             const key = String(p.key || '');
             const id = h.caps.idOf(key);
-            if (!id) { mountList(p); return {}; }
+            if (!id) {
+                mountList(p);
+                const inst = { p, parts: [], list: true };
+                const stale = LIVE.findIndex((x) => x.p === p);
+                if (stale >= 0) LIVE.splice(stale, 1);
+                LIVE.push(inst);
+                return inst;
+            }
             return mountOne(p, id);
         },
 
@@ -294,9 +306,13 @@
             }
         },
 
-        destroy(p) {
-            const i = LIVE.findIndex((x) => x.p === p);
-            if (i >= 0) LIVE.splice(i, 1);
+        // 框架把 p._vi 原样回传（Views.js 的 destroy(p, inst) 契约）——
+        // 直接用它摘除，不必再按 p 线性扫一遍。
+        destroy(p, inst) {
+            const i = LIVE.indexOf(inst);
+            if (i >= 0) { LIVE.splice(i, 1); return; }
+            const byP = LIVE.findIndex((x) => x.p === p);   // 兜底：宿主没回传实例时
+            if (byP >= 0) LIVE.splice(byP, 1);
         },
     });
 })();
