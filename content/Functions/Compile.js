@@ -14,13 +14,13 @@
  *   4) **值契约**：形状/轴名随值流动（见下）
  *
  * ---------- 值契约（L2 命名轴）----------
- * 值 = { data, shape, dims, coords, ndim }（make()），数组只是它的投影。
- * 算子照旧拿数组、照旧 a[i]；改形状就显式盖章（stampShape）。
+ * 值 = { data, ax }（make()），数组只是它的投影（ax 经 WeakMap 挂在数组上）。
+ * 算子照旧拿数组、照旧 a[i]；改形状就显式盖章（stampAx）。
  * 出口搬运规则只有一条，集中在 toValue()：
  *   自带 shape → 尊重 ｜ 与输入同长度且无 shape → 继承输入 ｜ 长度不同 → 不乱盖
  * 于是"造新数组就丢轴名"这件事在结构上不再可能发生。
  *
- * specOf() 是统一读取口径，认两种来源：值 / 盖了 .shape 的数组（页面→链的运输）。
+ * specOf() 是统一读取口径，认两种来源：值 / 盖过轴的数组（页面→链的运输）。
  * 轴名与 /api/sources 的 dims 同名（ch / pc / bin / t …）。
  *
  * 载入顺序：Processor.js → Compile.js → 各模块（Ops.js / TopK.js …）
@@ -72,109 +72,109 @@ function isNumArrayLike(v) {
   return !!v && typeof v === 'object' && typeof v.length === 'number';
 }
 
-/* ---------- L2 命名轴：值可携带 { shape, dims, coords } ----------
- * 值仍是扁平数组（C 序），shape/dims 只是挂在数组上的元数据；不带 = 按一维推断。
- * 命名轴解决"哪个轴"的歧义（topk 沿 ch 还是 t）；coords 只在 源/渲染/元数据 用。
- * 约定：shape/dims 只读，算子不得改上游值上的这两个字段（和不得改数组内容同理）。
- */
-function shapeOf(v) {
-  if (!isNumArrayLike(v)) return null;
-  const s = v.shape;
-  return (Array.isArray(s) && s.length) ? s : [v.length];
-}
-function dimsOf(v) {
-  if (!isNumArrayLike(v)) return null;
-  const d = v.dims;
-  return (Array.isArray(d) && d.length) ? d : null;
-}
-function numel(shape) { let n = 1; for (let i = 0; i < shape.length; i++) n *= shape[i]; return n; }
-
-// 给值盖上 shape/dims（不传 shape 就按一维）；返回原值，便于链式
-function stampShape(v, dims, shape, coords) {
-  if (!isNumArrayLike(v)) return v;
-  v.shape = (Array.isArray(shape) && shape.length) ? shape.slice() : [v.length];
-  if (Array.isArray(dims) && dims.length) {
-    if (dims.length !== v.shape.length)                    // 静默丢轴名是最难查的一类错，直接喊
-      throw new Error(`stampShape: dims [${dims}] 与 shape [${v.shape}] 维数不符`);
-    v.dims = dims.slice();
-  }
-  if (coords) v.coords = coords;
-  return v;
-}
-// 复制值时必须连 shape/dims/coords 一起带，否则维度信息在复制处丢失
-function copyShape(src, dst) {
-  if (!isNumArrayLike(src) || !isNumArrayLike(dst)) return dst;
-  if (src.shape) dst.shape = src.shape.slice();
-  if (src.dims) dst.dims = src.dims.slice();
-  if (src.coords) dst.coords = src.coords;
-  return dst;
-}
-
-/* ---------- 值：一等契约 { data, shape, dims, coords, ndim } ----------
- * 算子与渲染拿到的是**值**；数组只是它的投影（data）。所有"造新值"的路径都过
- * make()/toValue()，形状不可能再漏搬 —— 这是把维度从"谁记得谁 copy"变成契约的关键。
+/* ---------- 命名轴 Axes：一条轴记录说清"哪根轴、多长、叫什么行" ----------
+ * Axes = [ { name, size, labels }, … ]；不传 ax = 按一维无轴名推断。
+ * 旧的 shape/dims/coords 三条平行数组合成这一条：轴名与长度天生同位，
+ * 不可能再出现"dims 有 2 根、shape 只有 1 个"这种对不上的状态。
  *
- * 两种读取口径统一到 specOf()：值对象 / 盖了 .shape 的数组（页面→链的运输）。
+ * 载体是 WeakMap 而不是往数组上挂字段：数组保持干净（能直接进 TypedArray
+ * 视角），轴随数组一起被 GC，也不会有人绕过 stampAx 手写 .shape。
+ */
+const AX_OF = new WeakMap();          // data(数组) → Axes
+
+function ax(name, size, labels) {
+  return { name: (name == null || name === '') ? String(size) : String(name), size: size, labels: labels || null };
+}
+// 构造并校验：行名条数必须等于轴长（行名错位是这类系统最难查的一类错）
+function axes(list) {
+  for (const a of list) {
+    if (!(typeof a.size === 'number' && a.size >= 0))      // 0 合法（空帧 / 还没攒够的表）
+      throw new Error(`axes: 轴 ${a.name} 的长度非法：${a.size}`);
+    if (a.labels && a.labels.length !== a.size)
+      throw new Error(`axes: 轴 ${a.name} 的行名 ${a.labels.length} 条 ≠ 轴长 ${a.size}`);
+  }
+  return list.slice();
+}
+function axis1(name, size, labels) { return axes([ax(name, size, labels)]); }
+function numel(a) { let n = 1; for (let i = 0; i < a.length; i++) n *= a[i].size; return n; }
+function axNames(a) { return a ? a.map((x) => x.name) : []; }
+// 轴长为准：轴上标的 size 与数据实际长度对不上就直接喊，不留到渲染时才崩
+function axCheck(a, data) {
+  if (a && numel(a) !== data.length)
+    throw new Error(`轴 [${a.map((x) => x.name + '=' + x.size)}] 与长度 ${data.length} 不符`);
+  return a;
+}
+
+const DEF_AX = new Map();             // 长度 → 一维无名轴（默认值，按长度缓存）
+function defaultAx(n) {
+  let a = DEF_AX.get(n);
+  if (!a) { a = axis1(null, n); DEF_AX.set(n, a); }
+  return a;
+}
+
+function axOf(data) {
+  return (data && typeof data === 'object') ? (AX_OF.get(data) || null) : null;
+}
+// 给数组盖轴（不改数据）；返回原数组，便于链式
+function stampAx(data, a) {
+  if (data && typeof data === 'object') AX_OF.set(data, a);
+  return data;
+}
+// 复制值时轴必须一起带，否则维度信息在复制处丢失
+function copyAx(src, dst) {
+  const a = axOf(src);
+  return (a && dst && typeof dst === 'object') ? stampAx(dst, a) : dst;
+}
+
+/* ---------- 值：一等契约 { data, ax } ----------
+ * 算子与渲染拿到的是**值**；数组只是它的投影（data）。所有"造新值"的路径都过
+ * make()/toValue()，轴不可能再漏搬 —— 这是把维度从"谁记得谁 copy"变成契约的关键。
+ *
+ * 两种读取口径统一到 specOf()：值对象 / 盖过轴的数组（页面→链的运输）。
  * 算子仍然拿数组（fs.INPUT、a），可以照旧 a[i]；想改形状就显式盖章。
  */
-function make(data, spec) {
-  spec = spec || {};
-  const v = { data, coords: spec.coords || null, shape: null, dims: null, ndim: 0 };
-  if (typeof data === 'number') { v.shape = []; v.ndim = 0; }
-  else if (isNumArrayLike(data)) {
-    const sp = (Array.isArray(spec.shape) && spec.shape.length) ? spec.shape : [data.length];
-    if (numel(sp) !== data.length) throw new Error(`make: shape [${sp}] 与长度 ${data.length} 不符`);
-    v.shape = sp.slice(); v.ndim = sp.length;
-  }
-  if (Array.isArray(spec.dims) && spec.dims.length === v.ndim) v.dims = spec.dims.slice();
-  return v;
+function make(data, a) {
+  if (typeof data === 'number') return { data: data, ax: null };
+  if (!isNumArrayLike(data)) return { data: data, ax: a || null };
+  return { data: data, ax: axCheck(a || defaultAx(data.length), data) };
 }
 
-// 统一读取：值 / 数组（盖了 shape 的运输口径）
+// 统一读取：值 / 数组（盖过轴的运输口径）
 function specOf(x) {
   if (x == null) return null;
-  if (typeof x === 'number') return { shape: [], dims: null, coords: null };
-  if (x.data !== undefined && !isNumArrayLike(x))
-    return { shape: x.shape, dims: x.dims, coords: x.coords || null };
-  if (isNumArrayLike(x))
-    return {
-      shape: (Array.isArray(x.shape) && x.shape.length) ? x.shape : [x.length],
-      dims: (Array.isArray(x.dims) && x.dims.length) ? x.dims : null,
-      coords: x.coords || null,
-    };
+  if (typeof x === 'number') return { ax: null };
+  if (x.data !== undefined && !isNumArrayLike(x)) return { ax: x.ax || null };
+  if (isNumArrayLike(x)) return { ax: AX_OF.get(x) || defaultAx(x.length) };
   return null;
 }
 
-// 投影回数组（顺手把 spec 盖上去，老的 v.shape 读法继续可用）
+// 投影回数组（轴一并带过去，页面→链的运输口径靠它）
 function project(v) {
   if (v == null) return v;
   if (v.data === undefined) return v;              // 已经是数组
-  if (isNumArrayLike(v.data)) {
-    if (v.shape) v.data.shape = v.shape.slice();
-    if (v.dims) v.data.dims = v.dims.slice();
-    // coords（逐元素名，如 12 音级的 C…B）同样要过投影 —— 只搬 shape/dims 的话，
-    // 行名到渲染器那一层就断了（数组只剩长度，标签无处可取）
-    if (v.coords) v.data.coords = v.coords;
-  }
+  // 轴上的行名（12 音级的 C…B）也随投影走 —— 只搬长度的话，
+  // 行名到渲染器那一层就断了（渲染器只认 ax[0].labels）
+  if (isNumArrayLike(v.data) && v.ax) stampAx(v.data, v.ax);
   return v.data;
 }
 
 /* 出口搬运规则（唯一一条，不给绕过）：
- *   返回值自带 shape        → 尊重（算子显式声明了形状）
- *   与输入同长度且无 shape   → 自动继承输入的 shape/dims
+ *   返回值自带轴            → 尊重（算子显式声明了形状）
+ *   与输入同长度且没自带轴   → 自动继承输入的轴
  *   长度不同（改了形状）     → 不乱盖，交由算子自己盖章
  */
 function toValue(out, hint) {
   if (out === undefined || out === null) return null;
-  if (typeof out === 'number') return make(out, {});
+  if (typeof out === 'number') return make(out, null);
   if (isNumArrayLike(out)) {
-    if (Array.isArray(out.shape) && out.shape.length) return make(out, specOf(out));
+    const own = AX_OF.get(out);
+    if (own) return make(out, own);                               // 尊重算子显式盖章
     if (hint && hint.data && hint.data.length === out.length)
-      return make(out, { shape: hint.shape, dims: hint.dims, coords: hint.coords });
-    return make(out, { shape: [out.length] });
+      return make(out, hint.ax);                                  // 同长度 → 继承输入
+    return make(out, null);                                        // 长度变了 → 不乱盖
   }
   if (out.data !== undefined) return out;          // 已经是值
-  return make(out, {});
+  return make(out, null);
 }
 
 function shapeOk(v, shape) {
@@ -195,15 +195,20 @@ function describe(v) {
   if (v && typeof v === 'object' && v.data !== undefined && !isNumArrayLike(v)) {
     if (typeof v.data === 'number') return 'number';
     const name = (v.data.constructor && v.data.constructor.name) || 'array';
-    const sh = v.shape ? `[${v.shape.join(',')}]` : String(v.data && v.data.length);
-    return `${name}${sh}${v.dims ? '(' + v.dims.join(',') + ')' : ''}`;
+    return `${name}${axStr(v.ax)}`;
   }
   if (typeof v === 'object' && typeof v.length === 'number') {
-    const s = specOf(v) || { shape: [v.length], dims: null };
     const name = (v.constructor && v.constructor.name) || 'array';
-    return `${name}[${s.shape.join(',')}]${s.dims ? '(' + s.dims.join(',') + ')' : ''}`;
+    const s = specOf(v);
+    return `${name}${axStr(s && s.ax)}`;
   }
   return typeof v;
+}
+
+// 人类可读的轴写法：Float64Array[12](ch) / Float64Array[12,250](ch,t)
+function axStr(a) {
+  if (!a || !a.length) return String(a ? '' : '');
+  return `[${a.map((x) => x.size).join(',')}](${axNames(a).join(',')})`;
 }
 
 /* ---------- 数值容器：跟着输入的类型走，不偷偷降精度 ---------- */
@@ -224,7 +229,7 @@ function copyOf(a) {
     c = allocLike(a, a.length);
     for (let i = 0; i < a.length; i++) c[i] = a[i];
   }
-  return copyShape(a, c);          // 副本必须带上 shape/dims，否则维度信息在这层丢
+  return copyAx(a, c);               // 副本必须带上轴，否则维度信息在这层丢
 }
 
 /* ---------- 适配器：模块的"写法" → 运行时唯一的调用约定 ----------
@@ -243,7 +248,7 @@ const ADAPTERS = {
     const n = a.length;
     const o = allocLike(a, n);
     for (let i = 0; i < n; i++) o[i] = mod.f(a[i], args, fs);
-    return copyShape(a, o);          // 逐元素映射：形状随输入
+    return copyAx(a, o);                // 逐元素映射：轴随输入
   },
 
   vector: (mod, args) => (fs) => {
@@ -258,7 +263,7 @@ const ADAPTERS = {
 /* ---------- 输入历史：每级最近 N 帧的「输入」 ----------
  * 算子层看不到表、也拿不到时间轴（runProgram 每次只喂一帧），跨时间算子只能自己攒。
  * 这里把"自己攒"做成框架能力：每级自动记最近 N 帧输入，算子经只读的 fs.FN_IN 访问。
- * 口径与输出抽头一致（n×cap 环形、老→新读出），冷启动 count<cap 时按已到帧返回。
+ * 环是 n×cap、老→新读出，冷启动 count<cap 时按已到帧返回。
  * 只读是约定：at()/latest() 返回环上 subarray 视图，算子不得写（写了会污染后续帧）。
  */
 function inTapPush(t, a) {
@@ -267,23 +272,22 @@ function inTapPush(t, a) {
   if (!t.buf || t.n !== n) {                      // 长度变了 → 重开（与 Lowpass 同策略）
     t.n = n; t.buf = new Float64Array(n * t.cap); t.head = 0; t.count = 0;
   }
-  t.frameDims = dimsOf(a);                        // 记下每帧命名轴，供 at()/read() 还原二维 shape
-  t.frameShape = shapeOf(a);
+  // 记下这一帧的轴，供 at()/read() 还原多维形状（无名轴按长度命名，规则只有一处）
+  t.frameAx = axOf(a) || defaultAx(n);
   t.buf.set(a, t.head * t.n);
   t.head = (t.head + 1) % t.cap;
   if (t.count < t.cap) t.count++;
 }
 
-function inFrameAt(t, age) {                      // age=0 最新；返回该帧只读视图（带命名轴），越界 null
+function inFrameAt(t, age) {                      // age=0 最新；返回该帧只读视图（带轴），越界 null
   if (!t.n || age < 0 || age >= t.count) return null;
   const start = (((t.head - 1 - age) % t.cap) + t.cap) % t.cap;
   const v = t.buf.subarray(start * t.n, start * t.n + t.n);
-  v.shape = (t.frameShape || [t.n]).slice();
-  if (t.frameDims) v.dims = t.frameDims.slice();
-  return v;
+  return stampAx(v, t.frameAx || defaultAx(t.n));
 }
 
-function inFrameRead(t, out) {                    // 老→新：dims ['t', …帧轴]，shape [count, …帧shape]
+// 读出整张表：时间轴 t 在最外层，帧内轴跟在后面（['t', …帧轴]）
+function inFrameRead(t, out) {
   const total = t.count * t.n;
   const a = (out && out.length >= total) ? out : new Float64Array(total);
   for (let k = 0; k < t.count; k++) {
@@ -291,10 +295,7 @@ function inFrameRead(t, out) {                    // 老→新：dims ['t', …�
     for (let i = 0; i < t.n; i++) a[k * t.n + i] = t.buf[src * t.n + i];
   }
   a.count = t.count; a.n = t.n;
-  const fshape = t.frameShape || [t.n];
-  a.shape = [t.count].concat(fshape);
-  a.dims = ['t'].concat(t.frameDims || fshape.map((_, i) => String(i)));
-  return a;
+  return stampAx(a, axes([ax('t', t.count)].concat(t.frameAx || defaultAx(t.n))));
 }
 
 /* ---------- 绑定：模块 + 实例 → bound ---------- */
@@ -351,9 +352,9 @@ function bindFn(mod, inst) {
     get count() { return inTap.count; },                 // 已到帧数（<= cap）
     get n() { return inTap.n; },                         // 每帧长度
     get cap() { return inTap.cap; },
-    // 该历史的权威轴名：['t', …帧轴]。帧轴名来自最近一帧的输入值（页面按 Buffer 的 dims 盖的），
+    // 该历史的权威轴：['t', …帧轴]。帧轴来自最近一帧的输入值（页面按 Buffer 的轴盖的），
     // 所以算子可以据此把"沿哪根轴操作"做成参数，而不用写死 'ch'/'t'。
-    get dims() { return ['t'].concat(inTap.frameDims || [String(inTap.n)]); },
+    get ax() { return axes([ax('t', inTap.count)].concat(inTap.frameAx || defaultAx(inTap.n))); },
     at: (age) => inFrameAt(inTap, age),                  // age=0 最新；只读视图（subarray）
     latest: () => inFrameAt(inTap, 0),
     read: (out) => inFrameRead(inTap, out),              // 老→新 扁平读出（count×n）
@@ -407,7 +408,7 @@ function bindFn(mod, inst) {
     }
     const data = project(v);                     // 投影回数组喂下一级；spec 一并盖上
     fs.VALUE = v;
-    bound.lastSpec = { shape: v.shape, dims: v.dims, coords: v.coords };
+    bound.lastSpec = v;                 // 这一级最后一次成功的输出值（页面据此给参数面板推轴）
     return data;
   }
 

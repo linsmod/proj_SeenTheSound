@@ -44,9 +44,10 @@
             mod.channels = mod.layout.channels | 0;
             mod.n = mod.layout.n | 0;
             mod.buf = new Float32Array(mod.channels * mod.n);   // 通道主序：pc*n + idx
-            // layout 只是「分配多少内存」；形状与轴名是**契约**（和 /api/sources 的 dims 同名），
-            // 由 Compile 的 specOf() 直接读 Buffers 的 dims/shape，不再靠 layout 猜。
-            if (!Array.isArray(mod.shape)) mod.shape = [mod.channels, mod.n];
+            // 轴由 layout（分配）+ dims（轴名）推出 —— 缓冲模块只说"怎么算一列"，
+            // 不重复声明形状；下游（链输入盖章、view 打包、元数据视图）统一读 b.ax。
+            const d = mod.dims || [];
+            mod.ax = mod.ax || axes([ax(d[0], mod.channels), ax(d[1], mod.n)]);
         }
         if (REG.has(mod.id)) console.warn('[Buffers] 覆盖注册同名缓冲: ' + mod.id);
         REG.set(mod.id, mod);

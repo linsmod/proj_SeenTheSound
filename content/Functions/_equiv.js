@@ -115,7 +115,7 @@ function runNew(stages, sfmLines) {
   for (let p = 0; p < N; p++) {
     const inp = new Float64Array(PC);            // 旧实现内部工作区是 Float64，保持一致
     for (let pc = 0; pc < PC; pc++) inp[pc] = sfmLines[pc * N + p];
-    stampShape(inp, ['ch'], [PC]);               // L2：与线上 runColumn 同一口径
+    stampAx(inp, axis1('ch', PC));                // 与线上 runColumn 同一口径
     st.INPUT = inp;
     const r = DSPRun(st);
     for (let pc = 0; pc < PC; pc++) out[pc * N + p] = Math.max(0, Math.min(1, r[pc]));

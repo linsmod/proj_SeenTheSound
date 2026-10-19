@@ -35,7 +35,8 @@
         return {
             w, h, out: b.buf, ringMap: env.ringMap(), chartCount: b.n,
             rows: b.channels, cols: b.n, colors: env.SEMI_RGB, notes: env.NOTE_NAMES,
-            dims: b.dims || null,
+            // 轴直接沿用 Buffer 的契约（注册表按 layout + dims 推出 b.ax）
+            ax: b.ax || null,
         };
     };
 

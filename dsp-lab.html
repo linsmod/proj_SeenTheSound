@@ -437,7 +437,7 @@
     // "12 音级 × N 帧"的窗口缓冲：通道主序 out[pc*N + 列]，并带上 L2 命名轴 [ch, t]。
     // 所有画布/基准线/快照共用这一个构造器 —— 窗口表的形状契约只此一处。
     function newWindowBuf(cols) {
-        return stampShape(new Float32Array(SFM_PC * cols), ['ch', 't'], [SFM_PC, cols]);
+        return stampAx(new Float32Array(SFM_PC * cols), axes([ax('ch', SFM_PC), ax('t', cols)]));
     }
     // A4 音准参考：以主面板的 localStorage['a4Ref'] 为准（同源跨页共享），本页不重复提供切换控件。
     // 主面板改 A4 后 storage 事件在同源其他页面触发 → 跟随；pcBins 缓存键含 A4，下一帧自动重建映射。
@@ -1064,9 +1064,9 @@
         const src = b.buf;
         for (let i = 0; i < len; i++) inp[i] = src[i * CHART_N + idx];
         const dim = (b.dims && b.dims[0]) || (b.inputShape === 'vec12' ? 'ch' : 'bin');   // 帧内轴名取自 Buffer 契约
-        // 源这一层就把逐元素名（音名）盖上：coords 会随值流过整条链（copyOf/toValue 都搬它），
+        // 源这一层就把逐元素名（音名）挂到轴上：轴随值流过整条链（toValue/project 都搬它），
         // 渲染器于是能对任意行报出名字，不必知道自己吃的是不是 12 音级。bin 轴暂不命名。
-        stampShape(inp, [dim], [len], (dim === 'ch' && len === SFM_PC) ? NOTE_NAMES : null);
+        stampAx(inp, axis1(dim, len, (dim === 'ch' && len === SFM_PC) ? NOTE_NAMES : null));
         ch.st.INPUT = inp;
         ch.st.PC_BINS = pcBins;                      // chroma-proj 等算子的音级映射（页面分拣口径，与缓冲共享）
         let r;
@@ -1088,20 +1088,25 @@
             const v = pc < n ? vals[pc] : 0;
             out[pc * CHART_N + idx] = Math.max(0, Math.min(1, v));
         }
-        // 轴名/行名跟着值走（L2）：dims 说"哪根轴"，coords 说"每个元素叫什么"（音名 / min / max）
+        // 轴跟着值走：值上的 ax 说"哪根轴、多长、每个元素叫什么"（音名 / min / max）。
+        // 画布永远是二维 [帧内轴, t]，所以一维值在这里补上 t 当第二根轴。
         const vv = ch.st.VALUE;
-        const dims = (vv && Array.isArray(vv.dims) && vv.dims.length === 2)
-            ? vv.dims.slice()
-            : [(vv && vv.dims && vv.dims[0]) || (n === 1 ? 'v' : 'ch'), 't'];
-        // 行数变了才整窗重算；coords 每帧都是新数组，不能拿它判"变了"（会永远重算）
+        const vax = vv && vv.ax && vv.ax.length ? vv.ax : null;
+        const axs = (vax && vax.length === 2) ? vax
+            : axes([ax((vax && vax[0] && vax[0].name) || (n === 1 ? 'v' : 'ch'), n,
+                (vax && vax[0]) ? vax[0].labels : null), ax('t', CHART_N)]);
+        // 行数变了才整窗重算；行名挂在轴上、轴对象只在形状真变时才是新的，用引用判"变了"
         if (ch.rows !== n) {
             ch.rows = n;
-            ch.dims = dims;
+            ch.ax = axs;
+            ch.lastIdx = null;
+            ch.lastSeq = null;
+        } else if (ch.ax !== axs && !(ch.ax && axs && axNames(ch.ax).join() === axNames(axs).join()
+            && (ch.ax[0] ? ch.ax[0].labels : null) === (axs[0] ? axs[0].labels : null))) {
+            ch.ax = axs;
             ch.lastIdx = null;
             ch.lastSeq = null;
         }
-        const crd = vv && vv.coords;
-        if (crd !== ch.coords) ch.coords = crd;          // 同一份数组就原样留着，换了才记
     }
 
     // 把历史推进到最新：首次 / 换链 / 落后太多时整窗算满，平时只补新进来那几列。
@@ -1222,25 +1227,26 @@ get: () => spec.dst[spec.key],
     }
     /* 某一级的参数求值上下文（L2 命名轴）—— 两种"轴"要分开给，别混：
      *   dims     = 本级**每帧**那个值有几根轴（如 ['ch']）。给"逐帧看"的参数用。
-     *   winDims  = **跨帧窗口表**（fs.FN_IN）有几根轴（如 ['t','ch']）。给"沿哪根轴选"这类
+     *   winAx  = **跨帧窗口表**（fs.FN_IN）有几根轴（如 [t, ch]）。给"沿哪根轴选"这类
      *              会去读历史的参数用 —— 它的候选轴比 dims 多一根时间轴。
      * 两者都优先取编译产物里的 bound.lastSpec（上游做过变形算子时也准，比如 chroma-proj
      * 把 bin 折成 ch，面板该显示 ch 而不是 bin）；该级还没跑过帧就退回源缓冲声明的轴。
-     * 轴序约定与 Compile 的 IN.dims 一致：帧内轴在最后。
+     * 轴序约定与 Compile 的 IN.ax 一致：帧内轴在最后。
      */
     function stageCtxFn(ch, idx) {
         return () => {
             const src = srcBufOf(ch.stages);
             const inst = (ch.proc && ch.proc.instances[idx]) || null;
             const sp = inst && inst.lastSpec;
-            const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出形状（dims/shape 不塌）
-            const dims = (sp && sp.dims) || (sb && sb.dims && sb.dims[0] ? [sb.dims[0]] : null);
-            return {
-                input: Array.from({ length: SFM_PC }, (_, pc) => src[pc * CHART_N + chartWrite]),
-                dims: dims,
-                winDims: dims ? ['t'].concat(dims) : null,
-                shape: (sp && sp.shape) || null,
-            };
+const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌）
+    // 该级的轴：跑过帧就取它自己输出值的轴，否则退回源缓冲声明的帧内轴
+    const axs = (sp && sp.ax && sp.ax.length) ? sp.ax
+        : (sb && sb.ax && sb.ax.length) ? [sb.ax[0]] : null;
+    return {
+        input: Array.from({ length: SFM_PC }, (_, pc) => src[pc * CHART_N + chartWrite]),
+        ax: axs,
+        winAx: axs ? [ax('t', CHART_N)].concat(axs) : null,
+    };
         };
     }
     // 管道摘要（图标题下方等宽小字，参数/顺序/启用状态改动即时刷新）
@@ -1319,7 +1325,7 @@ get: () => spec.dst[spec.key],
     /* 没数据时的"静音源"：形状照基缓冲，内容全 0。
      * **不回落默认源**：换源是用户的选择，不能因为某一路派生被勾掉就偷偷改看别的 —— 那会让
      * 界面说一套、图里画一套。这些缓冲都是时间序列，没有数据本来就该是 0（热图全暗、波形压中线）。
-     * 形状取自基缓冲（channels/n/dims/inputShape），所以链的输入维度不会因为"暂时没数据"而变形。 */
+     * 形状取自基缓冲（channels/n/dims/ax），所以链的输入维度不会因为"暂时没数据"而变形。 */
     const SILENT = new Map();                 // 基缓冲 id → 零缓冲（按形状复用，别每次重建）
     function silentOf(baseId) {
         const base = Buffers.get(baseId);
@@ -1328,10 +1334,12 @@ get: () => spec.dst[spec.key],
         if (!s) {
             const ch = (base && base.channels) || SFM_PC;
             const n = (base && base.n) || CHART_N;
+            const d = (base && base.dims) || ['ch', 't'];
             s = {
                 id: baseId, label: '（无数据）', silent: true,
                 channels: ch, n,
-                dims: (base && base.dims) || ['ch', 't'],
+                dims: d,
+                ax: (base && base.ax) || axes([ax(d[0], ch), ax(d[1], n)]),
                 inputShape: (base && base.inputShape) || 'vec12',
                 buf: new Float32Array(ch * n),
             };
@@ -5035,18 +5043,18 @@ get: () => spec.dst[spec.key],
     // 渲染分派：模式挂在图表对象上（ch.render），渲染器在 content/Renderers/（策略模式）。
     // view 打包渲染所需的全部状态 —— 渲染器不摸全局，这是组件化的边界。
     function makeView(ch) {
-        // 行数与轴名跟着链走：12 音级矩阵是 12 行 ['ch','t']；标量链 1 行 ['v',…]；
-        // "每帧出 k 个数"的链 k 行。dims 是权威，rows/cols 只是位置别名。
+        // 行数与轴跟着链走：12 音级矩阵是 12 行 ['ch','t']；标量链 1 行 ['v',…]；
+        // "每帧出 k 个数"的链 k 行。轴是权威，rows/cols 只是位置别名。
         const rows = ch.rows || SFM_PC;
-        const dims = ch.dims || ['ch', 't'];
-        const isPC = dims[0] === 'ch' && rows === SFM_PC;      // 只有真正的 12 音级矩阵才有音名
+        const axs = ch.ax || axes([ax('ch', SFM_PC), ax('t', CHART_N)]);
+        const isPC = !!axs[0] && axs[0].name === 'ch' && rows === SFM_PC;   // 只有真正的 12 音级矩阵才有音名
         return {
             w: ch.w, h: ch.h, out: ch.out, ringMap, chartCount,
             rows, cols: CHART_N, colors: SEMI_RGB,
             hz: CHART_HZ,                                        // 列头换算"多少秒之前"用
             notes: isPC ? NOTE_NAMES : null,                  // 非音级行给 null：渲染器据此跳过音名，不会张冠李戴
-            rowLabels: ch.coords || (isPC ? NOTE_NAMES : null),   // coords 优先（算子可改写），否则回落音名
-            dims,
+            rowLabels: (axs[0] && axs[0].labels) || (isPC ? NOTE_NAMES : null),   // 轴上的行名优先（算子可改写）
+            ax: axs,
         };
     }
     function drawChart(ch) {
@@ -5368,7 +5376,7 @@ get: () => spec.dst[spec.key],
         for (let p = 0; p < CHART_N; p++) {
             const inp = new Float64Array(SFM_PC);          // 旧实现内部工作区是 Float64，保持一致
             for (let pc = 0; pc < SFM_PC; pc++) inp[pc] = lines[pc * CHART_N + p];
-            stampShape(inp, ['ch'], [SFM_PC]);             // L2：与 runColumn 同一口径
+            stampAx(inp, axis1('ch', SFM_PC));          // 与 runColumn 同一口径
             st.INPUT = inp;
             let r;
             try { r = DSPRun(st); } catch (e) { return { err: `第 ${p} 帧：${e.message}` }; }

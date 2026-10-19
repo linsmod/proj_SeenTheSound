@@ -42,17 +42,18 @@ function topKApply(fs, arr, n, k, score, emit) {
     var out = arr.slice();
     var rest = arr.slice();
 
-    // 紧凑：只要选中的 k 个，长度变 k（K=1 → 一行）。行名从输入的 coords 取（音名），没有就用下标。
+    // 紧凑：只要选中的 k 个，长度变 k（K=1 → 一行）。行名从输入轴的 labels 取（音名），没有就用下标。
     function compactOut(idx) {
-        var names = arr.coords;
+        var srcAx = axOf(arr);
+        var name0 = srcAx && srcAx[0] ? srcAx[0].name : 'ch';
+        var names = srcAx && srcAx[0] ? srcAx[0].labels : null;
         var labels = new Array(k);
         var c = new Float64Array(k);
         for (var j2 = 0; j2 < k; j2++) {
             c[j2] = score[idx[j2]];
             labels[j2] = (names && names[idx[j2]] != null) ? String(names[idx[j2]]) : String(idx[j2]);
         }
-        var d = dimsOf(arr), ax = (d && d.length) ? d[d.length - 1] : 'ch';
-        stampShape(c, [ax], [k], labels);       // 行名 = 选中通道名，渲染器的行头直接可用
+        stampAx(c, axis1(name0, k, labels));     // 行名 = 选中通道名，渲染器的行头直接可用
         return c;
     }
 
@@ -71,7 +72,7 @@ function topKApply(fs, arr, n, k, score, emit) {
     for (; j < k; j++) { out[idx[j]] = score[idx[j]]; rest[idx[j]] = 0; }   // 选中
     for (; j < n; j++) out[idx[j]] = 0;                                     // 未选中
 
-    stampShape(out, dimsOf(arr), shapeOf(arr), arr.coords);  // 位置保持 → 出口与输入同形，同名（音名一并带走）
+    copyAx(arr, out);                     // 位置保持 → 出口与输入同形、同名（音名一并带走）
     copyOut(fs, 'dupRest', rest);
     copyOut(fs, 'dupOut', out);
     return compact ? compactOut(idx) : out;
@@ -239,7 +240,7 @@ function topKBlock(fs, arr, n, args, batched) {
 
     var span = topKSpan(args, fr.count, fr.cap, batched);
     var mean = args.agg === 'mean';
-    var dims = fr.dims || ['t', '0'];        // ['t', …帧轴]，轴名来自值的 dims
+    var dims = axNames(fr.ax);          // ['t', …帧轴]，轴名来自值的轴
 
     if (batched) {
         var b = topKBatch(fs);
@@ -260,7 +261,7 @@ function topKBlock(fs, arr, n, args, batched) {
     }
 
     var tab = fr.read(topKWindow(fs, fr.count * n));    // [t, ch]，老→新；只看表尾 span 帧
-    return { block: tab, off: (tab.count - span) * n, rows: span, mean: mean, dims: tab.dims || dims };
+    return { block: tab, off: (tab.count - span) * n, rows: span, mean: mean, dims: axNames(axOf(tab)) };
 }
 
 /* 沿帧内轴选（默认）：分数 = 每个帧内位置在其余轴上的聚合；输出是稀疏选中集。 */
@@ -310,22 +311,22 @@ function topKAlongTime(fs, arr, n, k, blk) {
         }
         out[c2] = mean ? a2 / idx.length : m2;
     }
-    stampShape(out, dimsOf(arr), shapeOf(arr), arr.coords);   // 同上：行名（音名）随位置一起保留
+    stampAx(out, axOf(arr));              // 同上：行名（音名）随位置一起保留
     copyOut(fs, 'dupOut', out);                        // 包络没有互补面，dupRest 不写
     return out;
 }
 
 /* 沿哪根轴取 top-k —— 选项从「值真实拥有的轴」枚举，不是写死的 ch/t。
- * ctx.winDims = 跨帧窗口表的轴（如 ['t','ch']）；只有 ctx.dims 时按约定补出时间轴。
+ * ctx.winAx = 跨帧窗口表的轴（如 [t, ch]）；只有 ctx.ax 时按约定补出时间轴。
  *
- * 下拉项就只显示轴名（t / ch / bin）：轴名本身已是全项目统一的词汇（Buffer dims、view dims、
+ * 下拉项就只显示轴名（t / ch / bin）：轴名本身已是全项目统一的词汇（Buffer 轴、view 轴、
  * io 规格都在用），语义解释属于算子的 description，不该塞进通用组件的每一项里。
  *
- * 轴序约定（与 fs.FN_IN.dims 一致）：['t', …帧内轴]，**帧内轴在最后** —— 所以"哪根是帧内轴"
+ * 轴序约定（与 fs.FN_IN.ax 一致）：['t', …帧内轴]，**帧内轴在最后** —— 所以"哪根是帧内轴"
  * 由位置决定，不用猜名字。 */
 function topKDimOptions(ctx) {
-    const dims = (ctx && Array.isArray(ctx.winDims) && ctx.winDims.length) ? ctx.winDims
-        : (ctx && Array.isArray(ctx.dims) && ctx.dims.length) ? ['t'].concat(ctx.dims)
+    const dims = (ctx && Array.isArray(ctx.winAx) && ctx.winAx.length) ? axNames(ctx.winAx)
+        : (ctx && Array.isArray(ctx.ax) && ctx.ax.length) ? ['t'].concat(axNames(ctx.ax))
         : ['ch'];
     return dims.map((d) => ({ v: d, t: d }));
 }

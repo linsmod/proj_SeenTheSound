@@ -25,6 +25,10 @@ function ok(name, cond, extra) {
   else { fail++; console.log(`  ✗ ${name}${extra === undefined ? '' : '  → ' + JSON.stringify(extra)}`); }
 }
 function eq(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+// 读轴的三种姿势：名字 / 长度 / 行名（值和裸数组都能读，口径统一）
+const nm = (v) => axNames(axOf(v) || (v && v.ax) || []);
+const sz = (v) => { const a = axOf(v) || (v && v.ax) || []; return a.length ? a[0].size : -1; };
+const lab = (v) => { const a = axOf(v) || (v && v.ax) || []; return a.length ? a[0].labels : null; };
 function mkFS() { return createFrameState({ now: (() => { let t = 0; return () => ++t; })() }); }
 function runChain(insts, input, opts) {
   const st = mkFS();
@@ -176,14 +180,14 @@ console.log('输入历史 / fs.FN_IN');
   });
   const st = mkFS();
   st.DSP_ARR = [compileChart({ stages: [{ id: 'InHist', on: true, p: {} }] }, 'inh', { winCap: 3 })];
-  for (let i = 0; i < 3; i++) { st.INPUT = stampShape(Float64Array.from([i, i + 10, i + 20]), ['ch'], [3]); DSPRun(st); }
+  for (let i = 0; i < 3; i++) { st.INPUT = stampAx(Float64Array.from([i, i + 10, i + 20]), axis1('ch', 3)); DSPRun(st); }
   ok('needsFrames → 自动开窗（cap = winCap）', seen && seen.cap === 3 && seen.count === 3, seen && { cap: seen.cap, count: seen.count });
   ok('at(0) = 最新帧（含当前帧）', seen && eq(Array.from(seen.at(0)), [2, 12, 22]), seen && Array.from(seen.at(0) || []));
   ok('at(2) = 最老帧', seen && eq(Array.from(seen.at(2)), [0, 10, 20]));
-  ok('at() 带帧命名轴', seen && seen.at(0).dims && seen.at(0).dims[0] === 'ch' && seen.at(0).shape[0] === 3, seen && seen.at(0).dims);
+  ok('at() 带帧命名轴', seen && eq(nm(seen.at(0)), ['ch']) && sz(seen.at(0)) === 3, seen && nm(seen.at(0)));
   const rd = seen.read();
   ok('read() 老→新（3×3）', seen && eq(Array.from(seen.read()), [0, 10, 20, 1, 11, 21, 2, 12, 22]));
-  ok('read() 拼成二维 [t, ch]', rd && rd.dims && eq(rd.dims, ['t', 'ch']) && eq(rd.shape, [3, 3]), rd && { dims: rd.dims, shape: rd.shape });
+  ok('read() 拼成二维 [t, ch]', rd && eq(nm(rd), ['t', 'ch']) && eq((axOf(rd) || []).map((a) => a.size), [3, 3]), rd && nm(rd));
   ok('read() 产物直接可做 io 校验', shapeOk(rd, 'num[]'));
   ok('越界 age 给 null', seen && seen.at(3) === null && seen.at(-1) === null);
 
@@ -256,7 +260,7 @@ console.log('Rank（vector 样板）');
 /* ---------- 8. 命名轴：值的 shape/dims 保形 ---------- */
 console.log('命名轴');
 {
-  const v12 = stampShape(Float64Array.from(Array(12).fill(0)), ['ch'], [12]);
+  const v12 = stampAx(Float64Array.from(Array(12).fill(0)), axis1('ch', 12));
 
   ok('shapeOk vec12 收 12 长', shapeOk(v12, 'vec12'));
   ok('shapeOk vec12 拒 5 长', !shapeOk(Float64Array.from(Array(5).fill(0)), 'vec12'));
@@ -264,51 +268,51 @@ console.log('命名轴');
   ok('shapeOk scalar 拒数组', !shapeOk(v12, 'scalar'));
 
   const c = copyOf(v12);
-  ok('copyOf 带 shape/dims', c.shape && c.shape[0] === 12 && c.dims && c.dims[0] === 'ch');
+  ok('copyOf 带轴', eq(nm(c), ['ch']) && sz(c) === 12, c && nm(c));
 
   // scalar 适配器：逐元素映射要保持形状
   registerFunction({ id: 'Dbl2', kind: 'scalar', io: { in: 'vec12', out: 'vec12' }, f: (x) => x * 2 });
   const st = mkFS();
   st.DSP_ARR = [compileChart({ stages: [{ id: 'Dbl2', on: true, p: {} }] }, 'l2')];
-  st.INPUT = stampShape(Float64Array.from(Array(12).fill(1)), ['ch'], [12]);
+  st.INPUT = stampAx(Float64Array.from(Array(12).fill(1)), axis1('ch', 12));
   const o = DSPRun(st);
-  ok('scalar 出参保形', o.shape && o.shape[0] === 12 && o[0] === 2);
+  ok('scalar 出参保形', sz(o) === 12 && o[0] === 2);
 
   // 输出形状不符 → 旁路 + 记错
   registerFunction({ id: 'Bad2D', kind: 'plain', io: { in: 'any', out: 'vec12' }, f: () => Float64Array.from(Array(5).fill(1)) });
-  const rb = runChain([{ mod: getFunction('Bad2D') }], stampShape(Float64Array.from(Array(12).fill(7)), ['ch'], [12]));
+  const rb = runChain([{ mod: getFunction('Bad2D') }], stampAx(Float64Array.from(Array(12).fill(7)), axis1('ch', 12)));
   ok('out vec12 不符 → 旁路并记错', rb.st.ERROR && rb.out.length === 12 && rb.out[0] === 7, rb.st.ERROR && rb.st.ERROR.msg);
 }
 
 /* ---------- 9. 值契约 Value：make/specOf/project/toValue + 搬运规则 ---------- */
 console.log('值契约 Value');
 {
-  const v = make(Float64Array.from([1, 2, 3]), { shape: [3], dims: ['ch'] });
-  ok('make 装 shape/dims/ndim', v.shape[0] === 3 && v.dims[0] === 'ch' && v.ndim === 1);
-  ok('make shape 与长度不符 → 抛', (() => { try { make(new Float64Array(4), { shape: [3] }); return false; } catch (e) { return /不符/.test(e.message); } })());
-  ok('project 回数组并盖上 spec', (() => { const a = project(v); return a === v.data && a.shape[0] === 3 && a.dims[0] === 'ch'; })());
+  const v = make(Float64Array.from([1, 2, 3]), axis1('ch', 3));
+  ok('make 装轴', eq(nm(v), ['ch']) && v.ax.length === 1);
+  ok('make 轴与长度不符 → 抛', (() => { try { make(new Float64Array(4), axis1('ch', 3)); return false; } catch (e) { return /不符/.test(e.message); } })());
+  ok('project 回数组并盖上轴', (() => { const a = project(v); return a === v.data && eq(nm(a), ['ch']); })());
 
   // specOf 两口径统一：值 / 数组
-  ok('specOf(值)', specOf(v).dims[0] === 'ch');
-  ok('specOf(裸数组 → 按一维、无 dims)', eq(specOf(Float64Array.from([1, 2])).shape, [2]) && specOf(Float64Array.from([1, 2])).dims === null);
+  ok('specOf(值)', specOf(v).ax[0].name === 'ch');
+  ok('specOf(裸数组 → 按一维、无名轴)', sz(specOf(Float64Array.from([1, 2]))) === 2 && eq(nm(specOf(Float64Array.from([1, 2]))), ['2']));
 
   // 搬运规则（三条，一个入口）
-  const hint = make(Float64Array.from([1, 2, 3]), { shape: [3], dims: ['ch'] });
-  ok('同长度无 shape → 自动继承', eq(toValue(Float64Array.from([4, 5, 6]), hint).dims, ['ch']));
+  const hint = make(Float64Array.from([1, 2, 3]), axis1('ch', 3));
+  ok('同长度无轴 → 自动继承', eq(nm(toValue(Float64Array.from([4, 5, 6]), hint)), ['ch']));
   const diff = toValue(Float64Array.from([4, 5, 6, 7, 8]), hint);
-  ok('长度不同 → 不乱盖', diff.dims === null && eq(diff.shape, [5]));
-  const kept = toValue(stampShape(Float64Array.from([4, 5]), ['t', 'ch'], [1, 2]), hint);
-  ok('自带 shape → 尊重算子', eq(kept.dims, ['t', 'ch']) && eq(kept.shape, [1, 2]));
-  ok('stampShape 维数不符 → 抛（不静默丢轴名）', (() => { try { stampShape(new Float64Array(2), ['t', 'ch']); return false; } catch (e) { return /维数不符/.test(e.message); } })());
+  ok('长度不同 → 不乱盖（无名轴按长度命名）', eq(nm(diff), ['5']) && sz(diff) === 5);
+  const kept = toValue(stampAx(Float64Array.from([4, 5]), axes([ax('t', 1), ax('ch', 2)])), hint);
+  ok('自带轴 → 尊重算子', eq(nm(kept), ['t', 'ch']) && eq(kept.ax.map((a) => a.size), [1, 2]));
+  ok('行名条数 ≠ 轴长 → 抛', (() => { try { axes([ax('ch', 2, ['a', 'b', 'c'])]); return false; } catch (e) { return /行名/.test(e.message); } })());
   ok('toValue(数字)', toValue(3.5, hint).data === 3.5);
 
   // 端到端：plain 算子返回等长新数组 → 命名轴自动跟到出口
   registerFunction({ id: 'Carry', kind: 'plain', io: { in: 'any', out: 'any' }, f: (fs) => Array.from(fs.INPUT) });
   const stc = mkFS();
   stc.DSP_ARR = [compileChart({ stages: [{ id: 'Carry', on: true, p: {} }] }, 'carry')];
-  stc.INPUT = stampShape(Float64Array.from([1, 2, 3]), ['ch'], [3]);
+  stc.INPUT = stampAx(Float64Array.from([1, 2, 3]), axis1('ch', 3));
   const oc = DSPRun(stc);
-  ok('端到端：元信息一路到出口', oc.dims && oc.dims[0] === 'ch' && oc.shape[0] === 3, { dims: oc.dims, shape: oc.shape });
+  ok('端到端：元信息一路到出口', eq(nm(oc), ['ch']) && sz(oc) === 3, nm(oc));
 }
 
 /* ---------- 10. io.in 入口校验 + TopK 跨帧轴（axis='t'） ---------- */
@@ -316,10 +320,10 @@ console.log('入口校验 / TopK axis=t');
 {
   // 入口形状不符 → 旁路 + 记错
   registerFunction({ id: 'Want12', kind: 'plain', io: { in: 'vec12', out: 'num[]' }, f: (fs) => Float64Array.from(Array(7).fill(9)) });
-  const rIn = runChain([{ mod: getFunction('Want12') }], stampShape(Float64Array.from(Array(5).fill(1)), ['ch'], [5]));
+  const rIn = runChain([{ mod: getFunction('Want12') }], stampAx(Float64Array.from(Array(5).fill(1)), axis1('ch', 5)));
   ok('io.in 不符 → 旁路并记错', !!rIn.st.ERROR && /输入形状不符/.test(rIn.st.ERROR.msg), rIn.st.ERROR && rIn.st.ERROR.msg);
   ok('入口不符时输出 = 输入（链未断）', eq(Array.from(rIn.out), [1, 1, 1, 1, 1]), Array.from(rIn.out));
-  const rInOk = runChain([{ mod: getFunction('Want12') }], stampShape(Float64Array.from(Array(12).fill(1)), ['ch'], [12]));
+  const rInOk = runChain([{ mod: getFunction('Want12') }], stampAx(Float64Array.from(Array(12).fill(1)), axis1('ch', 12)));
   ok('io.in 相符 → 正常执行', !rInOk.st.ERROR && rInOk.out.length === 7, rInOk.out.length);
   // 停用级不校验入口
   const rOff = runChain([{ mod: getFunction('Want12'), inst: { on: false } }], Float64Array.from(Array(5).fill(3)));
@@ -336,17 +340,17 @@ console.log('入口校验 / TopK axis=t');
     [0.9, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0],
   ];
   let o = null;
-  for (const f of frames) { st.INPUT = stampShape(Float64Array.from(f), ['ch'], [12]); o = DSPRun(st); }
+  for (const f of frames) { st.INPUT = stampAx(Float64Array.from(f), axis1('ch', 12)); o = DSPRun(st); }
   // 最近 3 帧 max：ch0=0.9, ch3=0.5 → 选中这两条，其余 0；值是分数本身
   ok('TopKWin 取窗口 max 选出 ch0/ch3', o[0] === 0.9 && o[3] === 0.5, Array.from(o).slice(0, 5));
   ok('TopKWin 未选中通道清零', Array.from(o).filter((v, i) => i !== 0 && i !== 3).every((v) => v === 0), Array.from(o));
-  ok('TopKWin 出口仍带命名轴', o.dims && o.dims[0] === 'ch', o.dims);
+  ok('TopKWin 出口仍带命名轴', eq(nm(o), ['ch']), nm(o));
 
   // agg=mean：ch0 均值 = (0.1+0.2+0.9)/3 ≈ 0.4，与 ch3 的 0.5 相比仍取 ch3
   const proc2 = compileChart({ stages: [{ id: 'TopKWin', on: true, p: { K: 1, span: 3, agg: 'mean' } }] }, 'tkM', { winCap: 8 });
   const st2 = mkFS();
   st2.DSP_ARR = [proc2];
-  for (const f of frames) { st2.INPUT = stampShape(Float64Array.from(f), ['ch'], [12]); o = DSPRun(st2); }
+  for (const f of frames) { st2.INPUT = stampAx(Float64Array.from(f), axis1('ch', 12)); o = DSPRun(st2); }
   ok('agg=mean 选出均值最高的 ch3', o[3] > 0 && o[0] === 0, Array.from(o).slice(0, 5));
 
   // 未开窗时窗口族退化为当前帧（不凭空造数、不报错）
@@ -366,20 +370,22 @@ console.log('入口校验 / TopK axis=t');
 
   // emit=compact：只留选中的 k 个，长度变 k，行名带上被选中的通道名（K=1 → 一行）
   const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  // 故意用 16 长（不是 12）：行名必须按轴长对齐，用 12 会把越界的那几个静默丢掉
+  const NOTES16 = NOTES.concat(['C2', 'C#2', 'D2', 'D#2']);
   const VEC = [0.1, 0.2, 0.3, 0.9, 0.5, 0.4, 0.7, 0.6, 0.8, 0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77];
-  const runTopKEmit = (p, coords) => runChain([{ mod: getFunction('TopK'), inst: { args: p } }],
-    stampShape(Float64Array.from(VEC), ['ch'], [VEC.length], coords === undefined ? NOTES : coords));
+  const runTopKEmit = (p, labels) => runChain([{ mod: getFunction('TopK'), inst: { args: p } }],
+    stampAx(Float64Array.from(VEC), axis1('ch', VEC.length, labels === undefined ? NOTES16 : labels)));
   const cm1 = runTopKEmit({ K: 1, emit: 'compact' });
   ok('compact K=1 → 只出一行', cm1.out.length === 1, Array.from(cm1.out));
-  ok('compact 的行名 = 选中通道名（0.9 在 D#）', eq(cm1.out.coords, ['D#']), cm1.out.coords);
+  ok('compact 的行名 = 选中通道名（0.9 在 D#）', eq(lab(cm1.out), ['D#']), lab(cm1.out));
   const cm3 = runTopKEmit({ K: 3, emit: 'compact' });
   ok('compact K=3 → 出三行、按分数降序', cm3.out.length === 3 && eq(Array.from(cm3.out), [0.9, 0.8, 0.77]),
     Array.from(cm3.out));
   ok('compact 的值 = 被选中通道的原值', eq(Array.from(cm3.out), [VEC[3], VEC[8], VEC[15]]), Array.from(cm3.out));
-  ok('compact 出口带命名轴（行数=K）', eq(cm3.out.dims, ['ch']) && eq(cm3.out.shape, [3]),
-    { dims: cm3.out.dims, shape: cm3.out.shape });
-  ok('compact 无 coords 时行名退回下标', eq(runTopKEmit({ K: 1, emit: 'compact' }, null).out.coords, ['3']),
-    runTopKEmit({ K: 1, emit: 'compact' }, null).out.coords);
+  ok('compact 出口带命名轴（行数=K）', eq(nm(cm3.out), ['ch']) && sz(cm3.out) === 3,
+    { ax: nm(cm3.out), size: sz(cm3.out) });
+  ok('compact 无行名时退回下标', eq(lab(runTopKEmit({ K: 1, emit: 'compact' }, null).out), ['3']),
+    lab(runTopKEmit({ K: 1, emit: 'compact' }, null).out));
   ok('缺省仍是位置保持（老存档没有 emit 字段）', runTopKEmit({ K: 1 }).out.length === VEC.length,
     runTopKEmit({ K: 1 }).out.length);
 }
@@ -392,7 +398,7 @@ console.log('TopK as-is / 攒批');
     [0.90, 0], [0.50, 1], [0.40, 2], [0.30, 3], [0.85, 4],
     [0.35, 5], [0.25, 6], [0.80, 7], [0.15, 8],
   ];
-  const frameOf = ([val, ch]) => { const a = new Array(12).fill(0); a[ch] = val; return stampShape(Float64Array.from(a), ['ch'], [12]); };
+  const frameOf = ([val, ch]) => { const a = new Array(12).fill(0); a[ch] = val; return stampAx(Float64Array.from(a), axis1('ch', 12)); };
   const chOf = (a) => { for (let i = 0; i < 12; i++) if (a[i] > 0) return i; return -1; };
   const runTopK = (id, p, win, n) => {
     const st = mkFS();
@@ -424,28 +430,29 @@ console.log('TopK as-is / 攒批');
   ok('as-is + 攒批 = 整窗一批（未攒满则退化为当前帧）', eq(combo.map(chOf), [0, 1, 2, 3, 4, 5, 6, 7, 8]), combo.map(chOf));
 }
 
-/* ---------- 12. dim：沿哪根轴选，选项从值的真实 dims 枚举 ---------- */
+/* ---------- 12. dim：沿哪根轴选，选项从值的真实轴枚举 ---------- */
 console.log('TopK 沿轴 dim');
 {
-  // 选项函数必须跟着值走：给什么 dims 就枚举什么，没有的轴不出现
-  // ctx 两种轴：dims = 每帧那根；winDims = 跨帧窗口表的轴（多一根 t）。dim 要的是后者。
-  const optsW = (winDims) => topKDimOptions({ winDims: winDims }).map((o) => o.v);
-  ok('dim 选项按 winDims [t,ch] 枚举出两根轴', eq(optsW(['t', 'ch']), ['t', 'ch']), optsW(['t', 'ch']));
-  ok('dim 选项按 winDims [t,bin] 自适应', eq(optsW(['t', 'bin']), ['t', 'bin']), optsW(['t', 'bin']));
-  ok('dim 选项只有一根轴时只列一根', eq(optsW(['ch']), ['ch']), optsW(['ch']));
-  ok('dim 缺 winDims 时按约定补出时间轴',
-    eq(topKDimOptions({ dims: ['ch'] }).map((o) => o.v), ['t', 'ch']), topKDimOptions({ dims: ['ch'] }).map((o) => o.v));
+  // 选项函数必须跟着值走：给什么轴就枚举什么，没有的轴不出现
+  // ctx 两种轴：ax = 每帧那根；winAx = 跨帧窗口表的轴（多一根 t）。dim 要的是后者。
+  const optsW = (winAx) => topKDimOptions({ winAx: winAx }).map((o) => o.v);
+  ok('dim 选项按 winAx [t,ch] 枚举出两根轴', eq(optsW(axes([ax('t', 3), ax('ch', 12)])), ['t', 'ch']), optsW(axes([ax('t', 3), ax('ch', 12)])));
+  ok('dim 选项按 winAx [t,bin] 自适应', eq(optsW(axes([ax('t', 3), ax('bin', 4096)])), ['t', 'bin']), optsW(axes([ax('t', 3), ax('bin', 4096)])));
+  ok('dim 选项只有一根轴时只列一根', eq(optsW(axis1('ch', 12)), ['ch']), optsW(axis1('ch', 12)));
+  ok('dim 缺 winAx 时按约定补出时间轴',
+    eq(topKDimOptions({ ax: axis1('ch', 12) }).map((o) => o.v), ['t', 'ch']), topKDimOptions({ ax: axis1('ch', 12) }).map((o) => o.v));
   ok('dim 两者都缺时退回报表默认', eq(topKDimOptions({}).map((o) => o.v), ['ch']), topKDimOptions({}).map((o) => o.v));
   // 下拉项只放轴名：语义解释归算子 description，不塞进通用控件的每一项
   ok('dim 选项文案就是轴名本身（不做过度解释）',
-    eq(topKDimOptions({ winDims: ['t', 'ch'] }).map((o) => o.t), ['t', 'ch']), topKDimOptions({ winDims: ['t', 'ch'] }));
+    eq(topKDimOptions({ winAx: axes([ax('t', 3), ax('ch', 12)]) }).map((o) => o.t), ['t', 'ch']),
+    topKDimOptions({ winAx: axes([ax('t', 3), ax('ch', 12)]) }));
 
   // 序列：9 帧，每帧一个峰（互不并列）
   const seq = [
     [0.90, 0], [0.50, 1], [0.40, 2], [0.30, 3], [0.85, 4],
     [0.35, 5], [0.25, 6], [0.80, 7], [0.15, 8],
   ];
-  const frameOf = ([val, ch]) => { const a = new Array(12).fill(0); a[ch] = val; return stampShape(Float64Array.from(a), ['ch'], [12]); };
+  const frameOf = ([val, ch]) => { const a = new Array(12).fill(0); a[ch] = val; return stampAx(Float64Array.from(a), axis1('ch', 12)); };
   const runTopK = (id, p, win, n) => {
     const st = mkFS();
     st.DSP_ARR = [compileChart({ stages: [{ id: id, on: true, p }] }, 'td' + n, { winCap: win })];
@@ -478,7 +485,7 @@ console.log('TopK 沿轴 dim');
   ok('dim=t 选出最热帧并给出包络', byT[2][0] === 0.90 && byT[2][1] === 0, Array.from(byT[2]).slice(0, 4));
   ok('dim=t 包络不是稀疏集（可多于 k 个非零）',
     byT[4].filter((v) => v > 0).length > 1 || byT[4][0] === byT[4][1], byT[4] && Array.from(byT[4]).slice(0, 5));
-  ok('dim=t 输出仍是 12 维、带命名轴', byT[2].length === 12 && byT[2].dims && byT[2].dims[0] === 'ch', byT[2].dims);
+  ok('dim=t 输出仍是 12 维、带命名轴', byT[2].length === 12 && eq(nm(byT[2]), ['ch']), nm(byT[2]));
 
   // dim=t + agg=mean：最热帧按均值选，包络也按均值给
   const byTmean = runTopK('TopKWin', { K: 1, dim: 't', span: 3, agg: 'mean' }, 16, 'tm');
@@ -508,8 +515,8 @@ console.log('MinMaxBand / 帧内归约');
   const r = run(Float64Array.from([0.3, 0.9, 0.1, 0.5, 0.7, 0.2, 0.4, 0.6, 0.8, 0.05, 0.25, 0.65]));
   ok('整帧归约成 2 个数 [min, max]', eq(Array.from(r.out), [0.05, 0.9]), Array.from(r.out));
   ok('出口带轴名 band + 行名 min/max',
-    r.out.dims && r.out.dims[0] === 'band' && eq(r.out.coords, ['min', 'max']),
-    { dims: r.out.dims, coords: r.out.coords });
+    eq(nm(r.out), ['band']) && eq(lab(r.out), ['min', 'max']),
+    { ax: nm(r.out), labels: lab(r.out) });
   ok('不改上游输入（vector 拿到的是副本）', r.st.INPUT[0] === 0.3 && r.st.INPUT.length === 12, Array.from(r.st.INPUT).slice(0, 3));
 
   // NaN 不参与比较；全 NaN 给 [0,0]，不把 NaN 漏进画布
@@ -541,8 +548,8 @@ console.log('MinMaxBand / 帧内归约');
   const d = runOut('delta', Float64Array.from([0.3, 0.9, 0.1, 0.5]));
   ok('out=delta 出 1 行极差 mx−mn', d.out.length === 1 && Math.abs(d.out[0] - 0.8) < 1e-12, Array.from(d.out));
   ok('out=delta 仍带轴名 band + 行名 delta',
-    d.out.dims && d.out.dims[0] === 'band' && eq(d.out.coords, ['delta']),
-    { dims: d.out.dims, coords: d.out.coords });
+    eq(nm(d.out), ['band']) && eq(lab(d.out), ['delta']),
+    { ax: nm(d.out), labels: lab(d.out) });
   ok('out=delta 全 NaN / 空帧 → [0]', eq(Array.from(runOut('delta', Float64Array.from([NaN, NaN])).out), [0]));
   const dDef = runD(Float64Array.from([0.1, 0.4]));
   ok('不给 out（走默认值）= delta 一行',

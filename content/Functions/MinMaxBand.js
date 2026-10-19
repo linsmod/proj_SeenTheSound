@@ -60,8 +60,8 @@ registerFunction({
     const o = new Float64Array(delta ? 1 : 2);
     if (delta) o[0] = mx - mn;
     else { o[0] = mn; o[1] = mx; }
-    // 盖章：轴名 band + 长度 + 行名 min/max（delta 下是 delta）—— 渲染器的行头就靠 coords
-    stampShape(o, ['band'], [o.length], delta ? ['delta'] : ['min', 'max']);
+    // 盖章：轴名 band + 行名 min/max（delta 下是 delta）—— 渲染器的行头就靠轴上的 labels
+    stampAx(o, axis1('band', o.length, delta ? ['delta'] : ['min', 'max']));
     return o;
   },
 });
