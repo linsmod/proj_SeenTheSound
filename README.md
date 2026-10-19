@@ -41,7 +41,7 @@ python server.py
 | `--mode cqt\|fft` | 频谱引擎：`cqt`（默认，对数 bin）/ `fft`（线性 bin 对照） |
 | `--fmin 27.5 --fmax 4186 --bpo 36` | CQT 参数：最低 / 最高频率、每八度 bin 数 |
 | `--no-aweight` | 关闭 A 计权，显示物理 dB 电平 |
-| `--no-gate` | 关闭逐格 onset 门控（保留全部成分） |
+| `--no-gate` | [deprecated] 关闭逐格 onset 门控（保留全部成分）；整条门控链路已弃用，前端已移除 gate.grid |
 
 麦克风打开失败时会提示改用 `--tone 440` 测试音模式。
 
@@ -66,11 +66,11 @@ python server.py
 | `GET /api/templates` · `GET /api/templates/<name>` | 列出 / 读取 `content/Modules/` 下的只读预设 |
 | `GET /api/dsps` · `POST /api/dsps[/<name>]` · `DELETE /api/dsps/<name>` | 列出 / 新建 / 写回 / 删除 `content/My Modules/` 下的「我的模块」 |
 | `POST /api/cmpv` · `DELETE /api/cmpv/<name>` | 新建 / 删除对比视图 `content/Compares/<name>.cmpv`（内容为所选 DSP 的路径列表） |
-| `GET /stream` | SSE 频谱推流（60fps）：`s` 字节频谱、`gate` 门控矩阵、`freqs`/`bpo`（CQT）或 `binHz`（FFT）、`fps`/`rfps`/`err` |
+| `GET /stream` | SSE 频谱推流（60fps）：`s` 字节频谱、`gate` 门控矩阵 [deprecated]、`freqs`/`bpo`（CQT）或 `binHz`（FFT）、`fps`/`rfps`/`err` |
 | `GET /set_smoothing?v=0.6` | EMA 平滑系数（0~0.95） |
-| `GET /set_a4?v=440` | 音准参考 A4（400~480），CQT 栅格与门控映射随之重建 |
+| `GET /set_a4?v=440` | 音准参考 A4（400~480），CQT 栅格随之重建（[deprecated] 原 OnsetGate 门控映射亦随之重建，但门控链路已弃用） |
 | `GET /set_aweight?v=1` | 运行时开关 A 计权 |
-| `GET /set_gate_params?...` | 门控参数实时调整：`min_rise_db` / `thresh_mult` / `thresh_floor` / `min_abs_db` / `prev_ema` / `attack` / `decay` / `sustain` / `note_off_db` / `release_tau` / `hold`（逗号分隔 9 个音区秒数）；不带参数返回当前值 |
+| `GET /set_gate_params?...` | [deprecated] 门控参数实时调整（门控链路已弃用，前端不再消费）：`min_rise_db` / `thresh_mult` / `thresh_floor` / `min_abs_db` / `prev_ema` / `attack` / `decay` / `sustain` / `note_off_db` / `release_tau` / `hold`（逗号分隔 9 个音区秒数）；不带参数返回当前值 |
 
 ## 项目结构
 

@@ -8,8 +8,8 @@
  * 宿主没接 hook（组件库单独试用 / 其他页面）→ 退回内置三源静态表，
  * 保证控件永远有东西可选，而不是空着。
  *
- * options 按.fn 传给 DropdownList —— 源的可用性随流变化（--no-gate 时 gate
- * 置灰，流里出现 gate 字段后放开），宿主在翻转时调 refresh()（或重绘参数区）即可。
+ * options 按.fn 传给 DropdownList —— 缓冲可用性由各自 avail() 决定，宿主在翻转时调
+ * refresh()（或重绘参数区）即可。
  * ============================================================ */
 
 (function () {
@@ -20,7 +20,6 @@
     const FALLBACK = [
         { v: 'sfm.matrix', t: 'SFM 平坦度' },
         { v: 'spec.fft', t: '频谱电平（音级折叠）' },
-        { v: 'gate.grid', t: '门控增益（9 音区 max）' },
     ];
 
     UIControls.registerControl('InputSourcePicker', function (spec, api) {

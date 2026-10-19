@@ -68,12 +68,14 @@ DEFAULT_FS = 48000
 MIN_DB, MAX_DB = -100.0, -30.0       # 对应 getByteFrequencyData 默认 min/maxDecibels
 A_WEIGHTING =  False                  # A 计权（等响度）：按 bin 频率修正 dB，显示随人耳响度而非物理电平
 FPS = 60
-GATE_ENABLED = False    # 默认关闭逐格 onset 门控；如需开启，启动时去掉 --no-gate 或改回 True
-FLAGS = {"gate": True}
+# [deprecated] 逐格 onset 门控（OnsetGate）整条链路已弃用：前端已移除 gate.grid 缓冲，
+# 本开关及相关接口（/set_gate_params、/api/sources 的 gate.grid、SSE 的 gate 字段）保留仅为向后兼容。
+GATE_ENABLED = False    # [deprecated] 默认关闭逐格 onset 门控（已弃用，前端不再消费）
+FLAGS = {"gate": True}  # [deprecated] 门控特性标志（已弃用）
 SPEC = None             # 频谱引擎，__main__ 里按 --mode 创建；/set_aweight 切换时在其上重建加权曲线
-GATE_HOLDER = {"obj": None, "a4": 440.0}   # OnsetGate 引用与音准参考；/set_a4 运行时切换并重建映射
+GATE_HOLDER = {"obj": None, "a4": 440.0}   # [deprecated] OnsetGate 引用与音准参考（已弃用）；/set_a4 仍会更新但门控不再下发
 
-# OnsetGate 可调参数：OnsetGate.process 每帧读取，/set_gate_params 实时修改
+# [deprecated] OnsetGate 可调参数（已弃用）：OnsetGate.process 每帧读取，/set_gate_params 实时修改
 GATE_P = {
     # ---- onset 判定（决定何时开门）----
     "min_rise_db": 3.0,   # 单帧最小上升（dB）：抗稳态噪声的主闸门
@@ -479,7 +481,10 @@ class CQTSpectrum:
         return b.astype(np.uint8)
 
 class OnsetGate:
-    """钢琴击弦 onset 检测 + 逐格 AHDSR 门控（按音区 × 音级）。
+    """[deprecated] 钢琴击弦 onset 检测 + 逐格 AHDSR 门控（按音区 × 音级）。
+
+    整条门控链路已弃用：前端 gate.grid 缓冲已移除，本类及 /set_gate_params、
+    SSE 的 gate 字段保留仅为向后兼容，不再有前端消费。
 
     对每个 (音区, 音级) 单元格：
       1. 该格所有 bin 线性幅度均值 → dB
@@ -646,6 +651,7 @@ class OnsetGate:
 def sse_stream(cap, spec):
     interval = 1.0 / FPS
     stamps = deque()
+    # [deprecated] 门控对象：整条门控链路已弃用，保留仅为向后兼容（前端已移除 gate.grid）
     gate = OnsetGate(cap.fs, spec.bin_freqs, a4=GATE_HOLDER["a4"]) if GATE_ENABLED else None
     GATE_HOLDER["obj"] = gate
     last_t = time.perf_counter()
@@ -680,7 +686,7 @@ def sse_stream(cap, spec):
             "cms": round(cms_ms, 1),   # 算谱耗时（ms）：分段延迟明细表的第一段
         }
 
-        # ---- 逐格 onset 门控 ----
+        # [deprecated] ---- 逐格 onset 门控（已弃用：前端已移除 gate.grid，本字段保留仅向后兼容）----
         if gate is not None:
             g = gate.process(spec.last_mags, dt)
             payload["gate"] = base64.b64encode(
@@ -885,12 +891,13 @@ def _sources_meta():
             "note": "bin 级原始频谱（未折叠），供 chroma-proj 算子按任意口径聚合（mean/max 每图自选）；实验室 ring 通道上限 = FFT bin 数",
         },
         {
-            "id": "gate.grid", "label": "门控包络(AHDSR)",
+            # [deprecated] 门控包络(AHDSR)：前端已移除 gate.grid 缓冲，本条目保留仅向后兼容
+            "id": "gate.grid", "label": "门控包络(AHDSR) [deprecated]",
             "iface": "/stream#gate", "fmt": "table", "dtype": "u8",
             "dims": [{"name": "zone", "size": 9, "unit": "音区"}, {"name": "pc", "size": 12, "unit": "音级"}, {"name": "t", "unit": "帧"}],
             "rate": FPS, "shape": "vec12",
-            "status": "live" if GATE_ENABLED else "dormant",
-            "note": "逐格 onset 门控，9 音区 × 12 音级，行主序 z*12+pc；DSP 实验室按音级取 9 音区最大值折成 12 通道。--no-gate 关闭",
+            "status": "deprecated",
+            "note": "已弃用：逐格 onset 门控，9 音区 × 12 音级，行主序 z*12+pc；前端 gate.grid 已移除，不再有消费端。--no-gate 时本就不下发",
         },
         {
             "id": "sfm.matrix", "label": "SFM 矩阵（客户端合成）",
@@ -2333,7 +2340,8 @@ def set_smoothing():
 def set_a4():
     """实时切音准参考 A4（页面瓦片调用，440/432）。
 
-    OnsetGate 的 bin→音 映射按 a4 重建，门控列与前端对齐；
+    CQT 栅格随 a4 缩放重建（FFT 栅格与调音无关，跳过）。
+    [deprecated] 原 OnsetGate 的 bin→音 映射也按 a4 重建（门控链路已弃用，无前端消费）；
     包络状态按格索引保留，无需清零。不带参数 = 返回当前值。
     """
     v = request.args.get("v")
@@ -2347,8 +2355,8 @@ def set_a4():
             # CQT：整条栅格随 a4 缩放重建（FFT 栅格与调音无关，跳过）
             if SPEC is not None and getattr(SPEC, "kind", "") == "cqt" and hasattr(SPEC, "set_a4"):
                 SPEC.set_a4(a4)
-            if GATE_HOLDER["obj"] is not None:
-                # 用 SPEC 重建后的新频率表重排门控映射，保证与前端列对齐
+            if GATE_HOLDER["obj"] is not None:  # [deprecated] 门控映射重建（门控链路已弃用）
+                # 用 SPEC 重建后的新频率表重排门控映射（已弃用，无前端对齐需求）
                 GATE_HOLDER["obj"].set_a4(a4, SPEC.bin_freqs if SPEC is not None else None)
     return jsonify({"a4": GATE_HOLDER["a4"]})
 
@@ -2372,7 +2380,9 @@ def set_aweight():
 
 @app.route("/set_gate_params")
 def set_gate_params():
-    """实时改 OnsetGate 参数（页面滑块调用）。
+    """[deprecated] 实时改 OnsetGate 参数（页面滑块调用）。
+
+    门控整条链路已弃用（前端 gate.grid 已移除），本接口保留仅向后兼容。
 
     支持 min_rise_db / thresh_mult / thresh_floor / min_abs_db / prev_ema /
     attack / decay / sustain / note_off_db / release_tau /
@@ -2434,9 +2444,9 @@ if __name__ == "__main__":
 
     if args.no_aweight:
         A_WEIGHTING = False
-    if args.no_gate:
+    if args.no_gate:  # [deprecated] 门控特性开关（已弃用）
         GATE_ENABLED = False
-    FLAGS["gate"] = not args.no_gate
+    FLAGS["gate"] = not args.no_gate  # [deprecated]
     CAP = Capture(args.fs, args.device, args.tone)
     if args.mode == "cqt":
         SPEC = CQTSpectrum(args.fs, args.fmin, args.fmax, args.bpo)

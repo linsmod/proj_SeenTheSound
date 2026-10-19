@@ -127,7 +127,6 @@
         "derives": {
           "fft": false,
           "matrix": false,
-          "gate": false,
           "wave": false
         }
       }

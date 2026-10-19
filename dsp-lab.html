@@ -402,7 +402,6 @@
 <script src="/content/Buffers/Buffers.js"></script>
 <script src="/content/Buffers/sfm.matrix.js"></script>
 <script src="/content/Buffers/spec.fft.js"></script>
-<script src="/content/Buffers/gate.grid.js"></script>
 <script src="/content/Buffers/spec.raw.js"></script>
 <script src="/content/Buffers/wave.pcm.js"></script>
 <!-- 图表渲染器：走势 / 柱状…（一个渲染器一个文件，ChartRenderers 注册表） -->
@@ -764,7 +763,7 @@
                 const d = (c.derives && typeof c.derives === 'object') ? c.derives : {};
                 const derives = {
                     fft: d.fft !== false, matrix: d.matrix !== false,
-                    gate: d.gate !== false, wave: d.wave !== false,
+                    wave: d.wave !== false,
                 };
                 seen.add(id);
                 v.captures.push({ id, label: String(c.label || id).slice(0, 40), device, gain, derives });
@@ -913,7 +912,7 @@
         const want = (DOC.view && bufIdOk(DOC.view.input)) ? DOC.view.input : defaultInputId();
         if (!want || want === inputSrc) return;
         const cur = document.querySelector(`#inputSel option[value="${want}"]`);
-        if (cur && cur.disabled) return;      // 存的是 gate 但这次 --no-gate → 保持现状
+        if (cur && cur.disabled) return;      // 存的是已置灰的源（缓冲不可用）→ 保持现状
         inputSrc = want;
         sfmFillLines();
         const sel = document.getElementById('inputSel');
@@ -1273,7 +1272,7 @@ get: () => spec.dst[spec.key],
         const key = binFreqs.length + ':' + A4;
         if (pcBinsKey === key && pcBins) return;
         pcBinsKey = key;
-        // 统一按"bin → 最近的音 → 音级"分拣（与后端 OnsetGate / 主面板 CQT 口径一致）
+        // 统一按"bin → 最近的音 → 音级"分拣（与后端 CQT 分拣口径一致；原 OnsetGate 分拣口径已弃用）
         pcBins = Array.from({ length: SFM_PC }, () => []);
         for (let i = 0; i < binFreqs.length; i++) {
             const note = Math.round(69 + 12 * Math.log2(binFreqs[i] / A4));
@@ -1407,7 +1406,6 @@ get: () => spec.dst[spec.key],
         }
         syncRingMap();
     }
-    let gateOptOn = false;   // 顶栏选择器里 gate 项是否已放开（避免每条 SSE 消息都去查 DOM）
     // ---------- 管线分段计时：服务器产帧 → 上屏，共 6 段 ----------
     // ① 服务器产帧（server.py 打 epoch 毫秒戳）→ ② 传输（含浏览器排队）→ ③ 解码/随流分发
     // → ④ 列节拍落格（updateBuffers 把"最近一帧"写进绝对列，tsArr 记到达时刻）
@@ -1449,12 +1447,9 @@ get: () => spec.dst[spec.key],
             const bin = atob(msg.s);
             if (!freqData || freqData.length !== bin.length) freqData = new Uint8Array(bin.length);
             for (let i = 0; i < bin.length; i++) freqData[i] = bin.charCodeAt(i);
-            // gate / wave 等随流字段：声明了 onStream 的缓冲各自消费（gate 解码+置可用，wave 拼环）
+            // wave 等随流字段：声明了 onStream 的缓冲各自消费（wave 拼环）
             Buffers.onMessage(msg);
             lastMsgArr = tArr;                        // ④ 落格归属：这帧的数据住在接下来写的那几列里
-            // gate 可用性翻转 → 输入选择器里置灰的那项放开（有真数据才有选它的意义）
-            const gb2 = Buffers.get('gate.grid');
-            if (gb2 && gb2.avail && gb2.avail() && !gateOptOn) { gateOptOn = true; enableGateOption(); }
             if (msg.freqs) {
                 if (!binFreqs || binFreqs.length !== msg.freqs.length) binFreqs = new Float64Array(msg.freqs.length);
                 for (let i = 0; i < msg.freqs.length; i++) binFreqs[i] = msg.freqs[i];
@@ -1598,7 +1593,7 @@ get: () => spec.dst[spec.key],
     function defaultCap() {
         return {
             id: 'capSession0', label: '采集会话 0', device: 'default', gain: 1,
-            derives: { fft: true, matrix: true, gate: true, wave: true },
+            derives: { fft: true, matrix: true, wave: true },
         };
     }
     function capsOf() {
@@ -1619,7 +1614,7 @@ get: () => spec.dst[spec.key],
             label: '采集会话 ' + n,
             device: 'default',
             gain: 1,
-            derives: { fft: true, matrix: true, gate: true, wave: true },
+            derives: { fft: true, matrix: true, wave: true },
         };
         caps.push(c);
         viewAutoSave();
@@ -1677,7 +1672,6 @@ get: () => spec.dst[spec.key],
     const CAP_DERIVES = [
         { key: 'fft', buffer: 'spec.fft', label: '频谱', note: 'CQT / FFT bin' },
         { key: 'matrix', buffer: 'sfm.matrix', label: '矩阵', note: '12 音级 × N 列' },
-        { key: 'gate', buffer: 'gate.grid', label: '门控', note: '逐格 onset' },
         { key: 'wave', buffer: 'wave.pcm', label: '波形', note: '峰保持抽取' },
     ];
     const capBufferId = (capId, buf) => `${capId}/${buf}`;
@@ -4927,13 +4921,6 @@ get: () => spec.dst[spec.key],
         sfmFillLines();          // 自检基准线立刻跟上来，别等下一帧
         viewAutoSave();
     }
-    function enableGateOption() {
-        // 流里见到 gate 字段（GATE_ENABLED）才有真数据：基缓冲与**每条会话派生的那份**一起放开
-        for (const o of document.querySelectorAll('#inputSel option')) {
-            if (/(^|\/)gate\.grid$/.test(o.value)) o.disabled = false;
-        }
-        try { syncEditors(false); } catch (e) {}   // 编辑器里的 InputSourcePicker 也重解析 options（gate 从置灰到放开）
-    }
     /* InputSourcePicker 的选项 hook：页面把源清单（含可用性）声明给控件库 —— 控件不认识 /api/sources，只认这个。
      *
      * 选项 = 每条会话 × 每个派生（capSession0/spec.fft 这种写法），**勾没勾都列出来**：
@@ -4941,7 +4928,7 @@ get: () => spec.dst[spec.key],
      * 取消勾选而从选项里消失，下拉就会显示成别的源（控件在值落空时回落到第一个可用项），
      * 甚至一个不剩时变成空下拉 —— 那是界面在骗人，不是数据在变。
      * 所以：未勾选的照样列，标注「（未勾选）」；真没数据这件事由 p.src 的运行期校验说（bufOf → null）。
-     * 唯一会置灰的是缓冲自己说不可用（如 --no-gate 时的 gate.grid）。 */
+     * 唯一会置灰的是缓冲自己说不可用（运行期 avail()=false 的缓冲）。 */
     window.dspInputSources = () => {
         const out = [];
         const seen = new Set();
@@ -5018,7 +5005,7 @@ get: () => spec.dst[spec.key],
             for (const b of Buffers.all()) if (!sids.has(b.id)) console.warn('[meta] 缓冲', b.id, '不在 /api/sources 清单里');
             for (const s of (inputMeta.sources || [])) if (!Buffers.get(s.id)) console.warn('[meta] /api/sources 的', s.id, '没有对应缓冲模块');
         }
-        // 先恢复存档里的选择（保存的时候 gate 可能还开着，这次启动 --no-gate → 回落 SFM）。
+        // 先恢复存档里的选择（会话派生关掉某源时，bufOf 会回落默认）。
         // 会话命名空间也认：capSession0/spec.fft（bufOf 会在会话没了/派生关掉时给 null）
         // 同上：只判 id 形态。勾掉派生 ≠ 这个源不存在，别在刷新时改掉用户的选择。
         inputSrc = (DOC.view && bufIdOk(DOC.view.input)) ? DOC.view.input : defaultInputId();

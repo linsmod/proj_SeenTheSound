@@ -21,7 +21,7 @@
  *   writeColumn(idx, env)   tick 缓冲必须：页面的列节拍（50Hz）对每列调一次，
  *                         从 env（freqData/pcBins/span/winK…）折叠/合成写入自己的第 idx 列
  *   onStream(msg, env)      可选：消费随流原始字段（解码/置可用性），每条 SSE 消息分发一次
- *   avail()                 可选：返回 false 时输入选择器置灰（如 --no-gate 的 gate.grid）
+ *   avail()                 可选：返回 false 时输入选择器置灰（运行期不可用的缓冲，如已弃用的派生）
  *
  * 页面保留的东西（故意不下放）：
  *   · 列节拍 chartWrite/chartSeq —— 多缓冲必须逐列对齐，自检的环形映射全押在这上面
