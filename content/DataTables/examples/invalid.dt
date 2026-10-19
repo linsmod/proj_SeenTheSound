@@ -1,0 +1,103 @@
+# 反例集 —— 这份文件**故意不合规**，用来演示 dt.js 的校验都拦些什么。
+#
+#   node DataTables/dt.js DataTables/examples/invalid.dt
+#
+# 期望结果：报出一堆 ✗。这不是 bug，是这些表就是拿来被拒的。
+# 放在 examples/ 下而不是根目录，通配符 `DataTables/*.dt` 就捞不到它们。
+#
+# 注意：默认是构建模式，内联表会先落盘再复验，所以跑一次会在 examples/ 下
+# 留下几个 .jsonl。想只看校验不落盘，加 --check。
+
+===== bad_noOut =====
+hint    = 缺 out —— 每张表都必须声明产物落在哪，内联也不例外
+name    = bad_noOut
+
+--- columns ---
+a | number | not-null |
+
+--- shape ---
+rows = 1
+
+--- data ---
+[1]
+
+--- end ---
+
+===== bad_shape =====
+hint    = 行数与 shape 对不上；not-null 的列给了空
+name    = bad_shape
+out     = DataTables/examples/bad_shape.jsonl
+
+--- columns ---
+a | number | not-null |
+b | string | not-null |
+
+--- shape ---
+rows    = 4
+columns = 2
+
+--- data ---
+[1,"x"]
+[2,"y"]
+[3,null]
+
+--- end ---
+
+===== bad_types =====
+hint    = 类型不符（number 拿到字符串）+ unique 撞了
+name    = bad_types
+out     = DataTables/examples/bad_types.jsonl
+
+--- columns ---
+k   | number | not-null,unique |
+tag | string  | not-null        |
+
+--- shape ---
+rows = 2
+
+--- data ---
+[1,"a"]
+["1","a"]
+
+--- end ---
+
+===== bad_structure =====
+hint    = 列名重复 + 不认识的标记 + data 与 run 同时存在
+name    = bad_structure
+out     = DataTables/examples/bad_structure.jsonl
+
+--- columns ---
+a | number | not-null       |
+a | string  | not-null,乱写 | desc="同名列，且这个标记不存在"
+
+--- shape ---
+rows = 1
+
+--- data ---
+[1]
+
+--- run ---
+program = nodejs
+argv    = DataTables/multiplicationTable.js
+argv    = DataTables/examples/bad_structure.jsonl
+
+--- end ---
+
+===== bad_primary =====
+hint    = keys.primary 指的列没声明 unique
+name    = bad_primary
+out     = DataTables/examples/bad_primary.jsonl
+
+--- columns ---
+a | number | not-null |
+
+--- keys ---
+primary = a
+
+--- shape ---
+rows = 1
+
+--- data ---
+[1]
+
+--- end ---

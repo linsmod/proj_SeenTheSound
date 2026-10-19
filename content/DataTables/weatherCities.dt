@@ -1,0 +1,42 @@
+===== weatherCities =====
+name    = weatherCities
+hint    = 城市天气（远程表：--- request --- 取数 + --- map --- 映射成行）
+version = 1
+out     = DataTables/weatherCities.jsonl
+cache   = ttl
+ttl     = 300
+
+--- request ---
+method            = GET
+url               = http://127.0.0.1:8787/v1/cities/weather
+query             = region={region}
+headers           = Accept: application/json
+auth              = bearer:WEATHER_TOKEN
+timeout           = 5000
+log               = DataTables/weatherCities/{yyMMdd}.log
+
+# 真发 HTTP，目标是本机 server.js（先 node DataTables/server.js）。
+# 早先这里是 api.example.com + fixture，于是远程取数那条路一次都没真跑过。
+# 请求和映射都是固定逻辑，由 dt.js 执行 —— 所以这张表不需要 --- run ---。
+
+--- params ---
+region | string | default=cn
+
+--- columns ---
+city       | string | not-null,unique | desc="城市"
+temp_c     | number | not-null        | desc="摄氏温度"
+humidity   | number |                 | desc="相对湿度 %"
+updated_at | string |                 | desc="更新时间"
+
+--- shape ---
+rows     = auto
+min_rows = 1
+max_rows = 1000
+columns  = 4
+
+--- map ---
+rows   = $.data.items
+tbhead = job.columns.map(x->x[0])
+row    = [$.city, $.temp_c, $.humidity, $.updated_at]
+
+--- end ---

@@ -1,0 +1,14 @@
+2026-10-19T10:48:08.021Z [remote] ───── 请求 ────────────────────────────────────────────────────────
+2026-10-19T10:48:08.021Z [remote]   GET http://127.0.0.1:8787/v1/cities/weather?region=cn
+2026-10-19T10:48:08.021Z [remote]     Accept: application/json
+2026-10-19T10:48:08.021Z [remote]     Authorization: Bearer …OKEN（已打码）
+2026-10-19T10:48:08.021Z [remote] ───── 响应 200 OK ─────────────────────────────────────────────────
+2026-10-19T10:48:08.021Z [remote]   耗时 45 ms   431 字节
+2026-10-19T10:48:08.021Z [remote]     connection: keep-alive
+2026-10-19T10:48:08.021Z [remote]     content-length: 451
+2026-10-19T10:48:08.021Z [remote]     content-type: application/json; charset=utf-8
+2026-10-19T10:48:08.021Z [remote]     date: Mon, 19 Oct 2026 10:48:08 GMT
+2026-10-19T10:48:08.021Z [remote]     keep-alive: timeout=5
+2026-10-19T10:48:08.021Z [remote] ───── 响应体 ───────────────────────────────────────────────────────
+2026-10-19T10:48:08.021Z [remote] {"code":0,"data":{"region":"cn","items":[{"city":"北京","temp_c":21.5,"humidity":38,"updated_at":"2026-10-19T08:00:00Z"},{"city":"上海","temp_c":24,"humidity":62,"updated_at":"2026-10-19T08:00:00Z"},{"city":"广州","temp_c":27.8,"humidity":75,"updated_at":"2026-10-19T08:00:00Z"},{"city":"成都","temp_c":20.1,"humidity":70,"updated_at":"2026-10-19T08:00:00Z"},{"city":"西安","temp_c":18.6,"humidity":55,"updated_at":"2026-10-19T08:00:00Z"}]}}
+2026-10-19T10:48:08.021Z [remote] 5 条 × 4 列 → DataTables/weatherCities.jsonl

@@ -1,0 +1,35 @@
+===== noteFrequency =====
+name    = noteFrequency
+hint    = 十二平均律：音名 / MIDI 号 / 频率 / 是否升号（csv 产物 + boolean 列）
+version = 1
+outfmt  = csv
+out     = DataTables/noteFrequency.csv
+
+--- columns ---
+note    | string  | not-null,unique | desc="音名"
+midi    | number  | not-null,unique | desc="MIDI 音高号"
+hz      | number  | not-null        | desc="A4=440 十二平均律频率"
+is_sharp | boolean | not-null        | desc="是不是升号"
+
+--- keys ---
+primary = note
+
+--- shape ---
+rows    = 12
+columns = 4
+
+--- data ---
+C,60,261.6256,false
+C#,61,277.1826,true
+D,62,293.6648,false
+D#,63,311.1270,true
+E,64,329.6276,false
+F,65,349.2282,false
+F#,66,369.9944,true
+G,67,391.9954,false
+G#,68,415.3047,true
+A,69,440.0000,false
+A#,70,466.1638,true
+B,71,493.8833,false
+
+--- end ---

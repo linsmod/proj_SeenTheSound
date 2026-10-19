@@ -31,10 +31,8 @@
       "content/Functions/TopK.js",
       "content/Views/dspeditview.js",
       "content/Compares/",
-      "content/My Modules/",
       "content/Devices/",
-      "content/CapSessions/",
-      "content/Modules/"
+      "content/CapSessions/"
     ],
     "panels": {
       "center": {

@@ -1,0 +1,28 @@
+===== chromagram =====
+name    = chromagram
+hint    = 十二音级强度（无表头 jsonl；生成器读**另一张表的产物**，演示表间依赖）
+version = 1
+outfmt  = jsonl
+outhead = no
+out     = DataTables/chromagram.jsonl
+
+--- columns ---
+pitch_class | string  | not-null,unique | desc="音级"
+intensity   | number  | not-null        | desc="归一化强度 0..1"
+onset_ms    | number  | not-null        | desc="起音时刻"
+
+--- keys ---
+primary = pitch_class
+
+--- shape ---
+rows     = 12
+min_rows = 1
+max_rows = 12
+columns  = 3
+
+--- run ---
+program = nodejs
+argv    = DataTables/chromagram.js
+argv    = DataTables/chromagram.jsonl
+
+--- end ---

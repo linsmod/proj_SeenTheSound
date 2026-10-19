@@ -1,0 +1,27 @@
+===== multiplicationTable =====
+name    = multiplicationTable
+hint    = 九九乘法表（9×9 数值矩形，nodejs 生成器）
+version = 1
+out     = DataTables/multiplicationTable.jsonl
+
+--- columns ---
+x1 | number | not-null |
+x2 | number | not-null |
+x3 | number | not-null |
+x4 | number | not-null |
+x5 | number | not-null |
+x6 | number | not-null |
+x7 | number | not-null |
+x8 | number | not-null |
+x9 | number | not-null |
+
+--- shape ---
+rows    = 9
+columns = 9
+
+--- run ---
+program = nodejs
+argv    = DataTables/multiplicationTable.js
+argv    = DataTables/multiplicationTable.jsonl
+
+--- end ---

@@ -1,0 +1,63 @@
+===== pitchClass =====
+name    = pitchClass
+hint    = 十二音级（单列纯文本：lines 格式没有表头）
+version = 1
+outfmt  = lines
+out     = DataTables/pitchClass.txt
+
+--- columns ---
+pitch_class | string | not-null,unique | desc="音级"
+
+--- keys ---
+primary = pitch_class
+
+--- shape ---
+rows    = 12
+columns = 1
+
+--- data ---
+C
+C#
+D
+D#
+E
+F
+F#
+G
+G#
+A
+A#
+B
+
+--- end ---
+
+===== pitchClassTransposed =====
+name    = pitchClassTransposed
+hint    = 同一组音级横过来摆成 12 列 × 1 行（多列走 jsonl，不是 lines）
+version = 1
+outfmt  = jsonl
+outhead = yes
+out     = DataTables/pitchClassTransposed.jsonl
+
+--- columns ---
+pc_01 | string | not-null | desc="第 1 音"
+pc_02 | string | not-null | desc="第 2 音"
+pc_03 | string | not-null | desc="第 3 音"
+pc_04 | string | not-null | desc="第 4 音"
+pc_05 | string | not-null | desc="第 5 音"
+pc_06 | string | not-null | desc="第 6 音"
+pc_07 | string | not-null | desc="第 7 音"
+pc_08 | string | not-null | desc="第 8 音"
+pc_09 | string | not-null | desc="第 9 音"
+pc_10 | string | not-null | desc="第 10 音"
+pc_11 | string | not-null | desc="第 11 音"
+pc_12 | string | not-null | desc="第 12 音"
+
+--- shape ---
+rows    = 1
+columns = 12
+
+--- data ---
+["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]
+
+--- end ---
