@@ -338,7 +338,10 @@ console.log('入口校验 / TopK axis=t');
   registerFunction({ id: 'Want12', kind: 'plain', io: { in: { rank: 1, axis: 'ch', size: 12 }, out: { rank: 1 } }, f: (fs) => Float64Array.from(Array(7).fill(9)) });
   const rIn = runChain([{ mod: getFunction('Want12') }], stampAx(Float64Array.from(Array(5).fill(1)), axis1('ch', 5)));
   ok('io.in 不符 → 旁路并记错', !!rIn.st.ERROR && /输入形状不符/.test(rIn.st.ERROR.msg), rIn.st.ERROR && rIn.st.ERROR.msg);
-  ok('入口不符时输出 = 输入（链未断）', eq(Array.from(rIn.out), [1, 1, 1, 1, 1]), Array.from(rIn.out));
+  // 页面（runColumn）依赖这条：记错的同时**必须**仍返回一个可落盘的数组，
+  // 否则"旁路"在画布上会表现成整图冻住。两条一起断过，所以并成一句断言盯着。
+  ok('入口不符时输出 = 输入（链未断，且页面照常写这一列）',
+    !!rIn.st.ERROR && eq(Array.from(rIn.out), [1, 1, 1, 1, 1]), Array.from(rIn.out));
   const rInOk = runChain([{ mod: getFunction('Want12') }], stampAx(Float64Array.from(Array(12).fill(1)), axis1('ch', 12)));
   ok('io.in 相符 → 正常执行', !rInOk.st.ERROR && rInOk.out.length === 7, rInOk.out.length);
   // 停用级不校验入口

@@ -1074,7 +1074,11 @@
         try { r = DSPRun(ch.st); }
         catch (e) { ch.dspMs = ema(ch.dspMs, performance.now() - tD); ch.procErr = String((e && e.message) || e); return; }
         ch.dspMs = ema(ch.dspMs, performance.now() - tD);
-        if (ch.st.ERROR) { ch.procErr = ch.st.ERROR.key + ' ' + ch.st.ERROR.msg; return; }
+        // 某一级的 io 不符或抛错 = **该级被旁路**，链照常跑完（Compile 的约定），
+        // r 就是旁路后的结果。所以这一列照常落盘，只把错误文本挂出来 ——
+        // 早先这里直接 return，等于把算好的结果丢掉、画面冻在上一次的值，
+        // "旁路"于是变成"整图停摆"且毫无视觉痕迹。顺带清空：一次瞬时错误不该永久留在标题上。
+        ch.procErr = ch.st.ERROR ? (ch.st.ERROR.key + ' ' + ch.st.ERROR.msg) : '';
         const out = ch.out;
         // 行数跟随链的实际输出（不是写死 12）：vec12 链 = 12 行；标量链（plain 返回数字）= 1 行；
         // "每帧出 k 个数"的链（如 MinMaxBand）= k 行。空出来的旧行清 0，不给渲染器留残影。
