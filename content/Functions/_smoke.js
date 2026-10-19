@@ -31,6 +31,8 @@ vm.runInThisContext(fs_.readFileSync(path.join(REPO, 'content', 'Buffers', 'Buff
 for (const f of fs_.readdirSync(path.join(REPO, 'content', 'Buffers')).filter((x) => x.endsWith('.js') && x !== 'Buffers.js').sort()) {
   vm.runInThisContext(fs_.readFileSync(path.join(REPO, 'content', 'Buffers', f), 'utf8'), { filename: 'Buffers/' + f });
 }
+// 视图注册表：实例集的记账现在是它的独角戏，得有回归网
+vm.runInThisContext(fs_.readFileSync(path.join(REPO, 'content', 'Views', 'Views.js'), 'utf8'), { filename: 'Views.js' });
 
 let pass = 0, fail = 0;
 function ok(name, cond, extra) {
@@ -682,9 +684,58 @@ console.log('视图约定');
     { handlers: handlers.length, offenders: bad.length });
   ok('每个状态变化都指向一个局部刷新，而不是整卡',
     /refreshBadge\(\)/.test(capSrc) && /refreshGraphs\(\)/.test(capSrc));
-  ok('mount 返回真实例（p._vi 有用），destroy 优先用它摘除',
-    /destroy\(p, inst\)/.test(capSrc) && /LIVE\.indexOf\(inst\)/.test(capSrc));
-  ok('mount 不再返回空占位 {}', !/return \{\};/.test(capSrc));
+  ok('mount 返回真实例（p._vi 有用），不再返回空占位 {}', !/return \{\};/.test(capSrc));
+  // 实例集归注册表后，视图里不该再有自维护的 LIVE
+  ok('三个视图都不再自维护 LIVE',
+    ['capview', 'dspeditview', 'textview'].every((f) => !/\bLIVE\b(?!\s*\/)/.test(
+      fs_.readFileSync(path.join(REPO, 'content', 'Views', f + '.js'), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ''))));
+}
+
+/* ---------- 18. 视图实例集：Views 注册表统一记账 ---------- */
+console.log('视图实例集');
+{
+  const V = window.Views;
+  const seen = [];
+  V.registerView({
+    id: '_t1',
+    mount: (p) => ({ p, tag: 'a' + p.k }),
+    tick(inst) { seen.push(inst.tag); if (inst.boom) throw new Error('boom'); },
+    destroy(p, inst) { seen.push('destroy:' + inst.tag); },
+  });
+  const v1 = V.get('_t1');
+  const paneA = { k: 1 }, paneB = { k: 2 };     // 宿主重挂时传的是**同一个** pane 对象
+  const i1 = V.mount(v1, paneA);
+  V.mount(v1, paneB);
+  V.tick();
+  ok('mount 登记的实例逐个收到 tick', eq(seen, ['a1', 'a2']), seen);
+
+  seen.length = 0;
+  V.destroy(v1, paneA, i1);
+  V.tick();
+  ok('destroy 摘除后不再收到 tick，且回调拿得到实例', eq(seen, ['destroy:a1', 'a2']), seen);
+
+  // 重挂同一个 p：旧实例必须被顶掉，否则一张卡会被画两遍
+  seen.length = 0;
+  V.mount(v1, paneB);
+  V.tick();
+  ok('同一 p 重挂只留一个实例', eq(seen, ['a2']), seen);
+
+  // 某个实例 tick 抛错，不能带倒后面的：让会炸的那个排在**前面**
+  const warn = console.warn; console.warn = () => {};      // 这条要的就是它打出来
+  const bad = V.mount(v1, { k: 3 });
+  bad.boom = true;
+  V.mount(v1, { k: 4 });
+  seen.length = 0;
+  V.tick();
+  console.warn = warn;
+  ok('一个实例 tick 抛错不影响后面的实例',
+    seen.indexOf('a3') >= 0 && seen[seen.length - 1] === 'a4', seen);
+
+  // 不返回实例的视图（纯列表）不该被记账，否则会攒下一串 undefined
+  V.registerView({ id: '_t2', mount: () => undefined });
+  const v2 = V.get('_t2');
+  const before = V.mount(v2, { k: 1 });
+  ok('mount 返回 undefined 的视图不记账', before === undefined);
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}。`);

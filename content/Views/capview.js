@@ -25,10 +25,9 @@
 (function () {
     const H = () => window.dspHost;
     const P = () => window.DSPBufPack;
-    // 已挂载的会话卡（只为了 tick 里有东西可画）。框架的 tick() 不回传实例
-    // （Views.js："实例集合由各视图自管"），所以这层自管是约定内的；
-    // 但**身份用返回的 inst 本身**，不拿 p 当钥匙 —— p._vi 记的就是它。
-    let LIVE = [];
+    // 实例集归 Views 注册表管（Views.mount 登记 / Views.tick 逐实例回调 /
+    // Views.destroy 摘除）—— 视图里不再各养一份 LIVE，那是三份近似不等价的记账。
+    // 所以本视图的 tick 只管"把这一张卡画出来"，不负责枚举。
     const el = (tag, cls, text) => {
         const e = document.createElement(tag);
         if (cls) e.className = cls;
@@ -245,74 +244,52 @@
         return { inst, refreshAll: () => { refreshDerives(); refreshGraphs(); refreshBadge(); } };
     }
 
-    function mountOne(p, id) {
+function mountOne(p, id) {
         const h = H();
         const c = h.caps.get(id);
-// 同一条 key 重挂：先撤掉旧实例，别让 tick 画已经离树的那块
-        const stale = LIVE.findIndex((x) => x.p === p);
-        if (stale >= 0) LIVE.splice(stale, 1);
-        const inst = { p, parts: [] };
-
         if (!c) {
             p.el.textContent = '';
             p.el.appendChild(el('div', 'tpl-empty', `会话 ${id} 已经不存在了（可能被删掉了）`));
-            LIVE.push(inst);              // 空卡也要登记：它同样占着 p.el
-            return inst;
+            return { p, parts: [] };
         }
-        const ui = buildSessionCard(h, c, p);
-        LIVE.push(ui.inst);
-        return ui.inst;
+        return buildSessionCard(h, c, p).inst;
     }
 
     Views.registerView({
         id: 'capview',
 
-        // 返回值会被宿主存进 p._vi —— 返回真实例，别再给个 {} 占位。
+        // 返回值会被宿主存进 p._vi，并由注册表登记为实例 —— 返回真实例，别再给 {} 占位。
         mount(p) {
             const h = H();
             const key = String(p.key || '');
             const id = h.caps.idOf(key);
-            if (!id) {
-                mountList(p);
-                const inst = { p, parts: [], list: true };
-                const stale = LIVE.findIndex((x) => x.p === p);
-                if (stale >= 0) LIVE.splice(stale, 1);
-                LIVE.push(inst);
-                return inst;
-            }
+            if (!id) { mountList(p); return { p, parts: [], list: true }; }
             return mountOne(p, id);
         },
 
         // 派生缓冲的图每帧跟一次数据面：打包走 _bufpack、画交 ChartRenderers，
         // 所以会话卡里看到的与数据面是同一块环、同一套画法。
-        tick() {
+        // 框架逐实例回调，这里只管画**这一张**卡。
+        tick(inst) {
             const env = window.dspEnv;
             const pk = P();
             if (!env || !pk || !window.ChartRenderers) return;
+            const hostEl = inst.p.el;
+            if (!hostEl || hostEl.hidden || !hostEl.isConnected) return;   // 隐藏/离树不画
             const now = performance.now();
-            for (const inst of LIVE) {
-                const hostEl = inst.p.el;
-                if (!hostEl || hostEl.hidden || !hostEl.isConnected) continue;   // 隐藏/离树不画
-                for (const part of inst.parts) {
-                    if (now - (part.fitAt || 0) > 500) {        // 宽度变了再重量（每帧读 rect 会逼布局）
-                        part.fitAt = now;
-                        const w = Math.round(part.cv.getBoundingClientRect().width);
-                        if (w > 0 && w !== part.cv._w) part.cv._w = pk.fit(part.cv);
-                    }
-                    const w = part.cv._w || 320;
-                    const view = pk.view(part.b, w, part.cv._h, env);
-                    if (view) ChartRenderers.get(pk.rendererOf(part.b)).draw(part.ctx, view);
+            for (const part of inst.parts) {
+                if (now - (part.fitAt || 0) > 500) {        // 宽度变了再重量（每帧读 rect 会逼布局）
+                    part.fitAt = now;
+                    const w = Math.round(part.cv.getBoundingClientRect().width);
+                    if (w > 0 && w !== part.cv._w) part.cv._w = pk.fit(part.cv);
                 }
+                const w = part.cv._w || 320;
+                const view = pk.view(part.b, w, part.cv._h, env);
+                if (view) ChartRenderers.get(pk.rendererOf(part.b)).draw(part.ctx, view);
             }
         },
 
-        // 框架把 p._vi 原样回传（Views.js 的 destroy(p, inst) 契约）——
-        // 直接用它摘除，不必再按 p 线性扫一遍。
-        destroy(p, inst) {
-            const i = LIVE.indexOf(inst);
-            if (i >= 0) { LIVE.splice(i, 1); return; }
-            const byP = LIVE.findIndex((x) => x.p === p);   // 兜底：宿主没回传实例时
-            if (byP >= 0) LIVE.splice(byP, 1);
-        },
+// 实例集由注册表摘，这里没有要额外释放的东西（DOM 由 paneDetach 统一清）。
+        destroy() {},
     });
 })();

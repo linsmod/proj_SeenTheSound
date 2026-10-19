@@ -2527,19 +2527,21 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
             confirmClose: () => true,
         },
     };
-    // 派发：所有"从 Views 注册表挂视图"的入口都走这里（p._vi = 视图的实例，destroy 时原样回传）。
+    // 派发：所有"从 Views 注册表挂视图"的入口都走这里。
+    // **必须经 Views.mount / Views.destroy**：实例集归注册表管，直接调 V.mount
+    // 的话实例就没人记账，tick 不会画到它、destroy 也摘不掉。
     // 视图模块没载入时静默跳过 —— 面板空着总比抛错白屏好。
     function mountView(p, id) {
         const V = window.Views && Views.get(id);
         if (!V) return;
-        try { p._vi = V.mount(p); }
+        try { p._vi = Views.mount(V, p); }
         catch (err) { console.warn('[view:' + id + '] mount 失败', err); p._vi = null; }
     }
     function unmountView(p) {
         // 视图 id = 这条 pane 的 view 名（dsplistview / dspview / capview / srcview 都同名注册；
         // fnview 是页面内建的，不在注册表里 → V 为 null，跳过即可）
         const V = window.Views && Views.get(p.view);
-        if (V && V.destroy && p._vi) { try { V.destroy(p, p._vi); } catch (err) { console.warn('[view] destroy 失败', err); } }
+        if (V && p._vi) Views.destroy(V, p, p._vi);
         p._vi = null;
     }
     function viewImplOf(name) { return VIEW_IMPL[name] || VIEW_IMPL.dsplistview; }

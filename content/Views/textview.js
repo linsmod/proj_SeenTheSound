@@ -16,7 +16,7 @@
  * ============================================================ */
 
 (function () {
-    const LIVE = [];
+    // 无自维护的实例集：摘除由 Views 注册表做，本视图只在 destroy 里把自己的实例标记作废。
 
     Views.registerView({
         id: 'srcview',
@@ -29,7 +29,7 @@
             bar.textContent = '读取 ' + p.key + ' …';
             host.appendChild(bar);
             const inst = { p, bar, aborted: false };
-            LIVE.push(inst);
+            // 实例集归 Views 注册表，这里不登记
 
             // 地址由 provider 给；provider 没声明 read（代码目录的 .js）就用 key 自己 fetch。
             const url = (window.Resources && Resources.read && Resources.read(p.key)) || p.key;
@@ -58,9 +58,8 @@
             return inst;
         },
 
-        destroy(p) {
-            const i = LIVE.findIndex((inst) => inst.p === p);
-            if (i >= 0) { LIVE[i].aborted = true; LIVE.splice(i, 1); }
+        destroy(p, inst) {
+            if (inst) inst.aborted = true;      // 异步 fetch 还在飞：标记作废，别往离树的 DOM 上写
         },
     });
 })();

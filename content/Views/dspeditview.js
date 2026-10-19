@@ -25,7 +25,7 @@
     const E = () => window.dspHost.edit;
     const OUT_C_H = 132;      // 输出图画布高（与中栏卡片一致）
     const CARD_C_H = 132;     // 逐级卡里那张画布的高
-    const LIVE = [];          // 已挂载的实例（与 capview 同一套：每帧挨个问要不要画）
+    // 实例集归 Views 注册表管：mount 登记、tick 逐实例回调、destroy 摘除。
 
     // 算子选择触发器：OpPicker（GroupedMenu 的算子特例）—— 弹出部分是分组菜单而不是
     // 原生 <select> 的系统层。分组名 / ◇⧉ 前缀 / 行内提示都由页面的 window.dspOps hook 给，
@@ -352,7 +352,6 @@
             // 注：此刻 p._vi 还没被宿主赋值（mountView 是 p._vi = V.mount(p)），sync 里的
             // E().dirty() 找不到本实例 —— 脏标记不归面板管（标签黄点 / 树上 ✎），这里无需补。
             inst.sync(true);
-            LIVE.push(inst);
             return inst;
         },
 
@@ -361,13 +360,11 @@
             const h = H();
             if (inst.out) h.dropChart(p, inst.out);
             for (const c of inst.cards || []) h.dropChart(p, c);
-            const i = LIVE.indexOf(inst);
-            if (i >= 0) LIVE.splice(i, 1);
         },
 
-        // 每帧：各实例自己决定画不画（隐藏 / 离树的跳过）
-        tick() {
-            for (const inst of LIVE) inst.tick();
+        // 每帧：框架逐实例回调；画不画由该实例自己判断（隐藏 / 离树的跳过）
+        tick(inst) {
+            if (inst) inst.tick();
         },
     });
 })();
