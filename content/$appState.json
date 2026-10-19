@@ -30,8 +30,8 @@
       "content/Functions/Id.js",
       "content/Functions/TopK.js",
       "content/Views/dspeditview.js",
-      "content/Compares/",
       "content/Devices/",
+      "content/DataTables/",
       "content/CapSessions/"
     ],
     "panels": {
@@ -39,12 +39,6 @@
         "groups": [
           {
             "tabs": [
-              "content/Modules/",
-              "content/My Modules/YES.json",
-              "content/My Modules/untitled-2.json",
-              "content/Compares/",
-              "content/Compares/untitled.cmpv",
-              "content/My Functions/",
               "content/Functions/",
               "content/My Modules/",
               "content/Buffers/",
@@ -62,9 +56,15 @@
               "content/CapSessions/",
               "content/Modules/inv+log+rescale.json",
               "content/Modules/inv.json",
-              "content/Modules/input.json"
+              "content/Modules/input.json",
+              "content/Modules/inv+rank.json",
+              "content/Buffers/sfm.flatness.js",
+              "content/DataTables/",
+              "content/DataTables/DataTables/",
+              "content/DataTables/examples/",
+              "content/DataTables/weatherCities/"
             ],
-            "active": "content/Modules/",
+            "active": "content/Devices/",
             "size": 1
           }
         ],
@@ -85,12 +85,14 @@
     "render": {
       "content/Modules/inv+log+rescale.json": "bars",
       "content/Modules/inv+pow+rescale.json": "line",
+      "content/Modules/inv+rank.json": "heatmap",
       "content/My Modules/InputSwitch.json": "table",
       "content/My Modules/untitled-10.json": "bandwidth",
       "content/My Modules/untitled-2.json": "wave",
       "content/My Modules/untitled.json": "line"
     },
     "span": {
+      "content/Modules/inv+log+rescale.json": 2,
       "content/My Modules/Hello.json": 3,
       "content/My Modules/YES.json": 3,
       "content/My Modules/untitled-2.json": 2
@@ -117,14 +119,14 @@
     ],
     "splits": [
       280.79998779296875,
-      499.1998291015625
+      497.599853515625
     ],
     "captures": [
       {
         "id": "capSession0",
         "label": "采集会话 0",
         "device": "default",
-        "gain": 1,
+        "gain": 8.000001,
         "derives": {
           "level": true,
           "flatness": true,

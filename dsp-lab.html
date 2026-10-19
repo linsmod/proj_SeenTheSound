@@ -345,6 +345,8 @@
     .dsplist .cap-bufs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
     .dsplist .cap-buf { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .dsplist .cap-buf canvas.mx { width: 100%; display: block; border-radius: 4px; background: #070c1a; }
+    /* 属性表（控件自带样式，这里只补它在 .cap-buf 里与画布的间距） */
+    .dsplist .cap-props { margin-top: 4px; }
     .dsplist .badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 400; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #8fa2c8; }
     .dsplist .badge.on { background: rgba(74,224,255,0.16); color: #9fe8ff; border-color: rgba(74,224,255,0.4); }
     .fnview .st, .srcview .st { padding: 3px 8px; background: #0a1022; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; font-size: 11px; color: #8fa2c8; font-family: Consolas, monospace; }
@@ -413,6 +415,9 @@
 <script src="/content/UIControls/OpPicker.js"></script>
 <script src="/content/UIControls/SaveFileDialog.js"></script>
 <script src="/content/UIControls/NoticeBar.js"></script>
+<!-- 属性表：只读显示件（不是参数控件，没有 get/commit）。会话卡里每块缓冲一张，
+     见 content/Views/capview.js 的 bufProps -->
+<script src="/content/UIControls/PropertyGrid.js"></script>
 <!-- 数据面缓冲：注册表 → 各缓冲模块（一个文件一个缓冲；页面的列节拍/随流分发见 connectSSE/updateBuffers） -->
 <script src="/content/Buffers/Buffers.js"></script>
 <script src="/content/Buffers/sfm.flatness.js"></script>

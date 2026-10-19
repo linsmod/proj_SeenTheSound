@@ -5,7 +5,7 @@
  *
  * 两种 key：
  *   content/CapSessions/           → 清单：一格一个会话 + 「新建会话」
- *   content/CapSessions/<id>       → 单个会话的编辑卡（设备 / 增益 / 并行派生 / 派生的 buffer id + 图）
+ *   content/CapSessions/<id>       → 单个会话的编辑卡（设备 / 增益 / 并行派生 / 派生的 buffer id + 图 + 属性表）
  *
  * 与 content/Captures/*.cap 的分工：.cap 是"这样采"的**配置模板**（可命名、可版本管理），
  * session 是"正在这么采"的**运行时实例**（自己的派生开关 + 自动生成的缓冲区命名空间）。
@@ -19,12 +19,17 @@
  *   · 说明行 = .cmpv-head；路径行 = .tfile；标题 = .ttitle；副行 = .tdesc；等宽副行 = .pipe
  *   · 参数行 = .ctl（顶栏参数条同一个类：label 与控件同排）
  *   · 按钮 = .lbtn；小字 = .cap-note；buffer id = .cap-id（等宽青色）
- * 所以样式改动只动 CSS，视图不自己发明观感。
+ * 唯一的例外是每块缓冲下面那张属性表：它是 content/UIControls/PropertyGrid.js 这个
+ * **控件**，样式由控件自带（与 LevelBar / NoticeBar 同一路），视图只喂行。
+ * 所以样式改动仍然只动 CSS —— 只是那部分 CSS 住在控件自己的文件里。
  * ============================================================ */
 
 (function () {
     const H = () => window.dspHost;
     const P = () => window.DSPBufPack;
+    // 属性表控件（只读显示件）。控件没载入时**照旧画图**，只是少一张表 ——
+    // 少一张表好过整张会话卡白掉。
+    const C = () => (window.UIControls && window.UIControls.WIDGETS ? window.UIControls.WIDGETS.PropertyGrid : null);
     // 实例集归 Views 注册表管（Views.mount 登记 / Views.tick 逐实例回调 /
     // Views.destroy 摘除）—— 视图里不再各养一份 LIVE，那是三份近似不等价的记账。
     // 所以本视图的 tick 只管"把这一张卡画出来"，不负责枚举。
@@ -52,6 +57,55 @@
 
     function badge(on) {
         return el('span', 'badge ' + (on ? 'on' : 'off'), on ? 'running' : 'standby');
+    }
+
+    /* 时间窗、画法、时间基一律问缓冲自己（b.present / pk.windowSec），
+     * **别在视图里写 5s/2s 这种常数，也别按 b.ring 分流** —— ring 只是
+     * "有没有声明 layout"的后果，是分配细节，拿它当语义迟早对不上。 */
+    const secNum = (x) => (Number.isFinite(x) && x > 0 ? x.toFixed(1) + 's' : '—');
+    const winOf = (h, b) => secNum(P().windowSec(b, h));
+
+    // 轴：'ch[12] × t[250]'（与 fnview 参数/缓冲铭牌那套 dims 写法同口径）。
+    // 没声明 layout 的自管缓冲压根没有 ax —— 那是"没有这根轴"，不是"轴长为 0"。
+    const axText = (a) => (Array.isArray(a) && a.length)
+        ? a.map((x) => x.name + '[' + x.size + ']').join(' × ') : null;
+
+    /* 一块缓冲的属性表：**声明的**（注册表模块写下的字段）与**实况的**（现在实际多大）
+     * 摆在一张表里。实况项的值写成函数 → 属性表每次重画才问，所以"刚建好还没数据"
+     * "换设备重建过环"这类变化在勾完派生后自己会跟上，不必手动重挂卡片。
+     *
+     * 行的分组按"读的人会先问什么"排：这块是什么 → 什么形状 → 画成什么样 → 能不能当输入。 */
+    function bufProps(h, ref, b) {
+        const pk = P();
+        const ring = !!b.ring;
+        return [
+            { label: '缓冲 id', value: ref, mono: true },
+            { label: '标签', value: b.label },
+            { label: '来源', value: b.srcFile ? 'Buffers/' + b.srcFile : null, mono: true },
+
+            { sep: '形状' },
+            { label: '轴', value: axText(b.ax), mono: true },
+            { label: '存储', value: ring ? `自管环 Float32[${b.ring.length}]` : `Float32[${b.buf ? b.buf.length : 0}]`, mono: true },
+            { label: 'dtype', value: b.dtype || 'f32', mono: true },
+            { label: '值域', value: b.range, mono: true },
+            { label: '单位', value: b.unit, wrap: true },
+
+            { sep: '呈现' },
+            { label: '渲染器', value: pk.rendererOf(b), mono: true },
+            { label: '时间基', value: pk.windowKind(b) === 'ring' ? 'ring · 样本域' : 'frame · 帧域', mono: true },
+            { label: '窗口', value: () => winOf(h, b), mono: true },
+            ...(b.binLen ? [{ label: '有效通道', value: () => String(b.binLen()), mono: true }] : []),
+
+            { sep: '接入' },
+            { label: 'role', value: b.role === 'input' ? 'input · 链输入' : ((b.role || 'aux') + ' · 仅存储'), mono: true },
+            { label: '变长', value: !!b.variadic, mono: true },
+            { label: '写入', value: b.writeColumn ? 'writeColumn · 列节拍' : (b.onStream ? 'onStream · 随流' : null), mono: true },
+            ...(ring ? [{ label: '写游标 w', value: () => `${b.w | 0} / ${b.ring.length}`, mono: true }] : []),
+            ...(b.avail ? [{ label: '可用性', value: () => (b.avail() ? '可用' : '不可用'), hint: '缓冲自己报的运行期可用性（avail()）' }] : []),
+
+            { sep: '备注' },
+            { label: 'note', value: b.note, wrap: true },
+        ];
     }
 
     /* ---- 会话清单：一格一条，与「我的模块」列表同一种卡片 ---- */
@@ -160,11 +214,8 @@
         const bufsBox = el('div', 'cap-bufs');
         card.appendChild(bufsBox);
 
-        // 时间窗、画法、时间基一律问缓冲自己（b.present / pk.windowSec），
-        // **别在视图里写 5s/2s 这种常数，也别按 b.ring 分流** —— ring 只是
-        // "有没有声明 layout"的后果，是分配细节，拿它当语义迟早对不上。
-        const secNum = (x) => (Number.isFinite(x) && x > 0 ? x.toFixed(1) + 's' : '—');
-        const winOf = (b) => secNum(pk.windowSec(b, h));
+        // 时间窗 / 画法 / 时间基的口径见文件头 secNum·winOf·bufProps 上面那段
+        // （这几个已提到模块作用域：属性表也要问同一份 windowSec，别再抄一遍）
 
         // 勾选区：只在校验/整体刷新时重建，日常勾选不动它（否则会销毁用户刚点的那个框）
         function refreshDerives() {
@@ -197,20 +248,25 @@
                 const b = h.caps.resolve(ref);
                 if (!b) continue;
                 const wrap = el('div', 'cap-buf');
-                wrap.appendChild(el('div', 'tfile', ref + ' · 窗口 ' + winOf(b)));
+                wrap.appendChild(el('div', 'tfile', ref + ' · 窗口 ' + winOf(h, b)));
                 const cv = document.createElement('canvas');
                 cv.className = 'mx'; cv.style.height = '72px'; cv._h = 72; cv._w = 0;
                 wrap.appendChild(cv);
+                // 图下面那张属性表：这块缓冲**是什么形状、画成什么样、能不能当输入**。
+                // 它是只读显示件（没载入就少一张表），tick 里低频重问实况项。
+                const PG = C();
+                const pg = PG ? PG({ props: bufProps(h, ref, b) }) : null;
+                if (pg) { pg.el.classList.add('cap-props'); wrap.appendChild(pg.el); }
                 bufsBox.appendChild(wrap);
-                inst.parts.push({ b, cv, ctx: cv.getContext('2d') });
+                inst.parts.push({ b, ref, cv, pg, ctx: cv.getContext('2d') });
             }
             if (inst.parts.length) {
                 // 为什么两张图滚速不一样：它们的时间基本来就不同（帧域按列、样本域按样本）。
                 // 写在这儿，免得把"尺度不同"看成"掉帧 / 重复写"。
                 // 窗口长度从**已经建好的图**上读（同一个 windowSec），不再硬编码缓冲 id 另算一遍。
                 const ringPart = inst.parts.find((x) => pk.windowKind(x.b) === 'ring');
-                noteEl.textContent = `时间窗：帧域 ${winOf(inst.parts[0].b)}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`
-                    + (ringPart ? ` · 样本域 ${winOf(ringPart.b)}（自管环）—— 两种尺度，滚动速度自然不同` : '');
+                noteEl.textContent = `时间窗：帧域 ${winOf(h, inst.parts[0].b)}（${h.CHART_N} 列 × ${h.CHART_HZ}Hz）`
+                    + (ringPart ? ` · 样本域 ${winOf(h, ringPart.b)}（自管环）—— 两种尺度，滚动速度自然不同` : '');
             } else {
                 noteEl.textContent = '并行派生全关：没有图可画（勾上任意一项就会画出来）';
             }
@@ -282,6 +338,10 @@ function mountOne(p, id) {
                     part.fitAt = now;
                     const w = Math.round(part.cv.getBoundingClientRect().width);
                     if (w > 0 && w !== part.cv._w) part.cv._w = pk.fit(part.cv);
+                    // 属性表跟着同一拍子重问：窗口 / 有效通道 / 写游标 / avail() 都是实况项，
+                    // 勾完派生时缓冲往往还没收到第一条流，那会儿量出来的是 0。
+                    // 2Hz 足够 —— 这些数变到肉眼能分辨要几秒，60fps 重问只是白烧 DOM。
+                    if (part.pg) part.pg.set(bufProps(H(), part.ref, part.b));
                 }
                 const w = part.cv._w || 320;
                 const view = pk.view(part.b, w, part.cv._h, env);
