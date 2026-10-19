@@ -1297,10 +1297,10 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
     // 页面只负责列节拍（Buffers.writeColumn）与随流分发（Buffers.onMessage）。
     const bufEnv = { freqData: null, pcBins: null, span: SFM_SPAN, winK: 10 };   // 列节拍的求值上下文（winK 随滑杆同步）
     let inputSrc = '';                 // 由视图存档恢复（initInputSel）；chooseInput() 改。空 = 还没定，用默认会话
-    // 默认输入：默认会话（capsOf 一定有的 capSession0）的矩阵那块。输入源**只认会话写法**，
-    // 所以默认值也得是命名空间的 —— 不能再写 'sfm.flatness' 这种基缓冲 id。
-    // 默认端口 = 平坦度（12 音级 × 时间，链最常用的那一路）
-    const defaultInputId = () => capBufferId(capsOf()[0].id, 'sfm.flatness');
+    // 默认输入：**正在采的那条**会话的平坦度那一块（不是 capsOf()[0] —— 那可能正 standby）。
+// 输入源只认会话写法，所以默认值也得是命名空间的 —— 不能再写 'sfm.flatness' 这种基缓冲 id。
+// 默认端口 = 平坦度（12 音级 × 时间，链最常用的那一路）
+    const defaultInputId = () => capBufferId((liveCap() || { id: 'capSession0' }).id, 'sfm.flatness');
     /* 缓冲 id → 缓冲对象。**只认会话命名空间**：capSession1/spec.level
      * （≡ 基缓冲 spec.level 那一块；服务端还没按会话分叉，数据是同一块）。
      * 为什么从 id 反解、不另维护一张"会话缓冲表"：会话是视图状态（可增删），
@@ -1701,7 +1701,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
     // 所以最多只有一条会话 running，其余是 standby。
     // 挑法：明确绑了当前设备的优先，其次才是"系统默认"那条；同档内只认**第一条** ——
     // 两条同时 running 就是在骗人（服务端根本没有第二路流）。
-    function capRunning(c) {
+    function capPicked(c) {
         if (!c) return false;
         const list = capsOf();
         if (DEVICES.kind === 'device') {
@@ -1715,6 +1715,13 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
         // 测试音 / 文件源：device 位存的是 'tone:…' 之类，同样只认第一条
         return list.find((o) => typeof o.device === 'string' && o.device !== 'default') === c;
     }
+// 正在采的那条会话 —— "哪条会话在跑"的**唯一**决定点。
+    // 徽标、顶栏默认输入、源下拉默认选中都读它：写死 capsOf()[0] 会和它分叉
+    // （用户把别的会话绑到当前设备后，默认输入就指向一条 standby 会话的命名空间）。
+    // 挑不出就退回第一条：服务端**确实**只有一路流在跑，让会话去认领它比"全都 standby"
+    // 诚实 —— 否则用户看到满屏灰灯，却拿不到任何解释。
+    function liveCap() { return capsOf().find(capPicked) || capsOf()[0] || null; }
+    function capRunning(c) { return !!c && c === liveCap(); }
     /* 请求制显示：tag 进队，微任务里统一决策一次并清空。
      * 异步是为了一批意图只决策一次（一次任务里连点几下 ⇝ 一次 apply），且决策时触发它的
      * open() 已全部完工 —— pane 建在了仍隐藏的容器里，靠 flush 的 refitAll 按真实宽度重建。
