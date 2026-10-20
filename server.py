@@ -52,6 +52,10 @@ from collections import deque
 
 import numpy as np
 from flask import Flask, Response, jsonify, request, send_from_directory
+from cqt_spectrum import (
+    CQTSpectrum, a_weight_db,
+    CQT_BINS_PER_OCTAVE, CQT_PAD_BINS, CQT_FMIN, CQT_FMAX,
+)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -94,34 +98,9 @@ GATE_P = {
 }
 GATE_HOLD_N = len(GATE_P["hold"])
 
-# ---- CQT 配置（--mode cqt）：对数等距 bin，解决 FFT 线性 bin 低频分辨率不足 ----
-# 频率范围对准钢琴 88 键：A0(27.5Hz) – C8(4186Hz)，前端音区按八度对齐划分。
-# 栅格两端各外扩 1 个 bin（1/3 半音）：让 A0 的"平侧肩"、C8 的"锐侧肩"也有 bin，
-# 于是 88 键每键都拿到 {note-1/3, note, note+1/3} 三个 bin（否则首尾各只有 2 个）。
-CQT_BINS_PER_OCTAVE = 36  # 每八度 bin 数：36 → 每个半音 3 个 bin
-CQT_PAD_BINS = 1                                      # 栅格向两端各外扩的 bin 数（0 = 严格 A0..C8）
-CQT_FMIN = 27.5 * 2.0 ** (-CQT_PAD_BINS / CQT_BINS_PER_OCTAVE)    # ≈26.98Hz（A0 往下 1/3 半音）
-CQT_FMAX = 4186.01 * 2.0 ** (CQT_PAD_BINS / CQT_BINS_PER_OCTAVE)  # ≈4267Hz（C8 往上 1/3 半音）
-
 SM = {"alpha": 0.6}                  # 平滑系数（页面滑块实时改）
 
 app = Flask(__name__)
-
-
-def a_weight_db(freqs):
-    """IEC 61672 A 计权曲线（dB，1kHz 归零）。
-
-    低频为负、2kHz 附近略正：同一物理电平的低音读数更低，匹配"低频要响得多才被感知"。
-    直接加在 dB 上使用（db_display = db + A(f)），不是反向补偿。
-    """
-    f = np.maximum(np.asarray(freqs, dtype=np.float64), 1e-6)
-    f2 = f * f
-    ra = (12194.0 ** 2 * f2 ** 2) / (
-        (f2 + 20.6 ** 2)
-        * np.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2))
-        * (f2 + 12194.0 ** 2)
-    )
-    return 20.0 * np.log10(ra) + 2.00
 
 
 def _resample_to(x, src_fs, dst_fs):
@@ -197,6 +176,7 @@ class Capture:
         self.ring = np.zeros(fs, dtype=np.float32)  # 1 秒
         self.pos = 0
         self.lock = threading.Lock()
+        self.slock = threading.Lock()   # 流换源/开关专用，避免看护线程与 SSE 并发改 _stream
         self.tone = tone
         self.device = device
         self.src = None              # 文件源（解码器）。与 tone / device 三者互斥，apply() 负责拆装
@@ -204,6 +184,8 @@ class Capture:
         self.ok = False
         self.err = ""
         self._stream = None
+        self.last_cb_t = 0.0      # 最后一次回调时间；流是否"还活着"靠它判断，而非只看 ok
+        self.last_status = ""      # 最近一次非零回调状态（瞬态诊断用，不进致命 err）
         if tone is None:
             self._open(device)
         else:
@@ -211,6 +193,11 @@ class Capture:
 
     def _open(self, device):
         """开一条输入流。成功返回 True；失败只记 err 不抛 —— 设备/驱动问题要能显示到页面上。"""
+        with self.slock:
+            return self._open_nolock(device)
+
+    def _open_nolock(self, device):
+        """_open 的无锁内核：看护线程与 apply 都加过 slock 后调用，避免重复加锁。"""
         try:
             import sounddevice as sd
             if device is None:
@@ -234,6 +221,7 @@ class Capture:
             self.tone = None
             self.ok = True
             self.err = ""
+            self.last_cb_t = time.time()   # 刚开起来的流给 3 秒宽限，等首帧回调来确认活着
             return True
         except Exception as e:
             self.ok = False
@@ -241,7 +229,8 @@ class Capture:
             return False
 
     def _close(self):
-        old, self._stream = self._stream, None
+        with self.slock:
+            old, self._stream = self._stream, None
         if old is not None:
             try:
                 old.stop()
@@ -263,6 +252,10 @@ class Capture:
         **采样率/声道不在这里改** —— fs 是进程级决定，它同时决定环形缓冲长度、CQT bin 数和
         前端所有缓冲的历史长度，换它等于重启。文件源的重采样由 FileSource 内部做完，结果对齐 fs。
         """
+        with self.slock:   # 与 _open/_close 和看护线程互斥：换源期间别让并发把 _stream 改乱
+            return self._apply_nolock(device, gain, src)
+
+    def _apply_nolock(self, device, gain, src):
         if gain is not None:
             self.gain = gain
         # 三种源互斥：先全部拆掉，再装新的 —— 顺序反了会在"设备→文件"时留下一条还在吐数据的流
@@ -283,11 +276,19 @@ class Capture:
             return True, ""
         if device is not None and device == self.device and self.ok:
             return True, ""                              # 已经绑在这个设备上，别白开一条
-        return self._open(device), ("" if self.ok else self.err)
+        return self._open_nolock(device), ("" if self.ok else self.err)
 
     def _cb(self, indata, frames, time_info, status):
         x = indata[:, 0]
         with self.lock:
+            # 每次回调都打时间戳：哪怕完全静音，回调也照常触发；真正停了才说明流死了。
+            # 流的死活只靠这个心跳判断（last_cb_t 超时 → 看护线程重开），不靠 status。
+            # 注意：绝不能把瞬态 status（如 input overflow，只是丢了几帧、流没死）写进 self.err ——
+            # 前端把 payload.err 当"致命错误"处理（dsp-lab.html:1536 会 isRunning=false 停掉整条渲染）。
+            # 真要观察 status，记到单独的 last_status，绝不污染致命错误通道。
+            self.last_cb_t = time.time()
+            if status:
+                self.last_status = str(status)
             n = len(x)
             i = self.pos % self.fs
             end = i + n
@@ -354,131 +355,6 @@ class Spectrum:
         self.smoothed = b
         return b.astype(np.uint8)
 
-
-class CQTSpectrum:
-    """PCM → CQT → dBFS → 0..255 字节频谱（对数等距 bin）
-
-    FFT 的 bin 线性均匀（48kHz/8192 → 5.86Hz/bin），低频段一个 bin 横跨数个半音，
-    音级分拣在低频完全失真。CQT 每八度固定 bpo 个 bin（默认 36 → 每半音 3 个），
-    各 bin 窗长 N_k = Q·fs/f_k 随频率升高而缩短，全部右对齐到"当前帧"。
-
-    幅值定标与 FFT 路径一致：核 = Hann 窗 × 复指数，响应除以 窗和/2，
-    于是满幅正弦落在该 bin 中心频率时 mag ≈ 1.0（0 dBFS），
-    MIN_DB/MAX_DB 字节映射与前端阈值可直接沿用。
-
-    性能：低通抽取（DECIM）。CQT 最高 bin（4186Hz）远低于 fs/DECIM/2（6kHz），
-    先把整窗信号降采样到 fs_d = fs/DECIM 再算核，核长 N_k 同步 ÷DECIM——
-    原瓶颈正是低频长核（A0 起 32 个 bin 被 1 秒窗钳制、各 48000 点复点积，
-    262 个核共 ~400 万复 MAC/帧、核内存 ~64MB 全走内存带宽）。
-    核形不变（hanning(N)·exp(2πi f N/fs_d) 即全速率核按 DECIM 抽取），
-    带外只有核旁瓣本就要抑制的成分，幅值误差可忽略。
-    """
-
-    kind = "cqt"                       # 对数等距 bin
-    DECIM = 4                          # 低通抽取倍数（fs_d = fs/4 = 12kHz）
-
-    def __init__(self, fs, fmin=CQT_FMIN, fmax=CQT_FMAX, bpo=CQT_BINS_PER_OCTAVE, a4=440.0):
-        self.fs = fs
-        self.bpo = bpo
-        self.a4 = a4                                 # 音准参考（/set_a4 可切，整条 CQT 栅格随其缩放）
-        self.fmin0, self.fmax0 = fmin, fmax          # 440 参考下的标称频率范围
-        self._lp_len = -1
-        self._lp_mask = None
-        self.smoothed = None
-        self._build()
-        # 预热：触发 FFT 计划与矩阵内存首触，避免服务首帧尖峰
-        self.compute(np.zeros(self.window, dtype=np.float64))
-        self.smoothed = None
-
-    def _build(self):
-        """按当前 a4 重建 CQT 栅格与全部核。
-
-        fmin/fmax 同比缩放（×a4/440）→ fmax/fmin 比值不变 → n_bins 不变，
-        仅整条频率表平移；bin 数恒定使 smoothed EMA 长度兼容，可直接续用。
-        """
-        fs, bpo = self.fs, self.bpo
-        scale = self.a4 / 440.0
-        fmax = min(self.fmax0 * scale, fs / 2.0 * 0.98)
-        fmin = min(max(self.fmin0 * scale, 20.0), fmax / 2.0)
-        n_bins = int(np.floor(bpo * np.log2(fmax / fmin))) + 1
-        bin_freqs = fmin * 2.0 ** (np.arange(n_bins) / bpo)
-        q = 1.0 / (2.0 ** (1.0 / bpo) - 1.0)         # 恒定 Q 值（1/3 半音间距 → Q≈50.4）
-        # ---- 抽取域参数 ----
-        d = self.DECIM
-        fs_d = fs / d                                # 抽取后采样率（核就在这个域里算）
-        # 最长窗（最低频 bin）不超过 1 秒环形缓冲；fmin 过低时最低频 bin 窗长被截断
-        ideal_window = int(np.ceil(q * fs_d / fmin))
-        window = min(int(np.ceil(q * fs / fmin)), fs)  # 每帧取样数（整秒，抽取在 compute 内做）
-        window_d = max(1, window // d)               # 抽取后窗长
-        # 预计算每 bin 的共轭核与幅值定标（长度已按抽取域缩短）
-        kernels, gains = [], []
-        for f in bin_freqs:
-            n = min(window_d, int(np.ceil(q * fs_d / f)))
-            w = np.hanning(n)
-            kernels.append((w * np.exp(2j * np.pi * f * np.arange(n) / fs_d)).conj())
-            gains.append(2.0 / w.sum())              # 满幅正弦 → 1.0
-        # ---- 分组矩阵：核长按 2 的幂分桶，组内左侧补零、共用一个右对齐信号段 ----
-        # 补零不改变点积值；整组一次 ZGEMV。逐个 np.dot 只有 ~1 亿复MAC/s，
-        # ZGEMV ~20 亿复MAC/s——262 个核的点积从 ~9.6ms 降到 ~1ms。
-        buckets = {}
-        for k, c in enumerate(kernels):
-            g = 1 << max(0, (len(c) - 1).bit_length())   # 核长向上取 2 的幂
-            buckets.setdefault(g, []).append(k)
-        groups = []                                    # [(bin 索引, 核矩阵, 增益)]
-        for g, idxs in sorted(buckets.items()):
-            width = max(len(kernels[k]) for k in idxs)   # 组宽 = 组内最大核长
-            K = np.zeros((len(idxs), width), dtype=np.complex128)
-            gns = np.empty(len(idxs))
-            for row, k in enumerate(idxs):
-                c = kernels[k]
-                K[row, width - len(c):] = c            # 右对齐，左侧补零
-                gns[row] = gains[k]
-            groups.append((np.asarray(idxs), K, gns))
-        # 一次性赋值（与 SSE 线程并发时至多一帧旧新混用，无害）
-        self.bin_freqs = bin_freqs
-        self.fs_d = fs_d
-        self.window = window
-        self.window_d = window_d
-        self.window_clamped = ideal_window > window_d
-        self._kernels, self._gain = kernels, gains
-        self._groups = groups
-        self.a_weight = a_weight_db(bin_freqs) if A_WEIGHTING else None
-
-    def set_a4(self, a4):
-        """切换音准参考并重建 CQT 栅格（bin 数不变，smoothed EMA 可续用）。"""
-        if a4 != self.a4:
-            self.a4 = a4
-            self._build()
-
-    def _lowpass_decimate(self, x):
-        """FFT 砖壁低通（截止 fs_d/2）→ 按 DECIM 抽取：目标频段 ≤4186Hz 全保留"""
-        n = len(x)
-        if self._lp_len != n:
-            fr = np.fft.rfftfreq(n, 1.0 / self.fs)
-            self._lp_mask = fr <= self.fs_d / 2.0
-            self._lp_len = n
-        X = np.fft.rfft(x)
-        X[~self._lp_mask] = 0
-        return np.fft.irfft(X, n=n)[::self.DECIM]
-
-    def compute(self, x):
-        x = np.asarray(x, dtype=np.float64)
-        xd = self._lowpass_decimate(x)   # 48000 → 12000 样本（12kHz）
-        L = len(xd)
-        mags = np.empty(len(self._kernels))
-        for idxs, K, gains in self._groups:
-            seg = xd[L - K.shape[1]:]                   # 组内公共右对齐段
-            mags[idxs] = np.abs(K @ seg) * gains        # 整组一次 ZGEMV
-        self.last_mags = mags               # ← 新增
-        db = 20.0 * np.log10(mags + 1e-12)
-        if self.a_weight is not None:
-            db = db + self.a_weight                  # A 计权：显示随人耳响度
-        b = np.clip((db - MIN_DB) / (MAX_DB - MIN_DB), 0, 1) * 255.0
-        a = SM["alpha"]
-        if a > 0 and self.smoothed is not None:
-            b = a * self.smoothed + (1 - a) * b      # 与 smoothingTimeConstant 同型 EMA
-        self.smoothed = b
-        return b.astype(np.uint8)
 
 class OnsetGate:
     """[deprecated] 钢琴击弦 onset 检测 + 逐格 AHDSR 门控（按音区 × 音级）。
@@ -2342,6 +2218,8 @@ def set_smoothing():
         SM["alpha"] = min(0.95, max(0.0, float(request.args.get("v", 0.6))))
     except ValueError:
         pass
+    if SPEC is not None and hasattr(SPEC, "smoothing"):
+        SPEC.smoothing = SM["alpha"]          # CQT 路径：同步到独立模块的实例
     return jsonify({"alpha": SM["alpha"]})
 
 
@@ -2383,7 +2261,10 @@ def set_aweight():
     if v is not None:
         A_WEIGHTING = v not in ("0", "false", "False")
         if SPEC is not None:
-            SPEC.a_weight = a_weight_db(SPEC.bin_freqs) if A_WEIGHTING else None
+            if hasattr(SPEC, "set_a_weighting"):
+                SPEC.set_a_weighting(A_WEIGHTING)      # CQT 路径
+            else:
+                SPEC.a_weight = a_weight_db(SPEC.bin_freqs) if A_WEIGHTING else None  # FFT 路径
     return jsonify({"aweight": A_WEIGHTING})
 
 
@@ -2458,7 +2339,8 @@ if __name__ == "__main__":
     FLAGS["gate"] = not args.no_gate  # [deprecated]
     CAP = Capture(args.fs, args.device, args.tone)
     if args.mode == "cqt":
-        SPEC = CQTSpectrum(args.fs, args.fmin, args.fmax, args.bpo)
+        SPEC = CQTSpectrum(args.fs, args.fmin, args.fmax, args.bpo,
+                           a_weighting=A_WEIGHTING, smoothing=SM["alpha"])
     else:
         SPEC = Spectrum(args.fs)
     if not CAP.ok:
@@ -2478,4 +2360,36 @@ if __name__ == "__main__":
         spec_info += " · A计权" + ("开" if A_WEIGHTING else "关")
         print(f"[OK] 音源: {src}, {spec_info}")
     print(f"[OK] http://127.0.0.1:{args.port}/")
+
+    # ---- 主采集流看护：CAP 只在进程启动时开一次流（见 Capture.__init__），设备被 ASIO 独占、
+    # 中途被别的程序掐断或拔掉后不会自动恢复 —— 而电平监视（LevelsMonitor）是"每次订阅现抢
+    # 设备"，所以会出现"电平恢复正常、但 capSession 图没数据"的不对称。这里周期性检测，让主
+    # 采集自愈。
+    #
+    # 怎么判断"流死了"：不能只看 CAP.ok —— ok 是开流那一刻一次性设的，开成功就恒 True，中途被
+    # 抢断不会变回 False。真正可靠的是"回调还在跳吗"：设备流哪怕完全静音，回调也照常每秒几十次
+    # 触发（只是数据是 0）；回调真正停了才说明设备被抢/流断。所以看 last_cb_t 是否超时。
+    # tone/文件源没有硬件流、_cb 永不触发，必须排除，否则会被误判成"死了"反复重开。
+    STALE_S = 3.0          # 超过这么久没回调就判定流死
+    def _cap_watchdog():
+        while True:
+            threading.Event().wait(STALE_S / 2.0)   # 半个超时周期扫一次，死亡最多延迟一个周期被发现
+            try:
+                dead = False
+                with CAP.slock:   # 读设备状态要加锁，避免和 apply/_open 并发
+                    device_mode = (CAP.src is None and CAP.tone is None)
+                    if device_mode:
+                        if (not CAP.ok) or (time.time() - CAP.last_cb_t > STALE_S):
+                            dead = True
+                if dead:
+                    CAP.apply(CAP.device, gain=CAP.gain)
+                    if CAP.ok:
+                        print(f"[看护] 主采集流已重新打开: {CAP.err or 'ok'}")
+                    else:
+                        print(f"[看护] 主采集流重开仍失败: {CAP.err}")
+            except Exception as e:
+                print(f"[看护] 重开异常: {type(e).__name__}: {e}")
+
+    threading.Thread(target=_cap_watchdog, daemon=True, name="cap-watchdog").start()
+
     app.run(host="127.0.0.1", port=args.port, threaded=True, use_reloader=False)
