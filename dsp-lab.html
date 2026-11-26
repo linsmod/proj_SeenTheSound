@@ -1358,7 +1358,7 @@ const sb = srcOf(chartSrcOf(ch.stages));   // 无数据时也给出轴（不塌�
         const key = binFreqs.length + ':' + A4;
         if (pcBinsKey === key && pcBins) return;
         pcBinsKey = key;
-        // 统一按"bin → 最近的音 → 音级"分拣（与后端 CQT 分拣口径一致；原 OnsetGate 分拣口径已弃用）
+        // 统一按"bin → 最近的音 → 音级"分拣（与后端 CQT 分拣口径一致）
         pcBins = Array.from({ length: SFM_PC }, () => []);
         for (let i = 0; i < binFreqs.length; i++) {
             const note = Math.round(69 + 12 * Math.log2(binFreqs[i] / A4));

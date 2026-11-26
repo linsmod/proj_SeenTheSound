@@ -72,31 +72,8 @@ DEFAULT_FS = 48000
 MIN_DB, MAX_DB = -100.0, -30.0       # 对应 getByteFrequencyData 默认 min/maxDecibels
 A_WEIGHTING =  False                  # A 计权（等响度）：按 bin 频率修正 dB，显示随人耳响度而非物理电平
 FPS = 60
-# [deprecated] 逐格 onset 门控（OnsetGate）整条链路已弃用：前端已移除 gate.grid 缓冲，
-# 本开关及相关接口（/set_gate_params、/api/sources 的 gate.grid、SSE 的 gate 字段）保留仅为向后兼容。
-GATE_ENABLED = False    # [deprecated] 默认关闭逐格 onset 门控（已弃用，前端不再消费）
-FLAGS = {"gate": True}  # [deprecated] 门控特性标志（已弃用）
 SPEC = None             # 频谱引擎，__main__ 里按 --mode 创建；/set_aweight 切换时在其上重建加权曲线
-GATE_HOLDER = {"obj": None, "a4": 440.0}   # [deprecated] OnsetGate 引用与音准参考（已弃用）；/set_a4 仍会更新但门控不再下发
-
-# [deprecated] OnsetGate 可调参数（已弃用）：OnsetGate.process 每帧读取，/set_gate_params 实时修改
-GATE_P = {
-    # ---- onset 判定（决定何时开门）----
-    "min_rise_db": 3.0,   # 单帧最小上升（dB）：抗稳态噪声的主闸门
-    "thresh_mult": 1.6,   # 自适应阈值 = flux 中位数 × 倍数 + 下限
-    "thresh_floor": 1.5,  # 阈值下限（dB）：抗"静音期间中位数为 0"
-    "min_abs_db": -80.0,  # 绝对静音门限（dB）：防底噪误触
-    "prev_ema": 0.6,      # prev_db 平滑系数 0~1：越大越抗单帧抖动
-    # ---- AHDSR 包络（决定开门后的形状）----
-    "attack": 0.005,      # A：0→1 斜坡时长（秒）；0 = 瞬时全开（旧行为）
-    # H：各音区峰值保持时长（秒），低音余韵长、高音短（顺序同前端 ZONE_DEFS）
-    "hold": [8.0, 6.0, 4.0, 3.0, 2.0, 1.5, 1.0, 0.6, 0.4],
-    "decay": 0.6,         # D：1→Sustain 线性衰减时长（秒）
-    "sustain": 0.3,       # S：持续电平 0~1（余韵期间的亮度）
-    "note_off_db": -60.0, # 持续段内能量跌破此值 → 进入 Release（衰减到底/松键）
-    "release_tau": 0.45,  # R：释放时间常数（秒），指数衰减到 0
-}
-GATE_HOLD_N = len(GATE_P["hold"])
+A4_REF = 440.0          # 音准参考 A4：CQT 栅格随它缩放重建
 
 SM = {"alpha": 0.6}                  # 平滑系数（页面滑块实时改）
 
@@ -364,180 +341,9 @@ class Spectrum:
         return b.astype(np.uint8)
 
 
-class OnsetGate:
-    """[deprecated] 钢琴击弦 onset 检测 + 逐格 AHDSR 门控（按音区 × 音级）。
-
-    整条门控链路已弃用：前端 gate.grid 缓冲已移除，本类及 /set_gate_params、
-    SSE 的 gate 字段保留仅为向后兼容，不再有前端消费。
-
-    对每个 (音区, 音级) 单元格：
-      1. 该格所有 bin 线性幅度均值 → dB
-      2. 帧间正通量 flux = max(0, db - prev_db)
-      3. 用最近 ~0.7s flux 中位数做自适应阈值
-      4. flux > 阈值 且 > MIN_RISE_DB → 判定为击弦，启动 AHDSR 包络：
-         A(0→1 斜坡) → H(峰值保持, 按音区) → D(衰减到 S) →
-         S(持续, 直到能量跌破 note_off_db) → R(指数释放到 0)
-      5. 输出 9×12 门增益，随 SSE 下发，前端乘到每格幅度上
-
-    连续噪声/人声/弦乐渐强没有陡上升沿，通量低 → 门一直关，被抑制。
-    """
-
-    # 88 键音区（与前端 ZONE_DEFS 一致）
-    ZONES_MIDI = (
-        (21, 23), (24, 35), (36, 47), (48, 59), (60, 71),
-        (72, 83), (84, 95), (96, 107), (108, 108),
-    )
-
-    def __init__(self, fs, bin_freqs, fps=FPS, a4=440.0):
-        self.fs = fs
-        self.fps = fps
-        self.n_zones = len(self.ZONES_MIDI)
-        self.n_pc = 12
-        self.frame_dt = 1.0 / fps
-        self.a4 = a4                                 # 音准参考（/set_a4 运行时可切）
-        self.bin_freqs = np.asarray(bin_freqs, dtype=np.float64)
-        self._build_bins()
-
-        # 逐格状态
-        self.prev_db = np.full((self.n_zones, self.n_pc), -120.0)
-        H = int(round(0.7 * fps))          # ~0.7s flux 历史
-        self.flux_hist = np.zeros((H, self.n_zones, self.n_pc))
-        self.hist_pos = 0
-        self.hist_count = 0
-        # AHDSR 状态机（逐格）：0=off 1=attack 2=hold 3=decay 4=sustain 5=release
-        self.env_stage = np.zeros((self.n_zones, self.n_pc), dtype=np.int8)
-        self.env_level = np.zeros((self.n_zones, self.n_pc))
-        self.env_t = np.zeros((self.n_zones, self.n_pc))
-
-        # ---- 可调参数：见模块级 GATE_P（/set_gate_params 实时改，process 每帧读取）----
-
-    def _build_bins(self):
-        """按当前 a4 重建每格 bin 索引：每个 bin 归到"最近的音"（round），该音符同时决定行(zone)与列(pc)。
-
-        与前端 ensurePitchClassBins / drawBinScatter 同一口径；音符正落在 bin 中心，
-        于是每格拿到 {note-1/3, note, note+1/3} 三颗、关于音符对称。
-        （原按 key_hz(lo) <= f <= key_hz(hi) 过滤，会把每八度 B 的上面两颗丢进 zone 间隙）
-        """
-        self.cell_bins = [[] for _ in range(self.n_zones * self.n_pc)]
-        for i, f in enumerate(self.bin_freqs):
-            midi = 69 + 12 * np.log2(max(f, 1e-6) / self.a4)
-            note = int(round(midi))
-            pc = note % 12
-            for z, (lo, hi) in enumerate(self.ZONES_MIDI):
-                if lo <= note <= hi:                     # 行 = 该音符所属音区
-                    self.cell_bins[z * self.n_pc + pc].append(i)
-                    break
-        self.cell_bins = [np.asarray(b, dtype=np.int64) for b in self.cell_bins]
-
-    def set_a4(self, a4, bin_freqs=None):
-        """切换音准参考并重建 bin→音 映射（包络状态按格索引保留，无需清零）。
-
-        bin_freqs：可选的新频率表（CQT 栅格随 a4 缩放后由 /set_a4 传入）；
-        表或 a4 任一变化都重建映射。
-        """
-        rebuild = False
-        if bin_freqs is not None:
-            bin_freqs = np.asarray(bin_freqs, dtype=np.float64)
-            if bin_freqs.shape != self.bin_freqs.shape or not np.array_equal(bin_freqs, self.bin_freqs):
-                self.bin_freqs = bin_freqs
-                rebuild = True
-        if a4 != self.a4:
-            self.a4 = a4
-            rebuild = True
-        if rebuild:
-            self._build_bins()
-
-    def process(self, mags_linear, dt):
-        """mags_linear: (n_bins,) 线性幅度；返回 gate_gain (n_zones, n_pc) ∈ [0,1]"""
-        P = GATE_P  # 每帧读最新参数（/set_gate_params 实时生效）
-        cur_db = np.full((self.n_zones, self.n_pc), -120.0)
-        for k, idxs in enumerate(self.cell_bins):
-            if idxs.size:
-                z, pc = divmod(k, self.n_pc)
-                m = float(np.mean(mags_linear[idxs]))
-                cur_db[z, pc] = 20.0 * np.log10(m + 1e-12)
-
-        # 正通量
-        flux = np.maximum(0.0, cur_db - self.prev_db)
-        self.prev_db = P["prev_ema"] * self.prev_db + (1.0 - P["prev_ema"]) * cur_db
-
-        # 写入历史
-        self.flux_hist[self.hist_pos] = flux
-        self.hist_pos = (self.hist_pos + 1) % self.flux_hist.shape[0]
-        self.hist_count = min(self.hist_count + 1, self.flux_hist.shape[0])
-
-        # 自适应阈值
-        if self.hist_count >= 8:
-            med = np.median(self.flux_hist[:self.hist_count], axis=0)
-        else:
-            med = np.zeros_like(flux)
-        thr = med * P["thresh_mult"] + P["thresh_floor"]
-
-        # onset 判定
-        onset = (flux > thr) & (flux > P["min_rise_db"]) & (cur_db > P["min_abs_db"])
-
-        # ---- AHDSR 包络状态机（逐格推进）----
-        A, D, S = P["attack"], P["decay"], P["sustain"]
-        hold = np.asarray(P["hold"], dtype=np.float64)   # (n_zones,)
-        tau, off_db = P["release_tau"], P["note_off_db"]
-        stage, lvl, t = self.env_stage, self.env_level, self.env_t
-
-        # onset → 从 Attack 重启（连奏/踏板自然刷新整段包络）
-        if onset.any():
-            stage[onset] = 1
-            t[onset] = 0.0
-
-        # A：0→1 线性斜坡（从当前电平起，retrigger 不回落到 0）
-        m = stage == 1
-        if A > 0:
-            t[m] += dt
-            lvl[m] = np.minimum(1.0, lvl[m] + dt / A)
-        else:
-            lvl[m] = 1.0
-        done = m & (lvl >= 1.0)
-        stage[done] = 2
-        t[done] = 0.0
-
-        # H：峰值保持（按音区时长）
-        m = stage == 2
-        t[m] += dt
-        done = m & (t >= hold[:, None])
-        stage[done] = 3
-        t[done] = 0.0
-
-        # D：1→S 线性衰减
-        m = stage == 3
-        t[m] += dt
-        if D > 0:
-            lvl[m] = 1.0 + (S - 1.0) * np.clip(t[m] / D, 0.0, 1.0)
-        else:
-            lvl[m] = S
-        done = m & (t >= D)
-        stage[done] = 4
-        t[done] = 0.0
-
-        # S：持续段——能量跌破 note_off_db（衰减到底/松键）→ Release
-        m = stage == 4
-        done = m & (cur_db < off_db)
-        stage[done] = 5
-        t[done] = 0.0
-
-        # R：指数衰减到 0
-        m = stage == 5
-        lvl[m] *= np.exp(-dt / tau)
-        done = m & (lvl < 0.002)
-        lvl[done] = 0.0
-        stage[done] = 0
-
-        return lvl
-
-
 def sse_stream(cap, spec):
     interval = 1.0 / FPS
     stamps = deque()
-    # [deprecated] 门控对象：整条门控链路已弃用，保留仅为向后兼容（前端已移除 gate.grid）
-    gate = OnsetGate(cap.fs, spec.bin_freqs, a4=GATE_HOLDER["a4"]) if GATE_ENABLED else None
-    GATE_HOLDER["obj"] = gate
     last_t = time.perf_counter()
     wave_step = max(1, cap.fs // 2000)   # 波形抽取步长：fs/2000 ≈ 2kHz 包络，波形显示足够
     while True:
@@ -569,12 +375,6 @@ def sse_stream(cap, spec):
             "wms": round(spec.window / cap.fs * 1000),
             "cms": round(cms_ms, 1),   # 算谱耗时（ms）：分段延迟明细表的第一段
         }
-
-        # [deprecated] ---- 逐格 onset 门控（已弃用：前端已移除 gate.grid，本字段保留仅向后兼容）----
-        if gate is not None:
-            g = gate.process(spec.last_mags, dt)
-            payload["gate"] = base64.b64encode(
-                np.round(g * 255.0).astype(np.uint8).tobytes()).decode()
 
         # ---- 原始波形：峰保持抽取，**每帧只发增量段**（客户端按 wHz 自己拼环形缓冲）----
         # x 是最近 spec.window 个样本（整窗），真正新增的只有最右端 dt*fs 那一段。
@@ -788,15 +588,6 @@ def _sources_meta():
             "dims": [dict(spec_dim), dict(t_dim)],
             "rate": FPS, "axis": "bin", "variadic": True, "role": "input", "status": "live",
             "note": "bin 级原始频谱（未折叠），供 chroma-proj 算子按任意口径聚合（mean/max 每图自选）；实验室 ring 通道上限 = FFT bin 数",
-        },
-        {
-            # [deprecated] 门控包络(AHDSR)：前端已移除 gate.grid 缓冲，本条目保留仅向后兼容
-            "id": "gate.grid", "label": "门控包络(AHDSR) [deprecated]",
-            "iface": "/stream#gate", "fmt": "table", "dtype": "u8",
-            "dims": [{"name": "zone", "size": 9, "unit": "音区"}, dict(ch_dim), dict(t_dim)],
-            "rate": FPS, "axis": "ch", "variadic": False, "role": "aux",
-            "status": "deprecated",
-            "note": "已弃用：逐格 onset 门控，9 音区 × 12 音级，行主序 z*12+pc；前端 gate.grid 已移除，不再有消费端。--no-gate 时本就不下发",
         },
         {
             "id": "sfm.flatness", "label": "SFM 平坦度（客户端合成）",
@@ -2242,10 +2033,9 @@ def set_smoothing():
 def set_a4():
     """实时切音准参考 A4（页面瓦片调用，440/432）。
 
-    CQT 栅格随 a4 缩放重建（FFT 栅格与调音无关，跳过）。
-    [deprecated] 原 OnsetGate 的 bin→音 映射也按 a4 重建（门控链路已弃用，无前端消费）；
-    包络状态按格索引保留，无需清零。不带参数 = 返回当前值。
+    CQT 栅格随 a4 缩放重建（FFT 栅格与调音无关，跳过）。不带参数 = 返回当前值。
     """
+    global A4_REF
     v = request.args.get("v")
     if v is not None:
         try:
@@ -2253,14 +2043,11 @@ def set_a4():
         except ValueError:
             a4 = 440.0
         if 400.0 <= a4 <= 480.0:
-            GATE_HOLDER["a4"] = a4
+            A4_REF = a4
             # CQT：整条栅格随 a4 缩放重建（FFT 栅格与调音无关，跳过）
             if SPEC is not None and getattr(SPEC, "kind", "") == "cqt" and hasattr(SPEC, "set_a4"):
                 SPEC.set_a4(a4)
-            if GATE_HOLDER["obj"] is not None:  # [deprecated] 门控映射重建（门控链路已弃用）
-                # 用 SPEC 重建后的新频率表重排门控映射（已弃用，无前端对齐需求）
-                GATE_HOLDER["obj"].set_a4(a4, SPEC.bin_freqs if SPEC is not None else None)
-    return jsonify({"a4": GATE_HOLDER["a4"]})
+    return jsonify({"a4": A4_REF})
 
 
 @app.route("/set_aweight")
@@ -2283,51 +2070,6 @@ def set_aweight():
     return jsonify({"aweight": A_WEIGHTING})
 
 
-@app.route("/set_gate_params")
-def set_gate_params():
-    """[deprecated] 实时改 OnsetGate 参数（页面滑块调用）。
-
-    门控整条链路已弃用（前端 gate.grid 已移除），本接口保留仅向后兼容。
-
-    支持 min_rise_db / thresh_mult / thresh_floor / min_abs_db / prev_ema /
-    attack / decay / sustain / note_off_db / release_tau /
-    hold(逗号分隔 9 个音区秒数)。
-    不带参数 = 返回当前值（前端加载时同步滑块）。越界/非法的值忽略。
-    """
-    def _set(key, val, lo, hi):
-        try:
-            f = float(val)
-        except (TypeError, ValueError):
-            return
-        if lo <= f <= hi:
-            GATE_P[key] = f
-
-    for key, lo, hi in (
-        ("min_rise_db", 0.0, 20.0),
-        ("thresh_mult", 1.0, 8.0),
-        ("thresh_floor", 0.0, 20.0),
-        ("release_tau", 0.05, 5.0),
-        ("min_abs_db", -120.0, 0.0),
-        ("prev_ema", 0.0, 0.95),
-        ("attack", 0.0, 1.0),
-        ("decay", 0.0, 10.0),
-        ("sustain", 0.0, 1.0),
-        ("note_off_db", -120.0, 0.0),
-    ):
-        v = request.args.get(key)
-        if v is not None:
-            _set(key, v, lo, hi)
-
-    hold = request.args.get("hold")
-    if hold:
-        try:
-            vals = [float(x) for x in hold.split(",")]
-        except ValueError:
-            vals = []
-        if len(vals) == GATE_HOLD_N:
-            GATE_P["hold"] = [min(30.0, max(0.0, v)) for v in vals]
-
-    return jsonify(GATE_P)
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
@@ -2343,15 +2085,10 @@ if __name__ == "__main__":
     ap.add_argument("--bpo", type=int, default=CQT_BINS_PER_OCTAVE, help="CQT 每八度 bin 数")
     ap.add_argument("--no-aweight", action="store_true",
                     help="关闭 A 计权（等响度修正），显示回到物理 dB 电平")
-    ap.add_argument("--no-gate", action="store_true",
-                help="关闭逐格 onset 门控（保留全部成分）")                    
     args = ap.parse_args()
 
     if args.no_aweight:
         A_WEIGHTING = False
-    if args.no_gate:  # [deprecated] 门控特性开关（已弃用）
-        GATE_ENABLED = False
-    FLAGS["gate"] = not args.no_gate  # [deprecated]
     CAP = Capture(args.fs, args.device, args.tone)
     if args.mode == "cqt":
         SPEC = CQTSpectrum(args.fs, args.fmin, args.fmax, args.bpo,

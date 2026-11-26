@@ -174,7 +174,7 @@
             background: #0f1628; padding: 12px; border-radius: 14px;
             box-shadow: 0 20px 60px rgba(0,0,0,0.95), inset 0 0 0 1px rgba(255,255,255,0.05);
         }
-        /* （门控参数面板样式已移除） */
+        /* 侧栏图表读数样式 */
         .side-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
         .side-head .t { font-weight: 700; font-size: 14px; color: #bcc8e8; }
         /* 侧栏图表读数（此前 gpVal 只有 .controls 下的规则，侧栏内落到默认 16px） */
@@ -266,12 +266,11 @@
         <span class="t" id="sideTitle">未选择 · 按全盘计算</span>
         <span style="display:flex; align-items:center; gap:6px;">
             <span class="gpVal" id="chartVal" style="min-width:0;">--</span>
-            <span class="info-i" title="采样 50Hz × 5s。单格：灰线=原始幅度，彩线=门控后（盘面显示值），黄线=点亮时贡献（未点亮为0）。多选/未选择/列/行/全盘：亮线=所选格子最大值，暗线=中位值，黄线=点亮格最大贡献。紫虚线=彩色阈值 T（上下拖动调整，中键重置），仅对之后的采样生效。">i</span>
+            <span class="info-i" title="采样 50Hz × 5s。单格：彩线=幅度，黄线=点亮时贡献（未点亮为0）。多选/未选择/列/行/全盘：亮线=所选格子最大值，暗线=中位值，黄线=点亮格最大贡献。紫虚线=彩色阈值 T（上下拖动调整，中键重置），仅对之后的采样生效。">i</span>
         </span>
     </div>
     <div class="legend-row" id="chartLegendOne">
-        <span><span class="sw" style="border-color:#d6dee8;"></span>原始</span>
-        <span><span class="sw" style="border-color:#4ae0ff;"></span>门控后</span>
+        <span><span class="sw" style="border-color:#d6dee8;"></span>幅度</span>
         <span><span class="sw" style="border-color:#ffaa33;"></span>双阈余晖点亮</span>
         <span><span class="sw dash" style="border-color:#c084ff;"></span>阈值T</span>
     </div>
@@ -285,11 +284,10 @@
     <div class="side-total" style="margin-top:12px;">
         <div class="side-env-head">
             <span id="totTitle">全盘 88 · 总量走势</span>
-            <span class="info-i" title="三条线按所选范围求和（未选择=全盘）：灰=原始总量，青=门控后总量，橙=点亮（color door+threshold+余晖）格子的贡献。量坐标下限随范围（全盘60/行列20/单格2）且只增不减。">i</span>
+            <span class="info-i" title="两条线按所选范围求和（未选择=全盘）：青=总量，橙=点亮（color door+threshold+余晖）格子的贡献。量坐标下限随范围（全盘60/行列20/单格2）且只增不减。">i</span>
         </div>
         <div class="legend-row" style="margin:2px 0 4px;">
-            <span><span class="sw" style="border-color:#d6dee8;"></span>原始</span>
-            <span><span class="sw" style="border-color:#4ae0ff;"></span>门控后</span>
+            <span><span class="sw" style="border-color:#4ae0ff;"></span>总量</span>
             <span><span class="sw" style="border-color:#ffaa33;"></span>双阈余晖点亮</span>
         </div>
         <div class="side-readout" id="totVal">--</div>
@@ -577,7 +575,7 @@
 
     // ---------- 点击格子 → 右侧 5 秒线性图（非极化） ----------
     // 固定 50Hz 采样最近 5 秒，与盘面周期滑块无关（盘面一圈时长可调，这里恒定 5s）。
-    // 原始幅度与门增益分开存，绘制时相乘得到“实际显示值”，可直接看出门控行为。
+    // 原始幅度按固定 50Hz 采样进环形历史，供 5 秒线性图直接绘制。
     const CHART_SEC = 5, CHART_HZ = 50;
     const CHART_N = CHART_SEC * CHART_HZ;   // 250 点
     const CHART_DT = 1 / CHART_HZ;
@@ -600,10 +598,9 @@
     const gradCache = new Array(128).fill(null);
     update(periodSlider);
 
-    // 5 秒线性图数据：原始幅度 / 门增益 各 108 格 × 250 点，共用一个写指针（同步采样）
+    // 5 秒线性图数据：原始幅度 108 格 × 250 点
     const chartRaw = bands.map(() => Array.from({ length: SEMI_N }, () => new Float32Array(CHART_N)));
-    const chartGate = bands.map(() => Array.from({ length: SEMI_N }, () => new Float32Array(CHART_N)));
-    // 激活量（颜色被点亮键的门控后合计）：写入采样时判定并冻结，历史值不随左移重算
+    // 激活量（颜色被点亮键的幅度合计）：写入采样时判定并冻结，历史值不随左移重算
     const chartAct = new Float32Array(CHART_N);            // 每采样点的激活总量（环形）
     const chartLit = new Uint8Array(CHART_N * ZONE_N * SEMI_N); // 每采样逐键点亮标志（冻结，索引 idx*88+k）
     // 谱平坦度统计量（写入时冻结）：每采样 × 13 通道（0=全局 88 键频段, 1..12=音级）的 Σln(m)、Σm、n。
@@ -694,7 +691,6 @@
     let chartCount = CHART_N; // 窗口始终为满 5 秒（滚动示波器式）：从第一帧起就匀速，无“从右往左生长/追赶”
     let chartAccum = 0;
     const lastRaw = bands.map(() => new Array(SEMI_N).fill(0));
-    const lastGate = bands.map(() => new Array(SEMI_N).fill(1));
     let selected = null;      // 当前选择 {type:'cell'|'col'|'row'|'all'|'multi', ...}；null = 未选择（图表按全盘计算）
     // 默认格子 = 中央 C：C4 区（ZONE_DEFS 索引 4）× 音级 C → MIDI 60
     // ---------- 输入源：Python 后端 SSE（唯一与原版不同的部分，替代 AnalyserNode） ----------
@@ -707,10 +703,6 @@
     // ---------- 从 SSE 帧获取频谱（对应原版 refreshSpectrum 的读数部分） ----------
     let freqData = null;    // A 权后（主输出，预分配；es.onmessage 填充）
     let rawFreqData = null; // 未计权字节（后端 A 权开启时才下发；关闭时两线重合，此字段为 null）
-    // 逐格 onset 门增益：9×12 字节（行主序 z*12+pc，与后端 OnsetGate 输出一致）。
-    // null = 后端未启用门控（--no-gate）或未收到，乘 1 全通。
-    // （页面上的门控 UI 已移除：门控完全由后端控制，增益照常应用到显示）
-    let gateData = null;
 
     // ---------- 左侧开关列：1 bin 圆点叠加层，2 阈值外的线（灰） ----------
     // 偏好存 localStorage，刷新保持；绘制函数每帧读这两个标志
@@ -770,7 +762,7 @@
 
     // ---------- 音准参考 A4：点击 440/432 快切，滚轮细调（0.5Hz，Shift ×10 = 5Hz），中键恢复 440 ----------
     // 影响：bin→音 映射（ensurePitchClassBins 缓存键含 A4，变更后自动重建）、
-    // bin 散点定位、键频显示（keyHz）、后端 CQT 栅格与门控映射（/set_a4 防抖推送）。
+    // bin 散点定位、键频显示（keyHz）、后端 CQT 栅格（/set_a4 防抖推送）。
     const A4_DEF = 440, A4_MIN = 400, A4_MAX = 480;
     let a4Ref = A4_DEF;
     try { a4Ref = parseFloat(localStorage.getItem('a4Ref')) || A4_DEF; } catch (e) {}
@@ -787,7 +779,7 @@
         A4 = a4Ref;
         a4TileVal.textContent = a4Ref.toFixed(1);   // 恒一位小数，避免整数/小数切换时文字跳动
         try { localStorage.setItem('a4Ref', String(a4Ref)); } catch (e) {}
-        // 防抖推送后端（CQT 栅格 + 门控映射重建有开销，滚轮连发时合并为一次）
+        // 防抖推送后端（CQT 栅格随 a4 重建有开销，滚轮连发时合并为一次）
         clearTimeout(a4SendTimer);
         a4SendTimer = setTimeout(() => fetch(`/set_a4?v=${a4Ref}`).catch(() => {}), 150);
     }
@@ -859,7 +851,7 @@
     // ---------- 音级 bin 表：每个频段 → 12 个音级 → 该音级占用的频谱 bin 索引 ----------
     // 频谱模式/bin 数/交叉带宽变化时重建，其余帧只做查表求和
     // CQT（对数等距）：每个 bin 归到"最近的音"（round/中点），音符落在 bin 中心 →
-    //   一个音拿到 {note-1/3, note, note+1/3} 三颗、关于音符对称，与后端 OnsetGate 同口径
+    //   一个音拿到 {note-1/3, note, note+1/3} 三颗、关于音符对称，与后端 CQT 栅格同口径
     // FFT（线性 bin）：行按频率窗、音级按最近半音（每半音 bin 数随频率变化是物理事实）
     let pitchClassBins = null;
     let lastSpecKey = "";
@@ -894,7 +886,7 @@
             if (nps > 0) {
                 // CQT：每个 bin 归到"最近的音"（round/中点）——音符正落在 bin 中心，
                 // 于是每个音拿到 {note-1/3, note, note+1/3} 三颗、关于音符对称；
-                // pc 与行都由这个音符导出，不用频率窗，口径与后端 OnsetGate 完全一致。
+                // pc 与行都由这个音符导出，不用频率窗，口径与后端 CQT 栅格完全一致。
                 for (let i = 0; i < freqData.length; i++) {
                     const fm = 69 + 12 * Math.log2(binFreqs[i] / A4);
                     const note = Math.round(fm);
@@ -956,12 +948,8 @@
             // 十二音迷你缓冲：每个小盘只取落在自己音级（0=C … 11=B）上的能量
             for (let pc = 0; pc < SEMI_N; pc++) {
                 const raw = getPitchClassAmplitude(bIdx, pc);
-                // 乘上后端 onset 门增益：击弦亮起、余韵保持、衰减渐灭；
-                // 开关关闭或后端未下发 gate 时全通
-                const g = gateData ? gateData[bIdx * SEMI_N + pc] / 255 : 1;
                 lastRaw[bIdx][pc] = raw;
-                lastGate[bIdx][pc] = g;
-                advanceBuffer(semiBuffers[bIdx][pc], raw * g, pointInterval, deltaTime);
+                advanceBuffer(semiBuffers[bIdx][pc], raw, pointInterval, deltaTime);
             }
         });
 
@@ -972,7 +960,6 @@
             for (let b = 0; b < ZONE_N; b++) {
                 for (let pc = 0; pc < SEMI_N; pc++) {
                     chartRaw[b][pc][chartWrite] = lastRaw[b][pc];
-                    chartGate[b][pc][chartWrite] = lastGate[b][pc];
                 }
             }
             // 激活量在写入瞬间判定并冻结：v 越过主阈值点亮 → 刷新该键余晖到期点（绝对采样序）；
@@ -981,13 +968,13 @@
             const litBase = chartWrite * keyCells.length;
             for (let k = 0; k < keyCells.length; k++) {
                 const cb = keyCells[k][0], cp = keyCells[k][1];
-                const r = chartRaw[cb][cp][chartWrite], g = chartGate[cb][cp][chartWrite];
-                const v = actToV(r * g);
+                const r = chartRaw[cb][cp][chartWrite];
+                const v = actToV(r);
                 let lit = v > AMP_ROW.color_threshold;
                 if (!lit && ACT_POST_N > 0 && chartAbsN < keyLitUntil[k] && v > ACT_POST) lit = true;
                 if (v > AMP_ROW.color_threshold) keyLitUntil[k] = chartAbsN + ACT_POST_N;
                 chartLit[litBase + k] = lit ? 1 : 0;
-                if (lit) act += r * g;
+                if (lit) act += r;
             }
             chartAct[chartWrite] = act;
             // 谱平坦度（写入时冻结）：SFM = exp(mean(ln m)) / mean(m)，0=纯音 1=白噪。
@@ -1003,7 +990,7 @@
                     sl += ln;
                     sa += Math.exp(ln);
                     nb++;
-                    // bin → 最近音 → 音级（与 bin 圆点/门控同口径），供逐音级 SFM 累计
+                    // bin → 最近音 → 音级（与 bin 圆点同口径），供逐音级 SFM 累计
                     const note = Math.round(69 + 12 * Math.log2(f / A4));
                     if (note >= KEY_LO && note <= KEY_HI) {
                         const pc = ((note % 12) + 12) % 12;
@@ -1241,7 +1228,7 @@
 
         // 列头强度：与小盘同口径——只算"有色部分"。以最新冻结采样为准：
         // 逐列取点亮（color door + threshold + 余晖，写入时判定的 chartLit）的格子，
-        // 贡献 = 其门控后显示高度（AMP_ROW lo~hi 映射），仅在点亮的格子上平均；无点亮 → 0
+        // 贡献 = 其显示高度（AMP_ROW lo~hi 映射），仅在点亮的格子上平均；无点亮 → 0
         if (chartCount > 0) {
             const lastIdx = (chartWrite - 1 + CHART_N) % CHART_N;
             const lastBase = lastIdx * keyCells.length;
@@ -1250,7 +1237,7 @@
                 for (let b = 0; b < ZONE_N; b++) {
                     const ki = keyIdx[b * SEMI_N + pc];
                     if (ki < 0 || !chartLit[lastBase + ki]) continue;   // 无 color（未点亮）不计
-                    const v = chartRaw[b][pc][lastIdx] * chartGate[b][pc][lastIdx];
+                    const v = chartRaw[b][pc][lastIdx];
                     const vh = Math.max(0, Math.min(1, (v - AMP_ROW.lo) / (AMP_ROW.hi - AMP_ROW.lo)));
                     s += vh;
                     nb++;
@@ -1656,27 +1643,24 @@
             : 20;
         if (totLastSel !== selected) { totLastSel = selected; totVmax = vmFloor; }
 
-        // 逐采样点汇总：原始总量 / 门控后总量由历史缓冲直接求和（稳定不变）；
+        // 逐采样点汇总：总量由历史缓冲直接求和（稳定不变）；
         // 激活量由写入时冻结的逐键点亮标志 chartLit 按所选范围求和 —— 历史值恒定，不随左移重算
         const rawSum = new Float32Array(chartCount);
-        const gatedSum = new Float32Array(chartCount);
         const actSum = new Float32Array(chartCount);
         let vmax = 0;
         for (let p = 0; p < chartCount; p++) {
             const idx = (chartWrite + p) % CHART_N;
             const litBase = idx * keyCells.length;
-            let rs = 0, gs = 0, as = 0;
+            let rs = 0, as = 0;
             for (let k = 0; k < cells.length; k++) {
                 const b = cells[k][0], pc = cells[k][1];
-                const r = chartRaw[b][pc][idx], g = chartGate[b][pc][idx];
+                const r = chartRaw[b][pc][idx];
                 rs += r;
-                gs += r * g;
                 const ki = keyIdx[b * SEMI_N + pc];
-                if (ki >= 0 && chartLit[litBase + ki]) as += r * g;
+                if (ki >= 0 && chartLit[litBase + ki]) as += r;
             }
-            rawSum[p] = rs; gatedSum[p] = gs; actSum[p] = as;
+            rawSum[p] = rs; actSum[p] = as;
             if (rs > vmax) vmax = rs;
-            if (gs > vmax) vmax = gs;
         }
         // 量坐标只增不减：实际峰值 ×1.1 取整后与历史峰值取大（下限随范围）
         const target = Math.ceil(Math.max(vmFloor, vmax * 1.1));
@@ -1712,23 +1696,18 @@
         }
 
         if (chartCount > 1) {
-            // 原始总量（灰）
+            // 总量（青，面积 + 描边）
             totCtx.beginPath();
-            for (let p = 0; p < chartCount; p++) totCtx.lineTo(xOf(p), yOf(rawSum[p] / vm));
-            totCtx.strokeStyle = 'rgba(214,222,238,0.35)';
-            totCtx.lineWidth = 1; totCtx.stroke();
-            // 门控后总量（彩色，面积 + 描边）
-            totCtx.beginPath();
-            totCtx.moveTo(xOf(0), yOf(gatedSum[0] / vm));
-            for (let p = 1; p < chartCount; p++) totCtx.lineTo(xOf(p), yOf(gatedSum[p] / vm));
+            totCtx.moveTo(xOf(0), yOf(rawSum[0] / vm));
+            for (let p = 1; p < chartCount; p++) totCtx.lineTo(xOf(p), yOf(rawSum[p] / vm));
             totCtx.lineTo(xOf(chartCount - 1), yOf(0)); totCtx.lineTo(xOf(0), yOf(0));
             totCtx.closePath();
             totCtx.fillStyle = '#4ae0ff'; totCtx.globalAlpha = 0.10; totCtx.fill(); totCtx.globalAlpha = 1;
             totCtx.beginPath();
-            for (let p = 0; p < chartCount; p++) totCtx.lineTo(xOf(p), yOf(gatedSum[p] / vm));
+            for (let p = 0; p < chartCount; p++) totCtx.lineTo(xOf(p), yOf(rawSum[p] / vm));
             totCtx.strokeStyle = '#4ae0ff'; totCtx.lineWidth = 1.5;
             totCtx.shadowBlur = 6; totCtx.shadowColor = '#4ae0ff'; totCtx.stroke(); totCtx.shadowBlur = 0;
-            // 激活量（橙）：颜色被点亮键的门控后合计
+            // 激活量（橙）：颜色被点亮键的幅度合计
             totCtx.beginPath();
             totCtx.moveTo(xOf(0), yOf(actSum[0] / vm));
             for (let p = 1; p < chartCount; p++) totCtx.lineTo(xOf(p), yOf(actSum[p] / vm));
@@ -1738,12 +1717,11 @@
 
         const totVal = document.getElementById('totVal');
         if (totVal) {
-            const cur = gatedSum[chartCount - 1] || 0;
             const actCur = actSum[chartCount - 1] || 0;
             const rawCur = rawSum[chartCount - 1] || 0;
             const sfmCur = sfmLines[chartCount - 1] || 0;
             totVal.textContent =
-                `门控后 ${cur.toFixed(2)} · 点亮 ${actCur.toFixed(2)} · 原始 ${rawCur.toFixed(2)} · 平坦度 ${sfmCur.toFixed(2)}`;
+                `总量 ${rawCur.toFixed(2)} · 点亮 ${actCur.toFixed(2)} · 平坦度 ${sfmCur.toFixed(2)}`;
         }
     }
 
@@ -2775,19 +2753,12 @@
 
         if (chartCount > 0 && isOne) {
             const b = selected.b, pc = selected.pc;
-            const rawArr = chartRaw[b][pc], gateArr = chartGate[b][pc];
+            const rawArr = chartRaw[b][pc];
             const idxOf = (p) => (chartWrite + p) % CHART_N; // 写指针=最旧，p=0 最旧 … p=CHART_N-1 最新（窗口恒满）
-            const gatedAt = (p) => rawArr[idxOf(p)] * gateArr[idxOf(p)];
-            // 原始幅度（暗色）
+            // 幅度（音级色）：面积填充 + 微光描边
             chartCtx.beginPath();
-            for (let p = 0; p < chartCount; p++) chartCtx.lineTo(xOf(p), yOf(rawArr[idxOf(p)]));
-            chartCtx.strokeStyle = 'rgba(214,222,238,0.35)';
-            chartCtx.lineWidth = 1;
-            chartCtx.stroke();
-            // 门控后（音级色）：面积填充 + 微光描边
-            chartCtx.beginPath();
-            chartCtx.moveTo(xOf(0), yOf(gatedAt(0)));
-            for (let p = 1; p < chartCount; p++) chartCtx.lineTo(xOf(p), yOf(gatedAt(p)));
+            chartCtx.moveTo(xOf(0), yOf(rawArr[idxOf(0)]));
+            for (let p = 1; p < chartCount; p++) chartCtx.lineTo(xOf(p), yOf(rawArr[idxOf(p)]));
             chartCtx.lineTo(xOf(chartCount - 1), yOf(0));
             chartCtx.lineTo(xOf(0), yOf(0));
             chartCtx.closePath();
@@ -2796,7 +2767,7 @@
             chartCtx.fill();
             chartCtx.globalAlpha = 1;
             chartCtx.beginPath();
-            for (let p = 0; p < chartCount; p++) chartCtx.lineTo(xOf(p), yOf(gatedAt(p)));
+            for (let p = 0; p < chartCount; p++) chartCtx.lineTo(xOf(p), yOf(rawArr[idxOf(p)]));
             chartCtx.strokeStyle = color;
             chartCtx.lineWidth = 1.5;
             chartCtx.shadowBlur = 6;
@@ -2804,7 +2775,7 @@
             chartCtx.stroke();
             chartCtx.shadowBlur = 0;
         } else if (chartCount > 0 && cells.length > 0) {
-            // 多格（列/行/全盘）：逐采样汇总门控后显示值 → 最大值 / 中位值 两条线
+            // 多格（列/行/全盘）：逐采样汇总幅度 → 最大值 / 中位值 两条线
             const n = cells.length;
             const tmp = new Float32Array(n), srt = new Float32Array(n);
             const maxArr = new Float32Array(chartCount), medArr = new Float32Array(chartCount);
@@ -2812,7 +2783,7 @@
                 const idx = (chartWrite + p) % CHART_N;
                 for (let k = 0; k < n; k++) {
                     const cb = cells[k][0], cp = cells[k][1];
-                    tmp[k] = chartRaw[cb][cp][idx] * chartGate[cb][cp][idx];
+                    tmp[k] = chartRaw[cb][cp][idx];
                 }
                 let mx = 0;
                 for (let k = 0; k < n; k++) if (tmp[k] > mx) mx = tmp[k];
@@ -2858,7 +2829,7 @@
                 for (let k = 0; k < cells.length; k++) {
                     const ki = keyIdx[cells[k][0] * SEMI_N + cells[k][1]];
                     if (ki < 0 || !chartLit[idx * keyCells.length + ki]) continue;
-                    const v = chartRaw[cells[k][0]][cells[k][1]][idx] * chartGate[cells[k][0]][cells[k][1]][idx];
+                    const v = chartRaw[cells[k][0]][cells[k][1]][idx];
                     if (v > m) m = v;
                 }
                 actArr[p] = m;
@@ -2879,8 +2850,8 @@
             legendMultiEl.style.display = isOne ? 'none' : '';
         }
         if (isOne) {
-            const raw = lastRaw[selected.b][selected.pc], g = lastGate[selected.b][selected.pc];
-            chartValEl.textContent = `原始 ${raw.toFixed(2)} · 门控 ${g.toFixed(2)} · 显示 ${(raw * g).toFixed(2)}`;
+            const raw = lastRaw[selected.b][selected.pc];
+            chartValEl.textContent = `幅度 ${raw.toFixed(2)}`;
             drawBinBars(chartCtx, selected.b, selected.pc);
         } else {
             chartValEl.textContent = `已选 ${cells.length} 键`;
@@ -2982,7 +2953,7 @@
 
     // 调试视图：把每个 bin 作为“频率中心”，按其真实中心频率 f 定位到 grid 的 2D 坐标上
     // （x = 音级列 + 半音内偏移，表达“一个八度内的频率高低”；y 只表示所属 zone 行，不重复编码频率）
-    // 归属口径与 amp 归类、后端 OnsetGate 统一：每个 bin 归到"最近的音"（round(fm)），
+    // 归属口径与 amp 归类统一：每个 bin 归到"最近的音"（round(fm)），
     // 该音符同时决定列(pc)、行(zone)与点在格内的偏移 → 每格 3 颗点对称落在 -1/3 / 0 / +1/3
     function drawBinScatter(c) {
         if (!showBinDots) return;   // bin 圆点关闭：跳过叠加层
@@ -3013,7 +2984,6 @@
     }
 
     function resetBuffers() {
-        gateData = null;        // 重连/复位时丢弃旧门增益，等新流第一帧
         rawFreqData = null;     // 旧未计权字节也丢；若新流 A 权关闭，drawAz 会自动两线重合
         semiBuffers.forEach(bufRow => bufRow.forEach(buf => {
             buf.data.fill(0);
@@ -3099,17 +3069,6 @@
             } else {
                 rawFreqData = null;
             }
-            // 逐格 onset 门增益：base64 → 9×12 字节（行主序 z*12+pc）
-            // 后端 --no-gate 时不下发该字段 → gateData=null，前端全通
-            if (msg.gate) {
-                const gb = atob(msg.gate);
-                if (gb.length === ZONE_N * SEMI_N) { // 长度不符（异常帧）不更新，保留旧值
-                    if (!gateData || gateData.length !== gb.length) gateData = new Uint8Array(gb.length);
-                    for (let i = 0; i < gb.length; i++) gateData[i] = gb.charCodeAt(i);
-                }
-            } else {
-                gateData = null;
-            }
             // 每 bin 中心频率：CQT 后端直发对数等距表；FFT 后端只发 binHz，按线性重建
             specKind = msg.kind || 'fft';
             if (msg.freqs) {
@@ -3126,7 +3085,6 @@
         };
         es.onerror = () => {
             isRunning = false;
-            gateData = null; // 断开即全通，避免残留增益把最后一次状态冻在板上
             setStatus('❌ 与 Python 后端断开，可点「重连」', true);   // 断开：屏蔽 grid
         };
     }
