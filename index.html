@@ -705,7 +705,8 @@
     const srcInfo = document.getElementById('srcInfo');
 
     // ---------- 从 SSE 帧获取频谱（对应原版 refreshSpectrum 的读数部分） ----------
-    let freqData = null; // 预分配，避免每帧新建数组（由 es.onmessage 填充）
+    let freqData = null;    // A 权后字节（预分配，避免每帧新建数组；es.onmessage 填充）
+    let rawFreqData = null; // 未计权字节（后端 A 权开启时才下发；关闭时两线重合，此字段为 null）
     // 逐格 onset 门增益：9×12 字节（行主序 z*12+pc，与后端 OnsetGate 输出一致）。
     // null = 后端未启用门控（--no-gate）或未收到，乘 1 全通。
     // （页面上的门控 UI 已移除：门控完全由后端控制，增益照常应用到显示）
@@ -1453,8 +1454,11 @@
     fitTot();
 
     // ---------- grid 下方：A权抑制 · 每 bin 两条线（当前值 / A权后） ----------
-    // 当前值 = A权后的字节值反加回该 bin 的 A 权 dB；两线之间的差就是被压掉的量。
-    // 每帧重绘，随音乐起伏；A权关时两线重合。
+    // 后端各算一份字节频谱，共享同一 MIN_DB/MAX_DB 映射与同一 EMA alpha：
+    //   freqData    — A 权后（或关闭时的物理）字节，两线重合时与 rawFreqData 相同
+    //   rawFreqData — 未计权字节（后端只在 a_weighting=True 时下发，省带宽）
+    // 前端直接 byte/255*70-100 反算 dB，两线差 = A 权曲线本身，不做任何反推。
+    // 每帧重绘，随音乐起伏；A 权关时 rawFreqData=null → dbRaw 退化到 dbW → 两线自动重合。
     const azCanvas = document.getElementById('azCanvas');
     const azCtx = azCanvas.getContext('2d');
     const AZ_W = 262, AZ_H = 144;
@@ -1549,8 +1553,8 @@
             azWPts = new Float32Array(n * 2);
         }
         for (let i = 0; i < n; i++) {
-            const dbW = freqData[i] / 255 * 70 - 100;            // A权后（字节 → dBFS）
-            const dbRaw = aweightEnabled ? dbW - binAW[i] : dbW;  // 当前值 = 反加回 A 权
+            const dbW = freqData[i] / 255 * 70 - 100;                         // A权后（字节 → dBFS）
+            const dbRaw = rawFreqData ? rawFreqData[i] / 255 * 70 - 100 : dbW; // 直接取后端下发的未计权字节；没下发（A权关）就退化
             const x = xOf(binFreqs[i]);
             azRawPts[i * 2] = x; azRawPts[i * 2 + 1] = yOf(clampDb(dbRaw));
             azWPts[i * 2] = x; azWPts[i * 2 + 1] = yOf(clampDb(dbW));
@@ -2972,7 +2976,8 @@
     }
 
     function resetBuffers() {
-        gateData = null; // 重连/复位时丢弃旧门增益，等新流第一帧
+        gateData = null;        // 重连/复位时丢弃旧门增益，等新流第一帧
+        rawFreqData = null;     // 旧未计权字节也丢；若新流 A 权关闭，drawAz 会自动两线重合
         semiBuffers.forEach(bufRow => bufRow.forEach(buf => {
             buf.data.fill(0);
             buf.writeIdx = 0;
@@ -3049,6 +3054,14 @@
             const bin = atob(msg.s);
             if (!freqData || freqData.length !== bin.length) freqData = new Uint8Array(bin.length);
             for (let i = 0; i < bin.length; i++) freqData[i] = bin.charCodeAt(i);
+            // 未计权字节频谱（后端 A 权开启时下发，关时两线重合不下发 → rawFreqData 置 null）
+            if (msg.sRaw) {
+                const rb = atob(msg.sRaw);
+                if (!rawFreqData || rawFreqData.length !== rb.length) rawFreqData = new Uint8Array(rb.length);
+                for (let i = 0; i < rb.length; i++) rawFreqData[i] = rb.charCodeAt(i);
+            } else {
+                rawFreqData = null;
+            }
             // 逐格 onset 门增益：base64 → 9×12 字节（行主序 z*12+pc）
             // 后端 --no-gate 时不下发该字段 → gateData=null，前端全通
             if (msg.gate) {

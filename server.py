@@ -337,6 +337,7 @@ class Spectrum:
         self.win = np.blackman(FFT_SIZE).astype(np.float64)
         self.win_sum2 = self.win.sum() / 2.0
         self.smoothed = None
+        self.smoothed_raw = None       # 未计权字节（独立 EMA，同 alpha；A 权关时与 smoothed 相同）
         self.window = FFT_SIZE         # 每帧需要的样本数
         self.bin_freqs = (np.arange(FFT_SIZE // 2) + 0.5) * (fs / 2.0) / (FFT_SIZE // 2)
         self.a_weight = a_weight_db(self.bin_freqs) if A_WEIGHTING else None
@@ -345,15 +346,22 @@ class Spectrum:
         X = np.abs(np.fft.rfft(x.astype(np.float64) * self.win))[: FFT_SIZE // 2]
         mag = X / self.win_sum2                      # 振幅谱（满幅正弦 ≈ 1.0）
         self.last_mags = mag                # ← 新增：原始线性幅度，供 onset 检测
-        db = 20.0 * np.log10(mag + 1e-12)
-        if self.a_weight is not None:
-            db = db + self.a_weight                  # A 计权：显示随人耳响度
-        b = np.clip((db - MIN_DB) / (MAX_DB - MIN_DB), 0, 1) * 255.0
         a = SM["alpha"]
+
+        # ---- 未计权 ----
+        db_raw = 20.0 * np.log10(mag + 1e-12)
+        b_raw = np.clip((db_raw - MIN_DB) / (MAX_DB - MIN_DB), 0, 1) * 255.0
+        if a > 0 and self.smoothed_raw is not None:
+            b_raw = a * self.smoothed_raw + (1 - a) * b_raw
+        self.smoothed_raw = b_raw
+
+        # ---- A 权后（或关闭时等同 db_raw） ----
+        db_w = db_raw + (self.a_weight if self.a_weight is not None else 0.0)
+        b_w = np.clip((db_w - MIN_DB) / (MAX_DB - MIN_DB), 0, 1) * 255.0
         if a > 0 and self.smoothed is not None:
-            b = a * self.smoothed + (1 - a) * b      # 与 smoothingTimeConstant 同型 EMA
-        self.smoothed = b
-        return b.astype(np.uint8)
+            b_w = a * self.smoothed + (1 - a) * b_w
+        self.smoothed = b_w
+        return b_w.astype(np.uint8)
 
 
 class OnsetGate:
@@ -585,6 +593,12 @@ def sse_stream(cap, spec):
             payload["bpo"] = spec.bpo
         else:
             payload["binHz"] = (cap.fs / 2.0) / (FFT_SIZE // 2)
+
+        # ---- 未计权字节频谱（只有 A 权开启时下发，两线重合时不下发省带宽）----
+        # 两条线共享同一 MIN_DB/MAX_DB 映射、同一 EMA alpha，前端直接 byte/255*70-100
+        # 反算 dB，差值即为 A 权曲线本身，不做任何反推
+        if getattr(spec, 'a_weighting', False) and getattr(spec, 'smoothed_raw', None) is not None:
+            payload["sRaw"] = base64.b64encode(spec.smoothed_raw.astype(np.uint8).tobytes()).decode()
 
         yield f"data: {json.dumps(payload)}\n\n"
         dt_work = time.perf_counter() - t0
