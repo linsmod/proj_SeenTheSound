@@ -145,6 +145,22 @@
             border-radius: 6px; color: #bcc8e8; padding: 4px 8px;
             font-size: 12px; width: 160px;
         }
+        /* grid 下方等宽区：三列，当前只放第一列（A权抑制折线），另两列留空 */
+        .azrow {
+            width: 858px;
+            margin: 10px 0 0 12px;      /* 12px = .container 内边距，与 grid 画布左缘对齐 */
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+        }
+        .azcol {
+            height: 160px;
+            padding: 8px;
+            background: #0f1628;
+            border-radius: 14px;
+            box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05);
+        }
+        .azcol canvas { display: block; width: 100%; height: 144px; background: #0a1022; border-radius: 8px; }
         .sidebar {
             flex: 1 1 400px;
             align-self: flex-start;
@@ -225,6 +241,12 @@
         <div class="status" id="statusIndicator">⏳ 连接 Python 后端 ...</div>
         <button id="reconnectBtn">🔄 重连</button>
     </div>
+</div>
+<!-- grid 下方等宽区：三列，第一列 A权抑制折线，另两列留空 -->
+<div class="azrow">
+    <div class="azcol"><canvas id="azCanvas" width="262" height="144"></canvas></div>
+    <div class="azcol"></div>
+    <div class="azcol"></div>
 </div>
 <!-- 原页面展示的说明文字已移至此处注释，不在页面显示：
   🧪 Python 版 · 频谱由 numpy 生成（FFT 线性 bin / CQT 对数 bin）经 SSE 推送 · 显示为 A 计权响度（后端 --no-aweight 可看物理 dB）
@@ -438,11 +460,11 @@
     // 系统缩放变化 / 跨屏拖动（dpr 变化）时重建位图并重绘
     if (window.matchMedia) {
         const mq = window.matchMedia(`(resolution: ${(window.devicePixelRatio || 1)}dppx)`);
-        const onDprChange = () => { fitCanvas(); fitChart(); fitTot(); fitSpf(); fitSfmCurve(); fitSfmRange(); fitSfmDelta(); fitSfmRef2(); fitSfmRef3(); fitSfmRef4(); fitSfmRef5(); drawAll(); };
+        const onDprChange = () => { fitCanvas(); fitChart(); fitTot(); fitSpf(); fitSfmCurve(); fitSfmRange(); fitSfmDelta(); fitSfmRef2(); fitSfmRef3(); fitSfmRef4(); fitSfmRef5(); fitAz(); drawAll(); drawAz(); };
         if (mq.addEventListener) mq.addEventListener('change', onDprChange);
         else if (mq.addListener) mq.addListener(onDprChange); // 旧版 Safari
     }
-    window.addEventListener('resize', () => { fitCanvas(); fitChart(); fitTot(); fitSpf(); fitSfmCurve(); fitSfmRange(); fitSfmDelta(); fitSfmRef2(); fitSfmRef3(); fitSfmRef4(); fitSfmRef5(); drawAll(); });
+    window.addEventListener('resize', () => { fitCanvas(); fitChart(); fitTot(); fitSpf(); fitSfmCurve(); fitSfmRange(); fitSfmDelta(); fitSfmRef2(); fitSfmRef3(); fitSfmRef4(); fitSfmRef5(); fitAz(); drawAll(); drawAz(); });
 
     // 12 列（十二音级）× 9 行（音区）grid：每格一个迷你极坐标盘
     // 列 = 十二平均律音级（C…B）横排；行 = 音区（A0 … C8）竖排
@@ -816,7 +838,17 @@
 
     // 每 bin 中心频率表：CQT 后端直发对数等距表（每半音 1 bin）；FFT 后端只发 binHz，按线性重建
     let binFreqs = null;
+    let binAW = null;      // 每 bin 的 A 权 dB（随 specKey 重建，用于下方两条线反推“当前值”）
     let specKind = 'fft';
+    // IEC 61672 A 计权（dB，1kHz≈0），与后端 cqt_spectrum.a_weight_db 同一条公式
+    function aWeightDb(f) {
+        f = Math.max(f, 1e-6);
+        const f2 = f * f;
+        const ra = (12194.0 ** 2 * f2 ** 2) / (
+            (f2 + 20.6 ** 2) * Math.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194.0 ** 2)
+        );
+        return 20 * Math.log10(ra) + 2.0;
+    }
     function refreshSpectrum() {
         // 原版：analyser.getByteFrequencyData(freqData); binHz = (sampleRate/2)/binCount
         // Python 版：数据在 es.onmessage 里已填好，此处只判存在
@@ -831,12 +863,24 @@
     let pitchClassBins = null;
     let lastSpecKey = "";
     let pcBins = null;   // 音级 → bin 索引列表（跨音区去重，随 specKey 重建）
+    let pcBinW = null;   // bin → 加权平均权重（按与最近音的半音距离，随 specKey 重建）
     const pcGlow = new Float32Array(SEMI_N);   // 列头辉光显示强度（EMA 平滑）
     function ensurePitchClassBins() {
         if (!freqData || !binFreqs) return;
         const specKey = specKind + ':' + binFreqs.length + ':' + A4;   // A4 变化时重建映射
         if (pitchClassBins && lastSpecKey === specKey) return;
         lastSpecKey = specKey;
+        // 加权平均权重：bin 与"最近音"（=本格音符）的半音距离 d，余弦窗 cos(π·d)
+        // d=0（正中）→ 1，|d|=1/3 → 0.5，|d|→1/2 → 0。
+        // CQT 每半音 3 bin 时归一化后约 0.5 / 0.25 / 0.25，中心 bin 权重最高。
+        pcBinW = new Float32Array(freqData.length);
+        for (let i = 0; i < freqData.length; i++) {
+            const fm = 69 + 12 * Math.log2(binFreqs[i] / A4);
+            pcBinW[i] = Math.cos(Math.PI * (fm - Math.round(fm)));
+        }
+        // A 权曲线（每 bin，dB）：下方“当前值 / A权后”两条线靠它互相反推
+        binAW = new Float32Array(freqData.length);
+        for (let i = 0; i < freqData.length; i++) binAW[i] = aWeightDb(binFreqs[i]);
         // CQT 下每半音的 bin 数（对数等距）：相邻 bin 频率比 r → bpo = 1/log2(r)，nps = bpo/12
         let nps = 0;
         if (specKind === 'cqt' && binFreqs.length > 1) {
@@ -878,9 +922,15 @@
         if (!freqData || !pitchClassBins) return 0.1;
         const bins = pitchClassBins[bIdx][pc];
         if (!bins.length) return 0; // 该音区内没有此音级（如低频段的 C4）
-        let sum = 0;
-        for (let k = 0; k < bins.length; k++) sum += freqData[bins[k]];
-        return sum / bins.length / 255; // 同音级多个 bin 平均（字节已是 A 计权后的 dB）
+        // 加权平均：中心 bin 权重最高，越偏离音符权重越小（pcBinW 随 specKey 预计算）
+        let sum = 0, wsum = 0;
+        for (let k = 0; k < bins.length; k++) {
+            const i = bins[k];
+            const w = pcBinW ? pcBinW[i] : 1;
+            sum += freqData[i] * w;
+            wsum += w;
+        }
+        return wsum > 0 ? sum / wsum / 255 : 0; // 字节已是 A 计权后的 dB
     }
 
     // ---------- 推进一个环形缓冲 ----------
@@ -1401,6 +1451,139 @@
         totCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     fitTot();
+
+    // ---------- grid 下方：A权抑制 · 每 bin 两条线（当前值 / A权后） ----------
+    // 当前值 = A权后的字节值反加回该 bin 的 A 权 dB；两线之间的差就是被压掉的量。
+    // 每帧重绘，随音乐起伏；A权关时两线重合。
+    const azCanvas = document.getElementById('azCanvas');
+    const azCtx = azCanvas.getContext('2d');
+    const AZ_W = 262, AZ_H = 144;
+    let azRawPts = null, azWPts = null;
+    function fitAz() {
+        const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
+        const bw = Math.round(AZ_W * dpr), bh = Math.round(AZ_H * dpr);
+        if (azCanvas.width !== bw || azCanvas.height !== bh) {
+            azCanvas.width = bw; azCanvas.height = bh;
+        }
+        azCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    fitAz();
+
+    function drawAz() {
+        const c = azCtx, W = AZ_W, H = AZ_H;
+        c.clearRect(0, 0, W, H);
+        c.fillStyle = '#0a1022';
+        c.fillRect(0, 0, W, H);
+        c.textBaseline = 'middle';
+
+        // 标题
+        c.textAlign = 'left';
+        c.font = '10px sans-serif';
+        c.fillStyle = '#8fa2c8';
+        c.fillText('A权抑制 · 每 bin（Hz）', 6, 10);
+
+        if (!binFreqs || !freqData || !binAW || binFreqs.length < 2) {
+            c.textAlign = 'center';
+            c.fillStyle = '#5a6c94';
+            c.fillText('等待频谱数据', W / 2, H / 2 + 4);
+            return;
+        }
+
+        const padL = 26, padR = 6, padT = 20, padB = 16;
+        const iw = W - padL - padR, ih = H - padT - padB;
+        const n = binFreqs.length;
+        const f0 = binFreqs[0], f1 = binFreqs[n - 1];
+        const logSpan = Math.log2(f1 / f0);
+        const xOf = (f) => padL + iw * (Math.log2(f / f0) / logSpan);
+        const yMin = -100, yMax = 0;
+        const yOf = (db) => padT + ih * (1 - (db - yMin) / (yMax - yMin));
+        const clampDb = (db) => Math.max(yMin, Math.min(yMax, db));
+
+        // 横向网格 + dB 刻度
+        c.font = '9px sans-serif';
+        c.textAlign = 'right';
+        for (let db = 0; db >= yMin; db -= 20) {
+            const y = Math.round(yOf(db)) + 0.5;
+            c.beginPath();
+            c.moveTo(padL, y); c.lineTo(W - padR, y);
+            c.strokeStyle = db === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.06)';
+            c.lineWidth = 1; c.stroke();
+            c.fillStyle = 'rgba(114,134,173,0.9)';
+            c.fillText(String(db), padL - 4, y);
+        }
+
+        // 纵向频率刻度（对数）
+        c.textAlign = 'center';
+        for (const f of [63, 250, 1000, 4000]) {
+            if (f < f0 || f > f1) continue;
+            const x = Math.round(xOf(f)) + 0.5;
+            c.beginPath();
+            c.moveTo(x, padT); c.lineTo(x, H - padB);
+            c.strokeStyle = 'rgba(255,255,255,0.05)';
+            c.lineWidth = 1; c.stroke();
+            c.fillStyle = 'rgba(114,134,173,0.9)';
+            c.fillText(f >= 1000 ? (f / 1000) + 'k' : String(f), x, H - 8);
+        }
+
+        // 图例（右上）；A权关时用文字替代
+        c.font = '9px sans-serif';
+        if (!aweightEnabled) {
+            c.textAlign = 'right';
+            c.fillStyle = '#ffaa33';
+            c.fillText('A权关', W - 6, 10);
+        } else {
+            c.textAlign = 'left';
+            c.strokeStyle = 'rgba(214,222,238,0.7)'; c.lineWidth = 1.5;
+            c.beginPath(); c.moveTo(W - 100, 10); c.lineTo(W - 90, 10); c.stroke();
+            c.fillStyle = 'rgba(214,222,238,0.9)';
+            c.fillText('当前', W - 87, 10);
+            c.strokeStyle = '#4ae0ff';
+            c.beginPath(); c.moveTo(W - 56, 10); c.lineTo(W - 46, 10); c.stroke();
+            c.fillStyle = '#8fa2c8';
+            c.fillText('A权后', W - 43, 10);
+        }
+
+        // 两条线（点缓存复用）
+        if (!azRawPts || azRawPts.length !== n * 2) {
+            azRawPts = new Float32Array(n * 2);
+            azWPts = new Float32Array(n * 2);
+        }
+        for (let i = 0; i < n; i++) {
+            const dbW = freqData[i] / 255 * 70 - 100;            // A权后（字节 → dBFS）
+            const dbRaw = aweightEnabled ? dbW - binAW[i] : dbW;  // 当前值 = 反加回 A 权
+            const x = xOf(binFreqs[i]);
+            azRawPts[i * 2] = x; azRawPts[i * 2 + 1] = yOf(clampDb(dbRaw));
+            azWPts[i * 2] = x; azWPts[i * 2 + 1] = yOf(clampDb(dbW));
+        }
+
+        // 两线之间 = 被 A 权压掉的量
+        c.beginPath();
+        c.moveTo(azRawPts[0], azRawPts[1]);
+        for (let i = 1; i < n; i++) c.lineTo(azRawPts[i * 2], azRawPts[i * 2 + 1]);
+        for (let i = n - 1; i >= 0; i--) c.lineTo(azWPts[i * 2], azWPts[i * 2 + 1]);
+        c.closePath();
+        c.fillStyle = 'rgba(255,170,51,0.10)';
+        c.fill();
+
+        // 当前值（灰）
+        c.beginPath();
+        c.moveTo(azRawPts[0], azRawPts[1]);
+        for (let i = 1; i < n; i++) c.lineTo(azRawPts[i * 2], azRawPts[i * 2 + 1]);
+        c.strokeStyle = 'rgba(214,222,238,0.7)';
+        c.lineWidth = 1.1; c.stroke();
+
+        // A权后（青）
+        c.beginPath();
+        c.moveTo(azWPts[0], azWPts[1]);
+        for (let i = 1; i < n; i++) c.lineTo(azWPts[i * 2], azWPts[i * 2 + 1]);
+        c.strokeStyle = '#4ae0ff';
+        c.lineWidth = 1.3;
+        c.shadowBlur = 5; c.shadowColor = '#4ae0ff';
+        c.stroke();
+        c.shadowBlur = 0;
+    }
+    drawAz();
+
     // 88 个真实琴键的格子清单（残缺区/无键格不计），只汇总这些；keyIdx：格子 → keyCells 下标
     const keyCells = [];
     const keyIdx = new Int16Array(ZONE_N * SEMI_N).fill(-1);
@@ -2804,6 +2987,7 @@
         if (!isRunning) {
             // 停止状态，继续绘制静态（含新增差值图和比对2/3/4/5图）
             drawAll();
+            drawAz();
             drawSfmDelta();
             drawSfmRef2();
             drawSfmRef3();
@@ -2827,6 +3011,7 @@
         if (drawAccum >= 1 / 62) {
             drawAccum = 0;
             drawAll();
+            drawAz(); // grid 下方 A权抑制折线（每 bin：当前值 / A权后）
             drawChart(); // 右侧栏常驻，每帧刷新线性图（无选中时显示占位）
             drawTotal(); // 总量走势（按所选范围）
             drawSfmPc(); // 十二音级谱平坦度
