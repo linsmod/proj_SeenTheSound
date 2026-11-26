@@ -336,8 +336,8 @@ class Spectrum:
         self.fs = fs
         self.win = np.blackman(FFT_SIZE).astype(np.float64)
         self.win_sum2 = self.win.sum() / 2.0
-        self.smoothed = None
-        self.smoothed_raw = None       # 未计权字节（独立 EMA，同 alpha；A 权关时与 smoothed 相同）
+        self.smoothed = None             # 主输出：A 权后字节（EMA）
+        self.smoothed_raw = None         # 未计权字节（EMA，独立）
         self.window = FFT_SIZE         # 每帧需要的样本数
         self.bin_freqs = (np.arange(FFT_SIZE // 2) + 0.5) * (fs / 2.0) / (FFT_SIZE // 2)
         self.a_weight = a_weight_db(self.bin_freqs) if A_WEIGHTING else None
@@ -355,13 +355,13 @@ class Spectrum:
             b_raw = a * self.smoothed_raw + (1 - a) * b_raw
         self.smoothed_raw = b_raw
 
-        # ---- A 权后（或关闭时等同 db_raw） ----
-        db_w = db_raw + (self.a_weight if self.a_weight is not None else 0.0)
-        b_w = np.clip((db_w - MIN_DB) / (MAX_DB - MIN_DB), 0, 1) * 255.0
+        # ---- A 权后（主输出）----
+        db_a = db_raw + (self.a_weight if self.a_weight is not None else 0.0)
+        b = np.clip((db_a - MIN_DB) / (MAX_DB - MIN_DB), 0, 1) * 255.0
         if a > 0 and self.smoothed is not None:
-            b_w = a * self.smoothed + (1 - a) * b_w
-        self.smoothed = b_w
-        return b_w.astype(np.uint8)
+            b = a * self.smoothed + (1 - a) * b
+        self.smoothed = b
+        return b.astype(np.uint8)
 
 
 class OnsetGate:
@@ -594,11 +594,12 @@ def sse_stream(cap, spec):
         else:
             payload["binHz"] = (cap.fs / 2.0) / (FFT_SIZE // 2)
 
-        # ---- 未计权字节频谱（只有 A 权开启时下发，两线重合时不下发省带宽）----
-        # 两条线共享同一 MIN_DB/MAX_DB 映射、同一 EMA alpha，前端直接 byte/255*70-100
-        # 反算 dB，差值即为 A 权曲线本身，不做任何反推
-        if getattr(spec, 'a_weighting', False) and getattr(spec, 'smoothed_raw', None) is not None:
+        # ---- 纯流水线 I/O：无条件下发两份字节 ----
+        # smoothed_raw（未计权） → smoothed（A 权后主输出，A关时 = raw）
+        # 不开功能时就原样直通，这样前端图永远能叠、永远有两条线可画
+        if getattr(spec, 'smoothed_raw', None) is not None:
             payload["sRaw"] = base64.b64encode(spec.smoothed_raw.astype(np.uint8).tobytes()).decode()
+        payload["aweight"] = bool(getattr(spec, 'a_weighting', False))
 
         yield f"data: {json.dumps(payload)}\n\n"
         dt_work = time.perf_counter() - t0

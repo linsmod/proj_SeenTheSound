@@ -84,8 +84,8 @@ class CQTSpectrum:
         self.fmin0, self.fmax0 = fmin, fmax
         self.a_weighting = bool(a_weighting)
         self.smoothing = float(smoothing)
-        self.smoothed = None           # A 权后字节（EMA 在字节空间，同 MIN_DB/MAX_DB 映射）
-        self.smoothed_raw = None       # 未计权字节（独立 EMA，同 alpha；A 权关时与 smoothed 相同）
+        self.smoothed = None             # 主输出：A 权后字节（EMA）
+        self.smoothed_raw = None         # 未计权字节（EMA，独立）
         self.last_mags = None
         self._lp_len = -1
         self._lp_mask = None
@@ -173,13 +173,12 @@ class CQTSpectrum:
 
     # ---- 主计算 ----
     def compute(self, x):
-        """x: 长度 >= self.window 的实值数组；返回 0..255 uint8 字节频谱。
+        """x: 长度 >= self.window 的实值数组；返回 0..255 uint8 字节频谱（主输出 = A 权后）。
 
-        每帧同时产出两份字节：
-          self.smoothed      — A 权后（或关闭 A 权时的物理）字节，EMA 在字节空间
-          self.smoothed_raw  — 未计权字节，独立 EMA（同 alpha，同 MIN_DB/MAX_DB 映射）；
-                               A 权关闭时此值 = self.smoothed（两线重合，sse_stream 不下发）
-        两条线共享相同 MIN_DB/MAX_DB 映射、相同 EMA alpha → 前端两线差严格等于 A 权曲线。
+        处理顺序：未计权 dB → +A 权 → clip → EMA → 字节。
+        每帧产出两份字节（共享 MIN_DB/MAX_DB 映射、同 alpha、独立 EMA）：
+          smoothed       — 主输出（A 权后；A 关时等于 smoothed_raw）
+          smoothed_raw   — 未计权（与 smoothed 的差 = A 权曲线）
         """
         x = np.asarray(x, dtype=np.float64)
         xd = self._lowpass_decimate(x)              # 48000 → 12000 样本
@@ -192,19 +191,19 @@ class CQTSpectrum:
         a = self.smoothing
 
         # ---- 未计权 ----
-        db_raw = 20.0 * np.log10(mags + 1e-12)      # 截断前的真实物理 dB
+        db_raw = 20.0 * np.log10(mags + 1e-12)
         b_raw = np.clip((db_raw - MIN_DB) / (MAX_DB - MIN_DB), 0, 1) * 255.0
         if a > 0 and self.smoothed_raw is not None:
             b_raw = a * self.smoothed_raw + (1 - a) * b_raw
         self.smoothed_raw = b_raw
 
-        # ---- A 权后（或关闭时等同 db_raw） ----
-        db_w = db_raw + (self.a_weight if self.a_weight is not None else 0.0)
-        b_w = np.clip((db_w - MIN_DB) / (MAX_DB - MIN_DB), 0, 1) * 255.0
+        # ---- A 权后（主输出）----
+        db_a = db_raw + (self.a_weight if self.a_weight is not None else 0.0)
+        b = np.clip((db_a - MIN_DB) / (MAX_DB - MIN_DB), 0, 1) * 255.0
         if a > 0 and self.smoothed is not None:
-            b_w = a * self.smoothed + (1 - a) * b_w
-        self.smoothed = b_w
-        return b_w.astype(np.uint8)
+            b = a * self.smoothed + (1 - a) * b
+        self.smoothed = b
+        return b.astype(np.uint8)
 
 
 # ---- 自检 ----

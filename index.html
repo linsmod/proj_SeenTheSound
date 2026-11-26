@@ -242,7 +242,7 @@
         <button id="reconnectBtn">🔄 重连</button>
     </div>
 </div>
-<!-- grid 下方等宽区：三列，第一列 A权抑制折线，另两列留空 -->
+<!-- grid 下方等宽区：三列，只放 A权抑制（其余留空） -->
 <div class="azrow">
     <div class="azcol"><canvas id="azCanvas" width="262" height="144"></canvas></div>
     <div class="azcol"></div>
@@ -705,7 +705,7 @@
     const srcInfo = document.getElementById('srcInfo');
 
     // ---------- 从 SSE 帧获取频谱（对应原版 refreshSpectrum 的读数部分） ----------
-    let freqData = null;    // A 权后字节（预分配，避免每帧新建数组；es.onmessage 填充）
+    let freqData = null;    // A 权后（主输出，预分配；es.onmessage 填充）
     let rawFreqData = null; // 未计权字节（后端 A 权开启时才下发；关闭时两线重合，此字段为 null）
     // 逐格 onset 门增益：9×12 字节（行主序 z*12+pc，与后端 OnsetGate 输出一致）。
     // null = 后端未启用门控（--no-gate）或未收到，乘 1 全通。
@@ -837,7 +837,7 @@
         try { localStorage.setItem('aweightEnabled', aweightEnabled ? '1' : '0'); } catch (e) {}
     }).catch(() => {});   // 后端未起/旧版无此端点：保持本地偏好
 
-    // 每 bin 中心频率表：CQT 后端直发对数等距表（每半音 1 bin）；FFT 后端只发 binHz，按线性重建
+    // ---------- 每 bin 中心频率表：CQT 后端直发对数等距表（每半音 1 bin）；FFT 后端只发 binHz，按线性重建 ----------
     let binFreqs = null;
     let binAW = null;      // 每 bin 的 A 权 dB（随 specKey 重建，用于下方两条线反推“当前值”）
     let specKind = 'fft';
@@ -1463,6 +1463,7 @@
     const azCtx = azCanvas.getContext('2d');
     const AZ_W = 262, AZ_H = 144;
     let azRawPts = null, azWPts = null;
+    let azShowIn = true, azShowOut = true;   // 图例点击：隐藏/显示 输入 / 输出 线
     function fitAz() {
         const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
         const bw = Math.round(AZ_W * dpr), bh = Math.round(AZ_H * dpr);
@@ -1537,14 +1538,17 @@
             c.fillText('A权关', W - 6, 10);
         } else {
             c.textAlign = 'left';
+            c.globalAlpha = azShowIn ? 1 : 0.3;
             c.strokeStyle = 'rgba(214,222,238,0.7)'; c.lineWidth = 1.5;
             c.beginPath(); c.moveTo(W - 100, 10); c.lineTo(W - 90, 10); c.stroke();
             c.fillStyle = 'rgba(214,222,238,0.9)';
-            c.fillText('当前', W - 87, 10);
+            c.fillText('输入', W - 87, 10);
+            c.globalAlpha = azShowOut ? 1 : 0.3;
             c.strokeStyle = '#4ae0ff';
             c.beginPath(); c.moveTo(W - 56, 10); c.lineTo(W - 46, 10); c.stroke();
-            c.fillStyle = '#8fa2c8';
-            c.fillText('A权后', W - 43, 10);
+            c.fillStyle = '#4ae0ff';
+            c.fillText('输出', W - 43, 10);
+            c.globalAlpha = 1;
         }
 
         // 两条线（点缓存复用）
@@ -1553,40 +1557,73 @@
             azWPts = new Float32Array(n * 2);
         }
         for (let i = 0; i < n; i++) {
-            const dbW = freqData[i] / 255 * 70 - 100;                         // A权后（字节 → dBFS）
-            const dbRaw = rawFreqData ? rawFreqData[i] / 255 * 70 - 100 : dbW; // 直接取后端下发的未计权字节；没下发（A权关）就退化
+            // 后端无条件下发两条字节流（纯流水线 I/O：raw → A 权后主输出）
+            // A关时两线相同，但字节级始终独立，前端直接取：
+            //   灰线=raw (未计权)    青线=主输出 (A 权后)
+            const azGray = rawFreqData ? rawFreqData[i] / 255 * 70 - 100 : freqData[i] / 255 * 70 - 100;
+            const azCyan = freqData[i] / 255 * 70 - 100;
             const x = xOf(binFreqs[i]);
-            azRawPts[i * 2] = x; azRawPts[i * 2 + 1] = yOf(clampDb(dbRaw));
-            azWPts[i * 2] = x; azWPts[i * 2 + 1] = yOf(clampDb(dbW));
+            azRawPts[i * 2] = x; azRawPts[i * 2 + 1] = yOf(clampDb(azGray));
+            azWPts[i * 2]   = x; azWPts[i * 2 + 1]   = yOf(clampDb(azCyan));
         }
 
-        // 两线之间 = 被 A 权压掉的量
-        c.beginPath();
-        c.moveTo(azRawPts[0], azRawPts[1]);
-        for (let i = 1; i < n; i++) c.lineTo(azRawPts[i * 2], azRawPts[i * 2 + 1]);
-        for (let i = n - 1; i >= 0; i--) c.lineTo(azWPts[i * 2], azWPts[i * 2 + 1]);
-        c.closePath();
-        c.fillStyle = 'rgba(255,170,51,0.10)';
-        c.fill();
+        // 两线之间 = 被 A 权压掉的量（用输出色淡填充，全图只用输入/输出两种颜色）
+        if (azShowIn && azShowOut) {
+            c.beginPath();
+            c.moveTo(azRawPts[0], azRawPts[1]);
+            for (let i = 1; i < n; i++) c.lineTo(azRawPts[i * 2], azRawPts[i * 2 + 1]);
+            for (let i = n - 1; i >= 0; i--) c.lineTo(azWPts[i * 2], azWPts[i * 2 + 1]);
+            c.closePath();
+            c.fillStyle = 'rgba(74,224,255,0.10)';
+            c.fill();
+        }
 
-        // 当前值（灰）
-        c.beginPath();
-        c.moveTo(azRawPts[0], azRawPts[1]);
-        for (let i = 1; i < n; i++) c.lineTo(azRawPts[i * 2], azRawPts[i * 2 + 1]);
-        c.strokeStyle = 'rgba(214,222,238,0.7)';
-        c.lineWidth = 1.1; c.stroke();
+        // 输入（灰，未计权）
+        if (azShowIn) {
+            c.beginPath();
+            c.moveTo(azRawPts[0], azRawPts[1]);
+            for (let i = 1; i < n; i++) c.lineTo(azRawPts[i * 2], azRawPts[i * 2 + 1]);
+            c.strokeStyle = 'rgba(214,222,238,0.7)';
+            c.lineWidth = 1.1; c.stroke();
+        }
 
-        // A权后（青）
-        c.beginPath();
-        c.moveTo(azWPts[0], azWPts[1]);
-        for (let i = 1; i < n; i++) c.lineTo(azWPts[i * 2], azWPts[i * 2 + 1]);
-        c.strokeStyle = '#4ae0ff';
-        c.lineWidth = 1.3;
-        c.shadowBlur = 5; c.shadowColor = '#4ae0ff';
-        c.stroke();
-        c.shadowBlur = 0;
+        // 输出（青，A权后）
+        if (azShowOut) {
+            c.beginPath();
+            c.moveTo(azWPts[0], azWPts[1]);
+            for (let i = 1; i < n; i++) c.lineTo(azWPts[i * 2], azWPts[i * 2 + 1]);
+            c.strokeStyle = '#4ae0ff';
+            c.lineWidth = 1.3;
+            c.shadowBlur = 5; c.shadowColor = '#4ae0ff';
+            c.stroke();
+            c.shadowBlur = 0;
+        }
     }
     drawAz();
+
+    // 图例点击开关：命中右上的「输入 / 输出」区域
+    function azLegendHit(ev) {
+        if (!aweightEnabled) return 0;
+        const r = azCanvas.getBoundingClientRect();
+        if (!r.width || !r.height) return 0;
+        const x = (ev.clientX - r.left) * (AZ_W / r.width);
+        const y = (ev.clientY - r.top) * (AZ_H / r.height);
+        if (y < 2 || y > 18) return 0;
+        if (x >= AZ_W - 104 && x <= AZ_W - 63) return 1;   // 输入
+        if (x >= AZ_W - 60 && x <= AZ_W - 18) return 2;    // 输出
+        return 0;
+    }
+    azCanvas.addEventListener('click', (ev) => {
+        const k = azLegendHit(ev);
+        if (!k) return;
+        if (k === 1) azShowIn = !azShowIn; else azShowOut = !azShowOut;
+        drawAz();
+    });
+    azCanvas.addEventListener('mousemove', (ev) => {
+        azCanvas.style.cursor = azLegendHit(ev) ? 'pointer' : 'default';
+    });
+
+    // （M 权抑制图表已移除）
 
     // 88 个真实琴键的格子清单（残缺区/无键格不计），只汇总这些；keyIdx：格子 → keyCells 下标
     const keyCells = [];
@@ -3016,7 +3053,7 @@
         if (drawAccum >= 1 / 62) {
             drawAccum = 0;
             drawAll();
-            drawAz(); // grid 下方 A权抑制折线（每 bin：当前值 / A权后）
+            drawAz(); // grid 下方 A权抑制折线（每 bin：输入 raw / 输出 A 权后）
             drawChart(); // 右侧栏常驻，每帧刷新线性图（无选中时显示占位）
             drawTotal(); // 总量走势（按所选范围）
             drawSfmPc(); // 十二音级谱平坦度
